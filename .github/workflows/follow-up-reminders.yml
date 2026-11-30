@@ -27,6 +27,11 @@ jobs:
         run: |
           curl -fsS -m 70 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
             "https://mailflowbymasai.vercel.app/api/cron/bounce-scan"
+      - name: Read every connected mailbox for replies to our sends (every 15 minutes; the safety net for backup mailboxes)
+        continue-on-error: true
+        run: |
+          curl -fsS -m 70 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "https://mailflowbymasai.vercel.app/api/cron/reply-scan"
       - name: Approvals summary email (every 15 minutes; sends only when something new is waiting)
         continue-on-error: true
         run: |

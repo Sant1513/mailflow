@@ -1,0 +1,128 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+
+/**
+ * The reply scan (lib/gmail/replyScan.ts): every connected mailbox is read for replies on a schedule, whether or not its history
+ * sync works. It moves forward one finished day at a time, never past a window that failed, visits the longest-unscanned mailbox
+ * first, and brings a long gap in quietly.
+ */
+const saved: any[] = [];
+const accounts = vi.hoisted(() => [] as any[]);
+vi.mock('@/lib/db/client', () => ({
+  prisma: {
+    emailProviderAccount: {
+      update: vi.fn(async (a: any) => { saved.push(a); return {}; }),
+      findMany: vi.fn(async () => accounts.slice()),
+      findFirst: vi.fn(async () => null),
+    },
+  },
+}));
+vi.mock('@/lib/gmail/sync', () => ({ gmailSourceFor: vi.fn(), syncAccount: vi.fn() }));
+
+const { scanMailboxReplies, runReplyScan, WINDOW_MS, OVERLAP_MS } = await import('@/lib/gmail/replyScan');
+
+const HOUR = 3_600_000;
+const NOW = Date.parse('2026-12-01T12:00:00Z');
+const mk = (n: number) => Array.from({ length: n }, (_, i) => ({ messageId: `m${i}`, threadId: `t${i}`, labelIds: null }));
+const syncOk = (over: Record<string, unknown> = {}) => ({ listed: 0, fetched: 0, stored: 2, duplicates: 0, ignored: 0, outbound: 0, remaining: 0, errors: [], ...over });
+
+function deps(listing: (start: number, end?: number) => any[], sync = vi.fn(async (..._args: any[]) => syncOk())) {
+  const source = { listInboxSince: vi.fn(async (start: number, _max: number, end?: number) => listing(start, end)) };
+  return { source, sync, d: { source: () => source as any, sync: sync as any } };
+}
+const acct = (replyScanAt: Date | null, over: Record<string, unknown> = {}) => ({ id: 'a1', emailAddress: 'a@x.com', replyScanAt, ...over }) as any;
+
+beforeEach(() => { saved.length = 0; accounts.length = 0; });
+
+describe('scanMailboxReplies', () => {
+  it('reads from just before where it stopped (2 h overlap) up to now and saves the new mark', async () => {
+    const { source, d } = deps(() => mk(3));
+    const prev = new Date(NOW - 15 * 60_000);
+    const r = await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
+    expect(source.listInboxSince).toHaveBeenCalledTimes(1);
+    expect(source.listInboxSince.mock.calls[0]![0]).toBe(prev.getTime() - OVERLAP_MS);
+    expect(source.listInboxSince.mock.calls[0]![2]).toBe(NOW);
+    expect(r.more).toBe(false);
+    expect(saved[0].data.replyScanAt).toEqual(new Date(NOW));
+    expect(saved[0].data.replyScanError).toBeNull();
+  });
+
+  it('stores a short gap normally (notifies) and a long gap or a first run quietly', async () => {
+    const a = deps(() => mk(1));
+    await scanMailboxReplies(acct(new Date(NOW - 15 * 60_000)), { deadline: NOW + 60_000, clock: () => NOW, deps: a.d });
+    expect(a.sync.mock.calls[0]![2]).toMatchObject({ quiet: false });
+    const b = deps(() => mk(1));
+    await scanMailboxReplies(acct(new Date(NOW - 20 * HOUR)), { deadline: NOW + 60_000, clock: () => NOW, deps: b.d });
+    expect(b.sync.mock.calls[0]![2]).toMatchObject({ quiet: true });
+    const c = deps(() => mk(1));
+    await scanMailboxReplies(acct(null), { deadline: NOW + 60_000, clock: () => NOW, deps: c.d });
+    expect(c.sync.mock.calls[0]![2]).toMatchObject({ quiet: true });
+    expect(c.source.listInboxSince.mock.calls[0]![0]).toBe(NOW - 3 * 86_400_000); // a first run looks back 3 days
+  });
+
+  it('reads a long gap one day at a time, oldest first', async () => {
+    const { source, d } = deps(() => mk(1));
+    const prev = new Date(NOW - 3 * 86_400_000 - OVERLAP_MS + 1000);
+    await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
+    const starts = source.listInboxSince.mock.calls.map((c) => c[0]);
+    expect(starts.length).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < starts.length; i++) expect(starts[i]! - starts[i - 1]!).toBe(WINDOW_MS);
+    expect(saved[0].data.replyScanAt).toEqual(new Date(NOW));
+  });
+
+  it('never moves the mark past a window that failed, and keeps the reason', async () => {
+    let n = 0;
+    const sync = vi.fn(async () => (++n === 2 ? syncOk({ errors: ['m1: Backend Error'] }) : syncOk()));
+    const { source, d } = deps(() => mk(2), sync);
+    const prev = new Date(NOW - 3 * 86_400_000);
+    const r = await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
+    expect(source.listInboxSince).toHaveBeenCalledTimes(2); // stops at the failed window
+    expect(r.more).toBe(true);
+    expect(r.errors).toBe(1);
+    const firstWindowEnd = prev.getTime() - OVERLAP_MS + WINDOW_MS;
+    expect(saved[0].data.replyScanAt).toEqual(new Date(firstWindowEnd)); // only the finished window counts
+    expect(saved[0].data.replyScanError).toContain('Backend Error');
+  });
+
+  it('a mailbox that cannot be listed keeps its old mark and records the error', async () => {
+    const source = { listInboxSince: vi.fn(async () => { throw new Error('invalid_grant'); }) };
+    const prev = new Date(NOW - HOUR);
+    const r = await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: { source: () => source as any, sync: vi.fn() as any } });
+    expect(r.ok).toBe(false);
+    expect(saved[0].data.replyScanAt).toEqual(prev);
+    expect(saved[0].data.replyScanError).toContain('invalid_grant');
+  });
+
+  it('stops when time runs out and resumes from the last finished day next run', async () => {
+    let t = NOW;
+    const { source, d } = deps(() => mk(1));
+    const prev = new Date(NOW - 3 * 86_400_000);
+    const r = await scanMailboxReplies(acct(prev), { deadline: NOW + 10_000, clock: () => { t += 4_000; return t; }, deps: d });
+    expect(r.more).toBe(true);
+    expect(source.listInboxSince.mock.calls.length).toBeLessThan(4);
+    expect(saved[0].data.replyScanAt.getTime()).toBeGreaterThan(prev.getTime() - OVERLAP_MS);
+  });
+});
+
+describe('runReplyScan', () => {
+  it('visits never-scanned mailboxes first, then the longest-unscanned, and reaches all of them', async () => {
+    for (let i = 0; i < 12; i++) accounts.push({ id: `a${i}`, emailAddress: `m${i}@x.com`, replyScanAt: i % 4 === 0 ? null : new Date(NOW - i * 600_000) });
+    const order: string[] = [];
+    const d = { source: () => ({ listInboxSince: async () => [] }) as any, sync: vi.fn() as any };
+    const spy = vi.fn((a: any) => { order.push(a.emailAddress); return d.source(); });
+    const summary = await runReplyScan({ budgetMs: 60_000, clock: () => NOW, deps: { source: spy as any, sync: d.sync }, concurrency: 1 });
+    expect(order).toHaveLength(12);
+    expect(order.slice(0, 3).sort()).toEqual(['m0@x.com', 'm4@x.com', 'm8@x.com']);
+    expect(order.indexOf('m11@x.com')).toBeLessThan(order.indexOf('m1@x.com')); // 11 is older than 1
+    expect(summary.mailboxes).toHaveLength(12);
+    expect(summary.notReached).toEqual([]);
+  });
+
+  it('lists the mailboxes it ran out of time for, so they go first next run', async () => {
+    for (let i = 0; i < 5; i++) accounts.push({ id: `a${i}`, emailAddress: `m${i}@x.com`, replyScanAt: null });
+    let t = NOW;
+    const d = { source: () => ({ listInboxSince: async () => [] }) as any, sync: vi.fn() as any };
+    const summary = await runReplyScan({ budgetMs: 12_000, clock: () => { t += 3_000; return t; }, deps: d, concurrency: 1 });
+    expect(summary.notReached.length).toBeGreaterThan(0);
+    expect(summary.mailboxes.length + summary.notReached.length).toBe(5);
+  });
+});

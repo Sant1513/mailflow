@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db/client';
 import { authorizedClientFor, markAccountExpired } from '@/lib/gmail/oauth';
 import { parseAddressList, parseGmailMessage, type GmailMessage } from '@/lib/gmail/parseMessage';
 import { ingestInboundMessage, RetryLaterError, type IngestOutcome } from '@/lib/gmail/ingest';
+import { classifyInbound } from '@/lib/conversations/classify';
 import { parseUnsubscribeSubject } from '@/lib/email/unsubscribeByEmail';
 import { recruiterSendRefs } from '@/lib/recruiterSend/replies';
 import { looksLikeDeliveryReport } from '@/lib/email/dsn';
@@ -74,11 +75,19 @@ export interface GmailSource {
   listHistory(startHistoryId: string, maxEntries?: number): Promise<{ entries: HistoryEntry[]; historyId: string | null }>;
   /** Bounded recent INBOX + SENT scan for the fallback path. */
   listRecentInbox(maxResults: number): Promise<{ entries: HistoryEntry[]; historyId: string | null }>;
+  /** Everything received since a moment (inbox and archived, not sent / drafts / spam / trash), newest first, up to `max` (lib/gmail/backfill.ts: a gap in the history). */
+  listInboxSince(sinceMs: number, max: number, untilMs?: number): Promise<HistoryEntry[]>;
   /** Headers + labels only: ~1/5 the cost of a full fetch. Null when the message is gone. */
   getMessageMetadata(id: string): Promise<MessageMetadata | null>;
   getMessage(id: string): Promise<GmailMessage | null>;
   getProfileHistoryId(): Promise<string | null>;
 }
+
+/**
+ * What counts as mail received: the inbox and everything archived or filed out of it (a filter that skips the inbox must not hide a
+ * reply), but not what we sent, drafts, spam or trash.
+ */
+const RECEIVED = '-in:sent -in:drafts -in:spam -in:trash';
 
 export class GmailHistoryGone extends Error {
   constructor() {
@@ -151,20 +160,37 @@ export function gmailSourceFor(account: EmailProviderAccount): GmailSource {
 
     async listRecentInbox(maxResults) {
       const gmail = await api();
-      const res = await gmail.users.messages.list({
-        userId: 'me',
-        maxResults,
-        // Only recent mail: this is a recovery/bootstrap path, not a backfill.
-        // Inbox for student replies, Sent for the team's own Gmail replies.
-        q: 'newer_than:7d (in:inbox OR in:sent)',
-      });
+      // The cursor is read BEFORE listing, so mail arriving while we list is covered by the history that starts here.
       const profile = await gmail.users.getProfile({ userId: 'me' });
-      return {
-        entries: (res.data.messages ?? [])
-          .filter((m) => !!m.id)
-          .map((m) => ({ messageId: m.id!, threadId: m.threadId ?? null, labelIds: null })),
-        historyId: profile.data.historyId ?? null,
+      const list = async (q: string, max: number) => {
+        const out: HistoryEntry[] = [];
+        let pageToken: string | undefined;
+        do {
+          const res = await gmail.users.messages.list({ userId: 'me', q, maxResults: Math.min(500, max - out.length), pageToken });
+          for (const m of res.data.messages ?? []) if (m.id) out.push({ messageId: m.id, threadId: m.threadId ?? null, labelIds: null });
+          pageToken = res.data.nextPageToken ?? undefined;
+        } while (pageToken && out.length < max);
+        return out;
       };
+      // The INBOX and SENT are listed separately: a mailbox that sends in bulk has hundreds of sent messages an hour, and
+      // one combined list of the newest 100 was all of them, with every reply further down and never reached.
+      const inbox = await list(`${RECEIVED} newer_than:30d`, maxResults);
+      const sent = await list('in:sent newer_than:7d', 100);
+      const seen = new Set<string>();
+      const entries = [...inbox, ...sent].filter((e) => (seen.has(e.messageId) ? false : (seen.add(e.messageId), true)));
+      return { entries, historyId: profile.data.historyId ?? null };
+    },
+
+    async listInboxSince(sinceMs, max, untilMs) {
+      const gmail = await api();
+      const out: HistoryEntry[] = [];
+      let pageToken: string | undefined;
+      do {
+        const res = await gmail.users.messages.list({ userId: 'me', q: `${RECEIVED} after:${Math.floor(sinceMs / 1000)}${untilMs ? ` before:${Math.ceil(untilMs / 1000)}` : ''}`, maxResults: Math.min(500, max - out.length), pageToken });
+        for (const m of res.data.messages ?? []) if (m.id) out.push({ messageId: m.id, threadId: m.threadId ?? null, labelIds: null });
+        pageToken = res.data.nextPageToken ?? undefined;
+      } while (pageToken && out.length < max);
+      return out;
     },
 
     async getMessageMetadata(id) {
@@ -235,6 +261,16 @@ export interface SyncResult {
   newHistoryId: string | null;
   elapsedMs: number;
   errors: string[];
+  /** dryRun only: what would be stored (nothing is). */
+  preview?: PreviewRow[];
+}
+
+export interface PreviewRow {
+  gmailMessageId: string;
+  from: string;
+  subject: string;
+  at: Date;
+  classification: string;
 }
 
 export interface SyncOptions {
@@ -244,9 +280,16 @@ export interface SyncOptions {
   maxMessages?: number;
   /** Parallel Gmail fetches. */
   concurrency?: number;
+  /** Work on these messages instead of asking Gmail for the history (a backfill window). The history cursor is not moved. */
+  entries?: HistoryEntry[];
+  /** Read and classify what would be stored, but store nothing and move no cursor (result.preview). */
+  dryRun?: boolean;
+  /** Store old mail without notifying, firing webhooks or running AI / reply rules (see IngestOptions.quiet). */
+  quiet?: boolean;
 }
 
-const SCAN_LIMIT = 100;
+/** Messages listed from the INBOX when a mailbox has no usable history cursor (its first sync, or history older than Gmail keeps). */
+const SCAN_LIMIT = 600;
 /** Messages listed per run on the history path; the rest are picked up by the next run. */
 const HISTORY_WINDOW = 1000;
 const DEFAULT_BUDGET_MS = 40_000;
@@ -338,7 +381,10 @@ export async function syncAccount(
   let historyId: string | null = null;
 
   try {
-    if (account.gmailHistoryId) {
+    if (options.entries) {
+      entries = options.entries;
+      result.path = 'scan';
+    } else if (account.gmailHistoryId) {
       try {
         const h = await source.listHistory(account.gmailHistoryId, HISTORY_WINDOW);
         entries = h.entries;
@@ -379,6 +425,10 @@ export async function syncAccount(
 
   const threadIds = Array.from(new Set(entries.map((e) => e.threadId).filter((t): t is string => !!t)));
   const knownThreads = new Set<string>();
+  // Threads known only because a Recruiter send started them (no conversation yet). Our own copies of the bulk emails sit in these
+  // threads by the thousand; there is nothing to attach them to, so they are not fetched (a full fetch each, per sent email).
+  const recruiterOnly = new Set<string>();
+  const isOwnBulkCopy = (labels: string[] | null | undefined, threadId: string) => !!labels && labels.includes('SENT') && !labels.includes('INBOX') && recruiterOnly.has(threadId);
   for (const ids of chunk(threadIds, 500)) {
     const rows = await prisma.conversation.findMany({
       where: { emailProviderAccountId: account.id, gmailThreadId: { in: ids } },
@@ -386,7 +436,10 @@ export async function syncAccount(
     });
     for (const r of rows) if (r.gmailThreadId) knownThreads.add(r.gmailThreadId);
     // Threads started by a Recruiter Bulk Send from this mailbox: recruiters' replies land there.
-    for (const t of (await recruiterSendRefs(account, ids, [])).threads) knownThreads.add(t);
+    for (const t of (await recruiterSendRefs(account, ids, [])).threads) {
+      if (!knownThreads.has(t)) recruiterOnly.add(t);
+      knownThreads.add(t);
+    }
   }
 
   const outOfBudget = () => Date.now() - startedAt > budgetMs;
@@ -395,12 +448,19 @@ export async function syncAccount(
   // The first message keeps failing in a way that may pass (cursor held with no progress).
   let stuckNow = false;
   let stuckCleared = false;
+  // A message failed in a way that may pass: the next run must look at this window again.
+  let heldByRetry = false;
 
   const ingestFull = async (messageId: string) => {
     const raw = await source.getMessage(messageId);
     if (!raw) return;
     result.fetched += 1;
-    const outcome: IngestOutcome = await ingestInboundMessage(account, parseGmailMessage(raw));
+    const parsed = parseGmailMessage(raw);
+    if (options.dryRun) {
+      (result.preview ??= []).push({ gmailMessageId: parsed.gmailMessageId, from: parsed.from?.email ?? '', subject: parsed.subject, at: parsed.sentAt, classification: classifyInbound(parsed).classification });
+      return;
+    }
+    const outcome: IngestOutcome = await ingestInboundMessage(account, parsed, { quiet: options.quiet });
     if (outcome.status === 'STORED') result.stored += 1;
     else if (outcome.status === 'DUPLICATE' || outcome.status === 'DUPLICATE_OTHER_MAILBOX') result.duplicates += 1;
     else if (outcome.status === 'OUTBOUND_ALREADY_RECORDED') result.outbound += 1;
@@ -426,7 +486,8 @@ export async function syncAccount(
       } else if ((e.labelIds ?? []).some((l) => SKIP_LABELS.has(l))) {
         result.ignored += 1;
       } else if (e.threadId && knownThreads.has(e.threadId)) {
-        toIngest.push(e.messageId);
+        if (isOwnBulkCopy(e.labelIds, e.threadId)) result.outbound += 1;
+        else toIngest.push(e.messageId);
       } else if (e.labelIds && e.labelIds.includes('SENT') && !e.labelIds.includes('INBOX')) {
         // Our own mail in a thread MailFlow does not know: nothing to attach it to.
         result.outbound += 1;
@@ -461,7 +522,8 @@ export async function syncAccount(
       if (m.meta.labelIds.some((l) => SKIP_LABELS.has(l))) {
         result.ignored += 1;
       } else if (m.meta.threadId && knownThreads.has(m.meta.threadId)) {
-        toIngest.push(m.entry.messageId);
+        if (isOwnBulkCopy(m.meta.labelIds, m.meta.threadId)) result.outbound += 1;
+        else toIngest.push(m.entry.messageId);
       } else if (m.meta.fromEmail === ownAddress) {
         result.outbound += 1;
       } else if (isCodedUnsubscribe(m.meta.subject)) {
@@ -535,6 +597,7 @@ export async function syncAccount(
       }
     }
     if (firstRetry >= 0) {
+      heldByRetry = true;
       // Hold the cursor on the last history record wholly before the failed message (records
       // can hold several messages), so the next run fetches it again. Ingestion is idempotent,
       // so anything re-read after that point is recorded once.
@@ -560,7 +623,15 @@ export async function syncAccount(
   // failed for good (permanent error) is logged and passed, so one bad message
   // can't stop every future reply from syncing; one that failed for a reason
   // that may pass (isTransientSyncError) holds the cursor before it.
-  const cursor = result.remaining > 0 ? (result.path === 'history' ? lastDoneRecordId : null) : historyId;
+  // A listing from the history moves to its end, or (stopped early) to the last record finished. A scan (first sync, history older
+  // than Gmail keeps) moves to the profile's history id read before it listed, even when it stopped early: with the cursor left
+  // where it was, every run re-read the same newest messages and never reached the rest (the mailboxes that never synced).
+  // Only a message to retry holds it. A backfill window (options.entries) and a dry run never move it.
+  const keepCursor = !!options.entries || !!options.dryRun;
+  let cursor: string | null;
+  if (keepCursor) cursor = null;
+  else if (result.path === 'scan') cursor = heldByRetry ? null : historyId;
+  else cursor = result.remaining > 0 ? lastDoneRecordId : historyId;
   if (cursor) {
     await prisma.emailProviderAccount.update({
       where: { id: account.id },
@@ -568,10 +639,12 @@ export async function syncAccount(
     });
     result.newHistoryId = cursor;
   }
-  if (stuckNow && !account.syncStuckSince) {
-    await prisma.emailProviderAccount.update({ where: { id: account.id }, data: { syncStuckSince: new Date() } });
-  } else if (stuckCleared && !cursor) {
-    await prisma.emailProviderAccount.update({ where: { id: account.id }, data: { syncStuckSince: null } });
+  if (!keepCursor) {
+    if (stuckNow && !account.syncStuckSince) {
+      await prisma.emailProviderAccount.update({ where: { id: account.id }, data: { syncStuckSince: new Date() } });
+    } else if (stuckCleared && !cursor) {
+      await prisma.emailProviderAccount.update({ where: { id: account.id }, data: { syncStuckSince: null } });
+    }
   }
 
   return finish();

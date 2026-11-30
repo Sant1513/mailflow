@@ -508,6 +508,11 @@ model EmailProviderAccount {
   bounceScanError String?
   /// Notices read from this mailbox so far.
   bounceScanNotices Int       @default(0)
+  /// Reply scan (lib/gmail/replyScan.ts): every connected mailbox's received mail is read for replies to MailFlow sends on a schedule,
+  /// independent of the inbox sync's history cursor, so a backup mailbox whose sync is behind, broken or never started is still read.
+  /// Everything up to replyScanAt has been read; a failure is kept in replyScanError.
+  replyScanAt     DateTime?
+  replyScanError  String?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 

@@ -206,6 +206,7 @@ async function main() {
   const m1 = gmailMsg({ id: `sync1-${stamp}`, threadId, from: studentEmail, to: user.email, subject: 'Re: RPG Clearance', messageId: `<s1-${stamp}@example.com>`, inReplyTo: ourMessageId, text: 'via sync' });
   const source: GmailSource = {
     listHistory: async (start) => { check('history path used with stored cursor', start === '1000', start); return { entries: [{ messageId: m1.id!, threadId, labelIds: ['INBOX'] }, { messageId: 'gone-id', threadId: 'thread-unknown', labelIds: ['INBOX'] }], historyId: '2000' }; },
+    listInboxSince: async () => [],
     listRecentInbox: async () => ({ entries: [], historyId: '9999' }),
     getMessageMetadata: async () => null,
     getMessage: async (id) => (id === m1.id ? m1 : null),
@@ -220,6 +221,7 @@ async function main() {
 
   const goneSource: GmailSource = {
     listHistory: async () => { throw new GmailHistoryGone(); },
+    listInboxSince: async () => [],
     listRecentInbox: async () => ({ entries: [], historyId: '3000' }),
     getMessageMetadata: async () => null,
     getMessage: async () => null,

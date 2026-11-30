@@ -92,6 +92,35 @@ describe('cross-mailbox duplicate inbound', () => {
     expect(dispatchWebhook).not.toHaveBeenCalled();
   });
 
+  it('two readers reaching the same message at once: the loser is a duplicate, not an error to retry for ever', async () => {
+    db.$transaction.mockRejectedValueOnce(Object.assign(new Error('Unique constraint failed on gmailMessageId'), { code: 'P2002' }));
+    db.conversationMessage.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'msg-won' } as any);
+    const out = await ingestInboundMessage(mailboxB, msg());
+    expect(out).toEqual({ status: 'DUPLICATE', messageId: 'msg-won' });
+  });
+
+  it('a lost race that stored nothing under this id is retried later', async () => {
+    db.$transaction.mockRejectedValueOnce(Object.assign(new Error('Unique constraint failed on the thread'), { code: 'P2002' }));
+    await expect(ingestInboundMessage(mailboxB, msg())).rejects.toThrow(/trying again/);
+  });
+
+  it('quiet (old mail brought in after a gap): stored, but no notification, AI, triage or webhook', async () => {
+    const out = await ingestInboundMessage(mailboxB, msg(), { quiet: true });
+    expect(out.status).toBe('STORED');
+    expect(tx.conversationMessage.create).toHaveBeenCalledTimes(1);
+    expect(tx.notification.create).not.toHaveBeenCalled();
+    expect(classifyStoredMessage).not.toHaveBeenCalled();
+    expect(triageReply).not.toHaveBeenCalled();
+    expect(dispatchWebhook).not.toHaveBeenCalled();
+  });
+
+  it('not quiet (a live reply): the notification, AI and webhook still happen', async () => {
+    await ingestInboundMessage(mailboxB, msg());
+    expect(tx.notification.create).toHaveBeenCalledTimes(1);
+    expect(classifyStoredMessage).toHaveBeenCalledTimes(1);
+    expect(dispatchWebhook).toHaveBeenCalledTimes(1);
+  });
+
   it('a different workspace is a different inbox: both are stored (the lookup is scoped to the workspace)', async () => {
     // The database answers "nothing" for workspace w9, which is what the scoped query returns.
     await ingestInboundMessage({ ...mailboxB, workspaceId: 'w9' }, msg());

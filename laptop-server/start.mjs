@@ -342,6 +342,8 @@ const JOBS = [
   { name: 'send-queue', path: '/api/cron/send-queue?reason=laptop', everyMin: 1 },
   { name: 'recruiter-send', path: '/api/cron/recruiter-send?reason=laptop', everyMin: 1 },
   { name: 'gmail-sync', path: '/api/cron/gmail-sync', everyMin: 15 },
+  { name: 'bounce-scan', path: '/api/cron/bounce-scan', everyMin: 15 },
+  { name: 'reply-scan', path: '/api/cron/reply-scan', everyMin: 10 },
   { name: 'follow-ups', path: '/api/cron/follow-ups', everyMin: 15 },
   { name: 'sheets-sync', path: '/api/cron/sheets-sync', everyMin: 15 },
   { name: 'scheduled-send', path: '/api/cron/scheduled-send', dailyAt: [0, 0] },

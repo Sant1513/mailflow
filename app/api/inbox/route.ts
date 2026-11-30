@@ -6,6 +6,7 @@ import { resolveWorkspaceId } from '@/lib/permissions/workspace';
 import { ConversationStatus, MessageClassification, Prisma } from '@prisma/client';
 import { checkSlaBreach } from '@/lib/sla';
 import { ownersSharingWith, teamScope } from '@/lib/conversations/access';
+import { accountScope, replySyncHealth } from '@/lib/gmail/health';
 
 /**
  * §51 Inbox list. Filters: unread | mine | open | waiting | resolved | all,
@@ -129,6 +130,10 @@ export const GET = withErrorHandling(async (req) => {
     owners = grouped.map((g) => ({ id: g.ownerId, name: people.find((p) => p.id === g.ownerId)?.name ?? 'Unknown', count: g._count._all })).sort((a, b) => b.count - a.count);
   }
 
+  // Team view: are replies actually being read from every mailbox? (lib/gmail/health.ts)
+  const mailScope = scope === 'team' ? accountScope(session) : null;
+  const replySync = mailScope ? await replySyncHealth(mailScope).catch(() => undefined) : undefined;
+
   // For each conversation, fetch the first (oldest) message direction in a single
   // bulk query so we can show a "direct inbound" badge for pre-Rule-3 conversations.
   const convIds = conversations.map((c) => c.id);
@@ -191,5 +196,6 @@ export const GET = withErrorHandling(async (req) => {
     hasSharedInboxes: sharingOwners.length > 0,
     canSeeTeam: !!team,
     owners,
+    replySync,
   });
 });

@@ -60,7 +60,15 @@ function toEnum(value: string): MessageClassification {
   return (MessageClassification as Record<string, MessageClassification>)[value] ?? MessageClassification.UNKNOWN;
 }
 
-export async function ingestInboundMessage(account: AccountShape, message: ParsedMessage): Promise<IngestOutcome> {
+/**
+ * `quiet`: used when old mail is brought in after a gap (lib/gmail/backfill.ts). The message is stored exactly the
+ * same, but nobody is notified about it one by one, no webhook fires and no AI / reply rule runs on something days old.
+ */
+export interface IngestOptions {
+  quiet?: boolean;
+}
+
+export async function ingestInboundMessage(account: AccountShape, message: ParsedMessage, opts: IngestOptions = {}): Promise<IngestOutcome> {
   // Already have it? (webhook redelivery, overlapping history windows)
   const existing = await prisma.conversationMessage.findUnique({
     where: { gmailMessageId: message.gmailMessageId },
@@ -379,7 +387,7 @@ export async function ingestInboundMessage(account: AccountShape, message: Parse
       },
     });
 
-    if (isReply) {
+    if (isReply && !opts.quiet) {
       // §87 notify the conversation owner (or assignee).
       await tx.notification.create({
         data: {
@@ -403,8 +411,18 @@ export async function ingestInboundMessage(account: AccountShape, message: Parse
   // Six round trips against a hosted database can exceed Prisma's 5s
   // default interactive-transaction timeout (P2028), which would drop
   // every inbound reply. The work is bounded, so a generous ceiling is safe.
-  { timeout: 30_000, maxWait: 10_000 });
+  { timeout: 30_000, maxWait: 10_000 }).catch(async (err: unknown) => {
+    // Two readers (the history sync and the reply scan) can reach the same message at the same moment; the loser of the race hits the
+    // unique id (or the unique thread). The message is stored once, by the other: that is a duplicate, not a failure to retry for ever.
+    if ((err as { code?: string })?.code === 'P2002') {
+      const dup = await prisma.conversationMessage.findUnique({ where: { gmailMessageId: message.gmailMessageId }, select: { id: true } });
+      if (dup) return { alreadyStored: dup.id } as const;
+      throw new RetryLaterError('Another reader was storing this thread at the same moment; trying again.', err);
+    }
+    throw err;
+  });
 
+  if ('alreadyStored' in result) return { status: 'DUPLICATE', messageId: result.alreadyStored };
   if ('duplicateOf' in result && result.duplicateOf) {
     return { status: 'DUPLICATE_OTHER_MAILBOX', messageId: result.duplicateOf.id, conversationId: result.duplicateOf.conversationId };
   }
@@ -426,7 +444,7 @@ export async function ingestInboundMessage(account: AccountShape, message: Parse
     // §80 AI intent, stored beside the header-first result. Best effort:
     // AI being off, over limit or slow never delays or fails ingestion.
     const aiCtx = { userId: owner.userId, organizationId: account.organizationId, workspaceId: owner.workspaceId };
-    const intent = await classifyStoredMessage(result.messageId, aiCtx);
+    const intent = opts.quiet ? null : await classifyStoredMessage(result.messageId, aiCtx);
     // AI triage (tag, assign, close thank-yous, draft an answer): best effort, per-org settings.
     if (intent) {
       await triageReply({
@@ -442,12 +460,14 @@ export async function ingestInboundMessage(account: AccountShape, message: Parse
       await applyReplyRules({ conversationId: result.conversationId, intent: intent.intent, confidence: intent.confidence });
     }
 
-    dispatchWebhook(owner.workspaceId, 'conversation.message.received', {
-      conversationId: result.conversationId,
-      messageId: result.messageId,
-      senderEmail: fromEmail,
-      classification: cls.classification,
-    }).catch(() => undefined);
+    if (!opts.quiet) {
+      dispatchWebhook(owner.workspaceId, 'conversation.message.received', {
+        conversationId: result.conversationId,
+        messageId: result.messageId,
+        senderEmail: fromEmail,
+        classification: cls.classification,
+      }).catch(() => undefined);
+    }
   }
 
   return { status: 'STORED', ...stored, classification: cls.classification };

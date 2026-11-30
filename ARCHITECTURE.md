@@ -171,7 +171,19 @@ mutations while `viewingAs` is set.
   every 15 minutes on the laptop when active, and once a day as a Vercel
   cron backstop. It uses `users.history.list` from the stored `historyId`.
   When there is no history id, or the history has expired, it falls back to
-  a bounded scan of recent INBOX + SENT.
+  a scan of the last 30 days of received mail (inbox and archived, up to 600)
+  plus the last 7 days of SENT, and takes the profile's history id read
+  *before* listing as the new cursor (even if it stopped early), so the next
+  run reads only what is new.
+  Mailboxes are visited **longest-unsynced first, three at a time**: a fixed
+  order in a 50-second run meant the same few mailboxes used all of it while
+  20+ others (the backup mailboxes Recruiter sends go out from) were never
+  reached and their replies were never read (found 2026-12-01).
+- **Backfill:** `lib/gmail/backfill.ts` (`scripts/backfill-replies.ts`) reads a
+  mailbox's received mail from a given date through the same triage and
+  storing, quietly (no notification, webhook or AI per old message), for a gap
+  like that. Without `--apply` it only reports. The Team replies view shows a
+  notice when a mailbox is behind or disconnected (`lib/gmail/health.ts`).
 - **Push (optional):** only when `GMAIL_PUBSUB_TOPIC` is set. Gmail notifies
   Pub/Sub, which POSTs to `/api/webhooks/gmail`, which syncs that mailbox at
   once. A watch lasts 7 days and is renewed from the scheduled sync when
@@ -335,7 +347,7 @@ GitHub Actions (`.github/workflows/follow-up-reminders.yml`, workflow
 
 | Cadence (GitHub) | Endpoint | What it does |
 | --- | --- | --- |
-| every 15 min | `/api/cron/dispatch` | Starts the campaign or recruiter sender only if there is work. After 8 PM IST on working days, it also sends the daily report if it hasn't gone out. |
+| every 15 min | `/api/cron/dispatch` | Starts the campaign or recruiter sender only if there is work; runs the bounce scan (`lib/email/bounceScan.ts`) in the time that is left; after 8 PM IST on working days, also sends the daily report if it hasn't gone out. |
 | every 30 min | `/api/cron/gmail-sync` | Syncs every connected mailbox; renews push watches; refreshes profile photos weekly. |
 | hourly | `/api/cron/follow-ups`, `/api/cron/sheets-sync` | Follow-up reminders; Google Sheets sync. |
 

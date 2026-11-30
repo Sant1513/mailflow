@@ -21,22 +21,31 @@ const authorised = cronAuthorised;
 export async function GET(req: Request) {
   if (!authorised(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const startedAt = new Date();
-  const accounts = await prisma.emailProviderAccount.findMany({ where: { status: 'CONNECTED', refreshTokenEnc: { not: null } }, take: 50 });
+  const connected = await prisma.emailProviderAccount.findMany({ where: { status: 'CONNECTED', refreshTokenEnc: { not: null } }, take: 200 });
+  // Longest-unsynced first (never synced = first). The run is short, and a fixed order meant the same few mailboxes used all of
+  // it every time while 20+ others (the backup mailboxes Recruiter sends go out from) were never reached: their replies were
+  // never read. Now each run continues where the last one ran out of time, the way the bounce scan does.
+  const accounts = connected.sort((x, y) => (x.lastSyncAt?.getTime() ?? 0) - (y.lastSyncAt?.getTime() ?? 0) || x.id.localeCompare(y.id));
   const results: { accountId: string; email: string; path?: string; listed?: number; stored?: number; fetched?: number; remaining?: number; elapsedMs?: number; errors: number; error?: string }[] = [];
   const deadline = Date.now() + 50_000;
-  for (const account of accounts) {
-    const left = deadline - Date.now();
-    if (left < 5_000) {
-      results.push({ accountId: account.id, email: account.emailAddress, errors: 0, error: 'Skipped: out of time this run; next run picks it up.' });
-      continue;
+  const queue = [...accounts];
+  const worker = async () => {
+    for (let account = queue.shift(); account; account = queue.shift()) {
+      const left = deadline - Date.now();
+      if (left < 5_000) {
+        results.push({ accountId: account.id, email: account.emailAddress, errors: 0, error: 'Skipped: out of time this run; it goes first next run.' });
+        continue;
+      }
+      try {
+        const r = await syncAccountToCompletion(account, { totalBudgetMs: Math.min(40_000, left - 2_000) });
+        results.push({ accountId: account.id, email: account.emailAddress, path: r.path, listed: r.listed, stored: r.stored, fetched: r.fetched, remaining: r.remaining, elapsedMs: r.elapsedMs, errors: r.errors.length, ...(r.errors.length ? { error: r.errors[0]!.slice(0, 200) } : {}) });
+      } catch (err) {
+        results.push({ accountId: account.id, email: account.emailAddress, errors: 1, error: ((err as Error).message ?? 'unknown').slice(0, 200) });
+      }
     }
-    try {
-      const r = await syncAccountToCompletion(account, { totalBudgetMs: Math.min(45_000, Math.floor(left / Math.max(1, accounts.length - results.length))) });
-      results.push({ accountId: account.id, email: account.emailAddress, path: r.path, listed: r.listed, stored: r.stored, fetched: r.fetched, remaining: r.remaining, elapsedMs: r.elapsedMs, errors: r.errors.length });
-    } catch (err) {
-      results.push({ accountId: account.id, email: account.emailAddress, errors: 1, error: ((err as Error).message ?? 'unknown').slice(0, 200) });
-    }
-  }
+  };
+  // A few mailboxes at a time: each is a different Google account, so there is no shared rate limit to protect.
+  await Promise.all(Array.from({ length: 3 }, worker));
   // Gmail push (lib/gmail/watch.ts): start or renew each mailbox's watch when it is due. Cheap
   // when nothing is due (no Gmail call); does nothing until GMAIL_PUBSUB_TOPIC is set.
   const watches: { email: string; until?: string; error?: string }[] = [];

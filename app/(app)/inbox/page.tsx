@@ -63,6 +63,8 @@ export default function InboxPage() {
   const [canSeeTeam, setCanSeeTeam] = useState(false);
   const [ownerId, setOwnerId] = useState('');
   const [owners, setOwners] = useState<{ id: string; name: string; count: number }[]>([]);
+  // Team view: mailboxes whose replies are not being read (behind, or disconnected). Empty when all is well.
+  const [replySync, setReplySync] = useState<{ lagging: { email: string; minutes: number | null }[]; unreadable: { email: string; status: string }[] } | null>(null);
   const [q, setQ] = useState('');
   const [assigneeId, setAssigneeId] = useState('');
   const [tag, setTag] = useState('');
@@ -106,6 +108,7 @@ export default function InboxPage() {
       setHasShared(!!json.hasSharedInboxes);
       setCanSeeTeam(!!json.canSeeTeam);
       setOwners(json.owners ?? []);
+      setReplySync(json.replySync ?? null);
       setSelected(new Set()); // clear selection on reload
     } catch (err) {
       if (seq === loadSeq.current) setLoadError(err instanceof Error && err.message !== 'Failed to fetch' ? err.message : 'The inbox could not be loaded. Check your connection and try again.');
@@ -260,6 +263,22 @@ export default function InboxPage() {
               <option value="">Everyone ({owners.reduce((s, o) => s + o.count, 0).toLocaleString()})</option>
               {owners.map((o) => <option key={o.id} value={o.id}>{o.name} ({o.count.toLocaleString()})</option>)}
             </select>
+          </div>
+        )}
+
+        {scope === 'team' && replySync && (replySync.lagging.length > 0 || replySync.unreadable.length > 0) && (
+          <div role="status" className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-[11px] leading-snug text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
+            <div className="font-semibold">Some replies may be missing</div>
+            {replySync.unreadable.length > 0 && (
+              <p className="mt-1" title={replySync.unreadable.map((m) => `${m.email} (${m.status.toLowerCase()})`).join('; ')}>
+                {replySync.unreadable.length} mailbox{replySync.unreadable.length === 1 ? ' is' : 'es are'} disconnected, so replies sent to {replySync.unreadable.length === 1 ? 'it' : 'them'} cannot be read until {replySync.unreadable.length === 1 ? 'its owner reconnects' : 'their owners reconnect'} Gmail: {replySync.unreadable.slice(0, 3).map((m) => m.email).join(', ')}{replySync.unreadable.length > 3 ? ` and ${replySync.unreadable.length - 3} more` : ''}.
+              </p>
+            )}
+            {replySync.lagging.length > 0 && (
+              <p className="mt-1" title={replySync.lagging.map((m) => `${m.email} (${m.minutes === null ? 'never synced' : `${Math.round(m.minutes / 60)} h ago`})`).join('; ')}>
+                {replySync.lagging.length} mailbox{replySync.lagging.length === 1 ? ' has' : 'es have'} not been read for over 3 hours; the next sync catches {replySync.lagging.length === 1 ? 'it' : 'them'} up.
+              </p>
+            )}
           </div>
         )}
 

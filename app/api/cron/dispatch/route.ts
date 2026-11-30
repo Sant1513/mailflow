@@ -7,6 +7,8 @@ import { kickRecruiterWorker, takeOverSilentLaptopSends } from '@/lib/recruiterS
 import { dueReportDay } from '@/lib/digest/dailyActivity';
 import { dispatchDailyReport } from '@/lib/digest/dispatch';
 import { controlDb } from '@/lib/system/serverState';
+import { runBounceScan } from '@/lib/email/bounceScan';
+import { replyScanStale, runReplyScan } from '@/lib/gmail/replyScan';
 
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
@@ -46,11 +48,41 @@ export async function GET(req: Request) {
       await handOverToSendWorker('dispatch-after-error', { continuation: true });
     }
   }
+  // The bounce scan (lib/email/bounceScan.ts) is meant to run every 15 minutes, but it was only on the GitHub schedule, which fires a
+  // few times a day: 25 mailboxes went 1 to 5 days unscanned and their bounces were not suppressed (found 2026-12-01). This call
+  // already arrives every 15 minutes from the database timer, so the scan rides along, in whatever time the senders left. Each
+  // mailbox remembers how far it has read and the longest-waiting goes first, so a short run still moves every mailbox forward.
+  let bounceScan: unknown = null;
+  const spentMs = Date.now() - now.getTime();
+  if (spentMs < 25_000) {
+    try {
+      const s = await runBounceScan({ budgetMs: Math.min(20_000, 55_000 - spentMs) });
+      bounceScan = { mailboxes: s.mailboxes.length, notices: s.notices, suppressed: s.suppressed, notReached: s.notReached.length, errors: s.errors };
+    } catch (err) {
+      console.error('[dispatch] bounce scan failed', (err as Error).message);
+      bounceScan = { error: (err as Error).message.slice(0, 120) };
+    }
+  }
+  // The reply scan (lib/gmail/replyScan.ts) has its own 10-minute timer; this is the fallback: if some mailbox has not been
+  // reply-scanned for 30 minutes (the timer is down), the heartbeat reads them itself, in what time is left.
+  let replyScan: unknown = null;
+  const spentAfterBounce = Date.now() - now.getTime();
+  if (spentAfterBounce < 35_000) {
+    try {
+      if (await replyScanStale()) {
+        const s = await runReplyScan({ budgetMs: Math.min(25_000, 56_000 - spentAfterBounce) });
+        replyScan = { mailboxes: s.mailboxes.length, stored: s.stored, notReached: s.notReached.length, errors: s.errors };
+      }
+    } catch (err) {
+      console.error('[dispatch] reply scan failed', (err as Error).message);
+      replyScan = { error: (err as Error).message.slice(0, 120) };
+    }
+  }
   // The daily report: only looked at once a report is due (8 PM–8 AM, Monday to Friday).
   let dailyReport: unknown = null;
   if (dueReportDay(now)) {
     const orgs = await prisma.organization.findMany({ select: { id: true } });
     dailyReport = await Promise.all(orgs.map((o) => dispatchDailyReport(o.id, { now }).catch((err: Error) => ({ organizationId: o.id, sent: false, reason: `error: ${err.message}` }))));
   }
-  return NextResponse.json({ campaignEmails, recruiterSends, startedCampaignSender: campaignEmails > 0, startedRecruiterSender: recruiterSends > 0, campaignRun, dailyReport });
+  return NextResponse.json({ campaignEmails, recruiterSends, startedCampaignSender: campaignEmails > 0, startedRecruiterSender: recruiterSends > 0, campaignRun, bounceScan, replyScan, dailyReport });
 }

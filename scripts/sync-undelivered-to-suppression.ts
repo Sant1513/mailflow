@@ -23,6 +23,7 @@
 import 'dotenv/config';
 import { prisma } from '../lib/db/client';
 import { recordHardBounce } from '../lib/email/bounces';
+import { SHARED_REASONS } from '../lib/suppressions/scope';
 
 const apply = process.argv.includes('--apply');
 
@@ -92,17 +93,21 @@ async function main() {
   const list = [...unique.values()].filter((c) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email));
   console.log(`Found ${all.length} failed / bounced record(s) → ${list.length} distinct address(es).`);
 
-  // Already suppressed in that workspace (any reason): left alone.
+  // Already blocked: the list is one per ORGANISATION for bounces and complaints (lib/suppressions/scope.ts), so a bounce saved in any
+  // workspace of the organisation counts; any other kind of entry (an unsubscribe, a manual one) counts in its own workspace.
+  const workspaces = await prisma.workspace.findMany({ select: { id: true, organizationId: true } });
+  const orgOf = new Map(workspaces.map((w) => [w.id, w.organizationId]));
   const have = new Set<string>();
   for (let i = 0; i < list.length; i += 1000) {
     const chunk = list.slice(i, i + 1000);
-    const rows = await prisma.emailSuppression.findMany({
-      where: { OR: [...new Set(chunk.map((c) => c.workspaceId))].map((w) => ({ workspaceId: w, email: { in: chunk.filter((c) => c.workspaceId === w).map((c) => c.email) } })) },
-      select: { workspaceId: true, email: true },
-    });
-    for (const r of rows) have.add(`${r.workspaceId}|${r.email.toLowerCase()}`);
+    const rows = await prisma.emailSuppression.findMany({ where: { email: { in: [...new Set(chunk.map((c) => c.email))] } }, select: { workspaceId: true, email: true, reason: true } });
+    for (const r of rows) {
+      have.add(`${r.workspaceId}|${r.email.toLowerCase()}`);
+      if ((SHARED_REASONS as readonly string[]).includes(r.reason)) have.add(`org:${orgOf.get(r.workspaceId)}|${r.email.toLowerCase()}`);
+    }
   }
-  const missing = list.filter((c) => !have.has(`${c.workspaceId}|${c.email}`));
+  const blocked = (c: Candidate) => have.has(`${c.workspaceId}|${c.email}`) || have.has(`org:${orgOf.get(c.workspaceId)}|${c.email}`);
+  const missing = list.filter((c) => !blocked(c));
   console.log(`Already on the suppression list: ${list.length - missing.length}. To add: ${missing.length}.\n`);
 
   const bySource = new Map<string, number>();

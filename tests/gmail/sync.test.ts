@@ -81,6 +81,27 @@ describe('Gmail sync progress', () => {
     expect(ingestInboundMessage).toHaveBeenCalledTimes(1);
     db.recruiterBlastGroup.findMany.mockReset().mockResolvedValue([]);
   });
+
+  it('does not fetch our own copies of the bulk emails (SENT, in a recruiter thread), only what arrives in the inbox', async () => {
+    db.recruiterBlastGroup.findMany.mockImplementation(async ({ where }: any) =>
+      where.OR.some((o: any) => o.gmailThreadId?.in) ? [{ gmailThreadId: 't0', messageIdHeader: '<s0>', accountId: 'acc1' }, { gmailThreadId: 't1', messageIdHeader: '<s1>', accountId: 'acc1' }] : [],
+    );
+    const source = sourceWith(2);
+    // m0: the bulk email itself in thread t0 (SENT); m1: a reply in thread t1 (INBOX)
+    source.listHistory.mockResolvedValue({
+      entries: [
+        { messageId: 'm0', threadId: 't0', labelIds: ['SENT'], historyRecordId: '101' },
+        { messageId: 'm1', threadId: 't1', labelIds: ['INBOX', 'UNREAD'], historyRecordId: '102' },
+      ],
+      historyId: '999',
+    });
+    source.getMessage.mockImplementation(async (id: string) => ({ id, threadId: id === 'm0' ? 't0' : 't1', labelIds: ['INBOX'], payload: { headers: [] } }));
+    const r = await syncAccount(account, source as any);
+    expect(source.getMessage).toHaveBeenCalledTimes(1);
+    expect(source.getMessage).toHaveBeenCalledWith('m1');
+    expect(r.outbound).toBe(1);
+    db.recruiterBlastGroup.findMany.mockReset().mockResolvedValue([]);
+  });
 });
 
 describe('Gmail sync — unsubscribe emails from the Unsubscribe button', () => {
@@ -228,5 +249,73 @@ describe('Gmail sync — bounce / delivery reports', () => {
     source.getMessageMetadata.mockResolvedValue(meta({ fromEmail: 'stranger@x.com', subject: 'Lunch?' }));
     await syncAccount(account, source as any);
     expect(source.getMessage).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * 2026-12-01: 20+ mailboxes that Recruiter sends go out from never synced (no cursor, lastSyncAt empty), so replies sent
+ * to them were never read. A first sync that stopped early left the cursor empty, so every run re-read the same newest
+ * messages and never got further.
+ */
+describe('Gmail sync — a mailbox with no history cursor', () => {
+  const noCursor = { ...account, gmailHistoryId: null };
+  const scanSource = (count: number) => {
+    const s = sourceWith(0);
+    s.listRecentInbox.mockResolvedValue({ entries: Array.from({ length: count }, (_, i) => ({ messageId: `m${i}`, threadId: `t${i}`, labelIds: null })), historyId: '777' } as any);
+    return s;
+  };
+
+  it('takes the profile history id as its cursor even when it stopped early, so the next run reads only what is new', async () => {
+    const r = await syncAccount(noCursor, scanSource(100) as any, { maxMessages: 40 });
+    expect(r.path).toBe('scan');
+    expect(r.remaining).toBeGreaterThan(0);
+    expect(r.newHistoryId).toBe('777');
+    expect(db.emailProviderAccount.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ gmailHistoryId: '777', lastSyncAt: expect.any(Date) }) }));
+  });
+
+  it('still holds back when a message has to be retried', async () => {
+    const source = scanSource(3);
+    source.getMessageMetadata.mockImplementation(async () => {
+      throw Object.assign(new Error('Backend Error'), { code: 503 });
+    });
+    const r = await syncAccount(noCursor, source as any);
+    expect(r.newHistoryId).toBeNull();
+  });
+});
+
+describe('Gmail sync — a backfill window and a dry run', () => {
+  const entries = [0, 1, 2].map((i) => ({ messageId: `m${i}`, threadId: `t${i}`, labelIds: null }));
+
+  it('works on the messages it is given, asks Gmail for no history and moves no cursor', async () => {
+    const source = sourceWith(0);
+    const r = await syncAccount(account, source as any, { entries });
+    expect(source.listHistory).not.toHaveBeenCalled();
+    expect(source.listRecentInbox).not.toHaveBeenCalled();
+    expect(db.emailProviderAccount.update).not.toHaveBeenCalled();
+    expect(r.newHistoryId).toBeNull();
+  });
+
+  it('stores quietly when asked (no notification, no webhook, no AI)', async () => {
+    db.conversation.findMany.mockResolvedValueOnce([{ gmailThreadId: 't0' }]);
+    const source = sourceWith(0);
+    source.getMessage.mockResolvedValue({ id: 'm0', threadId: 't0', labelIds: ['INBOX'], payload: { headers: [] } });
+    await syncAccount(account, source as any, { entries, quiet: true });
+    expect(ingestInboundMessage).toHaveBeenCalledWith(account, expect.anything(), { quiet: true });
+  });
+
+  it('a dry run reads and classifies what belongs to MailFlow but stores nothing', async () => {
+    db.conversation.findMany.mockResolvedValueOnce([{ gmailThreadId: 't0' }]);
+    const source = sourceWith(0);
+    source.getMessage.mockResolvedValue({
+      id: 'm0',
+      threadId: 't0',
+      labelIds: ['INBOX'],
+      payload: { headers: [{ name: 'From', value: 'Recruiter <hr@acme.com>' }, { name: 'Subject', value: 'Re: Hiring' }] },
+    });
+    const r = await syncAccount(account, source as any, { entries, dryRun: true });
+    expect(ingestInboundMessage).not.toHaveBeenCalled();
+    expect(db.emailProviderAccount.update).not.toHaveBeenCalled();
+    expect(r.preview).toHaveLength(1);
+    expect(r.preview?.[0]).toMatchObject({ from: 'hr@acme.com', classification: 'HUMAN_REPLY' });
   });
 });
