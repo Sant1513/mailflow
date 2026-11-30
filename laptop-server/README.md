@@ -68,7 +68,8 @@ Without `mailflow-data\supabase.env` there is no switch, and the laptop is alway
 | --- | --- |
 | `send-queue` (campaigns, Quick Send) | every minute |
 | `recruiter-send` (Recruiter Bulk Send) | every minute |
-| `gmail-sync`, `follow-ups`, `sheets-sync` | every 15 minutes |
+| `gmail-sync`, `follow-ups`, `sheets-sync`, `bounce-scan` | every 15 minutes |
+| `reply-scan` | every 10 minutes |
 | `scheduled-send`, `scheduled-replies` | 00:00 |
 | `weekly-report` | Mondays 03:30 (09:00 IST) |
 | `sla-check` | 08:00 |
@@ -97,6 +98,14 @@ To save Vercel's monthly "Fluid Active CPU" (Hobby: 4 hours), a Recruiter Bulk S
 - When a laptop send finishes it is simply COMPLETED; there is nothing to switch back.
 
 Needs nothing extra on the laptop beyond what it already has: `tsx` comes with the app's packages (`npm install --include=dev`, done by `start.mjs` when `package-lock.json` changes), and the new code is picked up the usual way (`git checkout --detach master` in `mailflow-live`, then `restart.request`). Deploy the cloud first so the database has the `runOn` column.
+
+## Mailbox readers (standby)
+
+Replies and bounces are read from every connected Gmail mailbox on a schedule (the inbox sync, the reply scan for backup mailboxes, the bounce scan). While the laptop is on **standby**, `start.mjs` runs `scan-runner.ts` as a child process (`node --import tsx laptop-server/scan-runner.ts`, log: `logs\scan-runner.log`) that does all three every 10 minutes, straight on the **cloud** database with the app's own code (the same direct link as the recruiter sender). Not a server switch: nothing is copied.
+
+- The cloud's timer (Supabase pg_cron: `mailflow-reply-scan` every 10 minutes, `mailflow-bounce-scan` every 15, `mailflow-gmail-sync` every 30; the 15-minute `dispatch` heartbeat as a fallback) first asks one tiny question: is some mailbox stale, i.e. neither read nor touched for 25 minutes (40 for the inbox sync)? While the runner is alive every mailbox is current, so those calls answer "skipped" and cost one query. When the laptop is off, mailboxes go stale and the cloud reads them itself. Nothing to switch; a crashed runner leaves a mailbox unread for at most that long. `?force=1` on an endpoint runs it anyway.
+- While **active**, the app here runs those jobs itself (table above) and the runner is stopped.
+- Needs nothing extra beyond `tsx` (same as the recruiter sender). New code is picked up the usual way (`git checkout --detach master` in `mailflow-live`, then `restart.request`).
 
 ## File archive
 

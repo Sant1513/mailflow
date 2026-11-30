@@ -327,6 +327,47 @@ async function stopRecruiterRunner(maxMs = 90_000) {
   }
 }
 
+// ---------- laptop mailbox readers (standby) ----------
+// While this laptop is on STANDBY, scan-runner.ts reads every connected mailbox on the CLOUD database every 10 minutes (inbox sync,
+// replies to MailFlow sends, bounce notices) with the app's own code, so the cloud's timer finds every mailbox current and does almost
+// nothing (no Vercel CPU, one tiny query). When the laptop is off the mailboxes go stale and the cloud reads them itself. While
+// active, the app runs these jobs (JOBS below). Its own log: logs\scan-runner.log.
+let scanRunner = null;
+let wantScanRunner = false;
+
+function startScanRunner() {
+  if (!CLOUD_PRISMA_URL || stopping) return;
+  wantScanRunner = true;
+  if (scanRunner) return;
+  if (!fs.existsSync(TSX_LOADER)) return; // already reported for the recruiter sender
+  log('Starting the laptop mailbox readers (inbox sync, reply scan, bounce scan).');
+  const out = fs.openSync(path.join(LOG_DIR, 'scan-runner.log'), 'a');
+  const child = spawn(node, ['--import', 'tsx', path.join('laptop-server', 'scan-runner.ts')], { cwd: APP_DIR, env: runnerEnv(), stdio: ['pipe', out, out], windowsHide: true });
+  scanRunner = child;
+  child.stdin.on('error', () => {});
+  child.on('exit', (code) => {
+    if (scanRunner === child) scanRunner = null;
+    if (stopping || !wantScanRunner) return;
+    log(`Laptop mailbox readers stopped (exit ${code}); restarting in 30 s.`);
+    setTimeout(() => { if (wantScanRunner && role === 'standby' && !handingOver) startScanRunner(); }, 30_000);
+  });
+}
+
+/** Asks the readers to finish the step they are on and exit; forced after maxMs. */
+async function stopScanRunner(maxMs = 90_000) {
+  wantScanRunner = false;
+  const child = scanRunner;
+  if (!child) return;
+  log('Stopping the laptop mailbox readers…');
+  try { child.stdin.write('stop\n'); } catch {}
+  for (let t = 0; t < maxMs && scanRunner === child; t += 500) await sleep(500);
+  if (scanRunner === child) {
+    log('The laptop mailbox readers did not stop in time; ending them.');
+    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    scanRunner = null;
+  }
+}
+
 async function waitForApp() {
   for (let i = 0; i < 120; i++) {
     const ok = await fetch(`${APP_LOCAL}/api/ping`).then((r) => r.ok).catch(() => false);
@@ -737,6 +778,7 @@ async function becomeActive() {
   role = 'active';
   log('Role: ACTIVE — MailFlow runs on this laptop.');
   await stopRecruiterRunner(); // the app sends every recruiter send from now on
+  await stopScanRunner(); // and runs the mailbox jobs itself
   await stopStandbyServer();
   startApp();
   if (await waitForApp()) tickJobs();
@@ -762,6 +804,7 @@ async function handoverToLaptop(s) {
     if ((await heartbeat()).switchTo !== 'laptop') return; // cancelled meanwhile
     // Nothing may write to the cloud during the copy (the app here takes over laptop sends after).
     await stopRecruiterRunner();
+    await stopScanRunner();
     log('Switching to the laptop: copying the cloud database here…');
     await backupBeforePull();
     const r = await copyDatabase(CLOUD_URL, LOCAL_URL);
@@ -954,6 +997,7 @@ async function controlTick() {
   else {
     await becomeStandby();
     startRecruiterRunner(); // (again) after a cancelled or failed switch; no-op while running
+    startScanRunner();
   }
 }
 
@@ -970,6 +1014,7 @@ async function shutdown(signal) {
   try { app?.kill(); } catch {}
   // The recruiter sender finishes the message it is on and exits by itself.
   try { runner?.stdin.write('stop\n'); } catch {}
+  try { scanRunner?.stdin.write('stop\n'); } catch {}
   await sleep(1500);
   try { await pgServer?.stop(); } catch (e) { log('Database stop:', String(e)); }
   try { fs.rmSync(LOCK_FILE, { force: true }); } catch {}

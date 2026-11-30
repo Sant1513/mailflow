@@ -7,7 +7,7 @@ import { kickRecruiterWorker, takeOverSilentLaptopSends } from '@/lib/recruiterS
 import { dueReportDay } from '@/lib/digest/dailyActivity';
 import { dispatchDailyReport } from '@/lib/digest/dispatch';
 import { controlDb } from '@/lib/system/serverState';
-import { runBounceScan } from '@/lib/email/bounceScan';
+import { bounceScanStale, runBounceScan } from '@/lib/email/bounceScan';
 import { replyScanStale, runReplyScan } from '@/lib/gmail/replyScan';
 
 export const maxDuration = 60;
@@ -56,8 +56,10 @@ export async function GET(req: Request) {
   const spentMs = Date.now() - now.getTime();
   if (spentMs < 25_000) {
     try {
-      const s = await runBounceScan({ budgetMs: Math.min(20_000, 55_000 - spentMs) });
-      bounceScan = { mailboxes: s.mailboxes.length, notices: s.notices, suppressed: s.suppressed, notReached: s.notReached.length, errors: s.errors };
+      if (await bounceScanStale()) {
+        const s = await runBounceScan({ budgetMs: Math.min(20_000, 55_000 - spentMs) });
+        bounceScan = { mailboxes: s.mailboxes.length, notices: s.notices, suppressed: s.suppressed, notReached: s.notReached.length, errors: s.errors };
+      }
     } catch (err) {
       console.error('[dispatch] bounce scan failed', (err as Error).message);
       bounceScan = { error: (err as Error).message.slice(0, 120) };

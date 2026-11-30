@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cronAuthorised } from '@/lib/cron/auth';
 import { prisma } from '@/lib/db/client';
-import { syncAccountToCompletion } from '@/lib/gmail/sync';
+import { gmailSyncStale, runGmailSync, type MailboxSyncResult } from '@/lib/gmail/syncAll';
 import { ensureWatch, pushEnabled, watchDue } from '@/lib/gmail/watch';
 import { refreshDuePhotos } from '@/lib/profilePhotos/sync';
 import { fillMissingNames } from '@/lib/contacts/names';
@@ -9,11 +9,13 @@ import { fillMissingNames } from '@/lib/contacts/names';
 export const maxDuration = 60;
 
 /**
- * §104 scheduled sync for every connected mailbox (every 15 min via GitHub
- * Actions, daily backstop via vercel.json). Same code path as Sync Now, so
- * student replies AND the team's own Gmail replies land in MailFlow without
- * anyone pressing a button. Push delivery (Pub/Sub) remains the faster path
- * when configured.
+ * §104 scheduled sync for every connected mailbox (every 30 min from the database timer; also GitHub Actions, the laptop when it is
+ * the active server, and once a day as a Vercel cron backstop). Same code path as Sync Now, so student replies AND the team's own
+ * Gmail replies land in MailFlow without anyone pressing a button. Push delivery (Pub/Sub) remains the faster path when configured.
+ *
+ * When every mailbox was synced in the last 40 minutes (the laptop's scan runner, laptop-server/scan-runner.ts, keeps them current
+ * while it is on) there is nothing to do and the sync itself is skipped after one tiny query. `?force=1` syncs anyway.
+ * The mailbox order and the parallelism are in lib/gmail/syncAll.ts.
  */
 /** Shared header-only, constant-time check (lib/cron/auth.ts). */
 const authorised = cronAuthorised;
@@ -21,35 +23,22 @@ const authorised = cronAuthorised;
 export async function GET(req: Request) {
   if (!authorised(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const startedAt = new Date();
-  const connected = await prisma.emailProviderAccount.findMany({ where: { status: 'CONNECTED', refreshTokenEnc: { not: null } }, take: 200 });
-  // Longest-unsynced first (never synced = first). The run is short, and a fixed order meant the same few mailboxes used all of
-  // it every time while 20+ others (the backup mailboxes Recruiter sends go out from) were never reached: their replies were
-  // never read. Now each run continues where the last one ran out of time, the way the bounce scan does.
-  const accounts = connected.sort((x, y) => (x.lastSyncAt?.getTime() ?? 0) - (y.lastSyncAt?.getTime() ?? 0) || x.id.localeCompare(y.id));
-  const results: { accountId: string; email: string; path?: string; listed?: number; stored?: number; fetched?: number; remaining?: number; elapsedMs?: number; errors: number; error?: string }[] = [];
-  const deadline = Date.now() + 50_000;
-  const queue = [...accounts];
-  const worker = async () => {
-    for (let account = queue.shift(); account; account = queue.shift()) {
-      const left = deadline - Date.now();
-      if (left < 5_000) {
-        results.push({ accountId: account.id, email: account.emailAddress, errors: 0, error: 'Skipped: out of time this run; it goes first next run.' });
-        continue;
-      }
-      try {
-        const r = await syncAccountToCompletion(account, { totalBudgetMs: Math.min(40_000, left - 2_000) });
-        results.push({ accountId: account.id, email: account.emailAddress, path: r.path, listed: r.listed, stored: r.stored, fetched: r.fetched, remaining: r.remaining, elapsedMs: r.elapsedMs, errors: r.errors.length, ...(r.errors.length ? { error: r.errors[0]!.slice(0, 200) } : {}) });
-      } catch (err) {
-        results.push({ accountId: account.id, email: account.emailAddress, errors: 1, error: ((err as Error).message ?? 'unknown').slice(0, 200) });
-      }
-    }
-  };
-  // A few mailboxes at a time: each is a different Google account, so there is no shared rate limit to protect.
-  await Promise.all(Array.from({ length: 3 }, worker));
+  const force = new URL(req.url).searchParams.get('force') === '1';
+  let accounts: Awaited<ReturnType<typeof runGmailSync>>['accounts'] = [];
+  let results: MailboxSyncResult[] = [];
+  let skipped: string | undefined;
+  let deadline = Date.now() + 50_000;
+  if (force || (await gmailSyncStale())) {
+    const run = await runGmailSync({ budgetMs: 50_000 });
+    ({ accounts, results, deadline } = run);
+  } else {
+    skipped = 'Every mailbox was read in the last 40 minutes (the laptop is keeping them current); nothing to do.';
+  }
   // Gmail push (lib/gmail/watch.ts): start or renew each mailbox's watch when it is due. Cheap
   // when nothing is due (no Gmail call); does nothing until GMAIL_PUBSUB_TOPIC is set.
   const watches: { email: string; until?: string; error?: string }[] = [];
   if (pushEnabled()) {
+    if (!accounts.length) accounts = await prisma.emailProviderAccount.findMany({ where: { status: 'CONNECTED', refreshTokenEnc: { not: null } }, take: 200 });
     for (const account of accounts) {
       if (!watchDue(account) || Date.now() > deadline + 5_000) continue;
       try {
@@ -71,5 +60,5 @@ export async function GET(req: Request) {
       names.push('error' in r ? { organizationId: org.id, error: r.error } : { organizationId: org.id, filled: r.fromLists + r.fromReplies });
     }
   }
-  return NextResponse.json({ startedAt, finishedAt: new Date(), accounts: accounts.length, results, push: pushEnabled() ? { renewed: watches } : 'off', photos, names });
+  return NextResponse.json({ startedAt, finishedAt: new Date(), accounts: accounts.length, skipped, results, push: pushEnabled() ? { renewed: watches } : 'off', photos, names });
 }

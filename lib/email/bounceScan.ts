@@ -140,6 +140,20 @@ export async function scanMailbox(
   return result;
 }
 
+/**
+ * True when some connected mailbox has been neither bounce-scanned nor touched by any reader for `staleMs`: only then does the cloud's
+ * timer scan. While the laptop's scan runner (laptop-server/scan-runner.ts) keeps every mailbox current, a cloud call is one tiny query;
+ * when the laptop is off the mailboxes go stale and the cloud takes over by itself.
+ */
+export async function bounceScanStale(staleMs = 25 * 60_000, now = Date.now()): Promise<boolean> {
+  const cutoff = new Date(now - staleMs);
+  const one = await prisma.emailProviderAccount.findFirst({
+    where: { status: 'CONNECTED', refreshTokenEnc: { not: null }, updatedAt: { lt: cutoff }, OR: [{ bounceScanAt: null }, { bounceScanAt: { lt: cutoff } }] },
+    select: { id: true },
+  });
+  return !!one;
+}
+
 /** Scans every connected mailbox, the one scanned longest ago first, until the time budget is used. */
 export async function runBounceScan(opts: { budgetMs?: number; clock?: () => number; onlyMailbox?: string; deps?: ScanDeps; firstWindowDays?: number; maxPerMailbox?: number; concurrency?: number } = {}): Promise<ScanSummary> {
   const clock = opts.clock ?? Date.now;

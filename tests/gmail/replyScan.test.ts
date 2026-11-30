@@ -26,7 +26,7 @@ const mk = (n: number) => Array.from({ length: n }, (_, i) => ({ messageId: `m${
 const syncOk = (over: Record<string, unknown> = {}) => ({ listed: 0, fetched: 0, stored: 2, duplicates: 0, ignored: 0, outbound: 0, remaining: 0, errors: [], ...over });
 
 function deps(listing: (start: number, end?: number) => any[], sync = vi.fn(async (..._args: any[]) => syncOk())) {
-  const source = { listInboxSince: vi.fn(async (start: number, _max: number, end?: number) => listing(start, end)) };
+  const source = { listInboxSince: vi.fn(async (start: number, _max: number, end?: number, _opts?: { skipReports?: boolean }) => listing(start, end)) };
   return { source, sync, d: { source: () => source as any, sync: sync as any } };
 }
 const acct = (replyScanAt: Date | null, over: Record<string, unknown> = {}) => ({ id: 'a1', emailAddress: 'a@x.com', replyScanAt, ...over }) as any;
@@ -81,6 +81,39 @@ describe('scanMailboxReplies', () => {
     const firstWindowEnd = prev.getTime() - OVERLAP_MS + WINDOW_MS;
     expect(saved[0].data.replyScanAt).toEqual(new Date(firstWindowEnd)); // only the finished window counts
     expect(saved[0].data.replyScanError).toContain('Backend Error');
+  });
+
+  it('leaves delivery reports to the bounce scan (a big send brings thousands of notices; they are not read twice)', async () => {
+    const { source, d } = deps(() => mk(1));
+    await scanMailboxReplies(acct(new Date(NOW - 15 * 60_000)), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
+    expect(source.listInboxSince.mock.calls[0]![3]).toEqual({ skipReports: true });
+  });
+
+  it('a day too busy for one run is read in smaller slices, each finished slice moves the mark, and it is not an error', async () => {
+    let n = 0;
+    const sync = vi.fn(async (..._a: any[]) => (++n === 1 ? syncOk({ remaining: 50 }) : syncOk()));
+    const { source, d } = deps(() => mk(2), sync);
+    const prev = new Date(NOW - 2 * 86_400_000);
+    const r = await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
+    const [first, second, third] = source.listInboxSince.mock.calls;
+    expect(first![2]! - first![0]!).toBe(WINDOW_MS);
+    expect(second![0]).toBe(first![0]); // the same period again...
+    expect(second![2]! - second![0]!).toBe(WINDOW_MS / 4); // ...in a quarter of the size
+    expect(third![0]).toBe(second![2]); // and on from where the slice ended
+    expect(r.more).toBe(false);
+    expect(saved[0].data.replyScanAt).toEqual(new Date(NOW));
+    expect(saved[0].data.replyScanError).toBeNull();
+  });
+
+  it('when even the smallest slice is too much for the time left it stops without an error, keeping the mark', async () => {
+    const sync = vi.fn(async (..._a: any[]) => syncOk({ remaining: 10 }));
+    const { d } = deps(() => mk(2), sync);
+    const prev = new Date(NOW - 3 * HOUR);
+    const r = await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
+    expect(r.more).toBe(true);
+    expect(r.errors).toBe(0);
+    expect(saved[0].data.replyScanAt).toEqual(prev);
+    expect(saved[0].data.replyScanError).toBeNull();
   });
 
   it('a mailbox that cannot be listed keeps its old mark and records the error', async () => {

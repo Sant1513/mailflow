@@ -26,6 +26,8 @@ import { gmailSourceFor, syncAccount, type GmailSource, type SyncResult } from '
  */
 export const OVERLAP_MS = 2 * 3_600_000;
 export const WINDOW_MS = 24 * 3_600_000;
+/** A window that is too much for one run is cut into slices of a quarter, down to this size. */
+export const MIN_WINDOW_MS = 3_600_000;
 export const FIRST_WINDOW_DAYS = 3;
 /** A gap longer than this is brought in quietly. */
 export const QUIET_GAP_MS = 6 * 3_600_000;
@@ -74,22 +76,31 @@ export async function scanMailboxReplies(account: EmailProviderAccount, opts: { 
   let readUpTo = prev; // the mark to save: everything before it is done
   let failure: string | null = null;
   try {
-    for (let start = from; start < scanStart; start += WINDOW_MS) {
+    let step = WINDOW_MS;
+    for (let start = from; start < scanStart;) {
       if (clock() > opts.deadline - SAFETY_MS) { result.more = true; break; }
-      const end = Math.min(start + WINDOW_MS, scanStart);
-      const entries = await source.listInboxSince(start, MAX_PER_WINDOW, end);
+      const end = Math.min(start + step, scanStart);
+      const entries = await source.listInboxSince(start, MAX_PER_WINDOW, end, { skipReports: true });
       result.listed += entries.length;
       if (entries.length > 0) {
         const r = await deps.sync(account, source, { entries, quiet, budgetMs: Math.max(5_000, opts.deadline - clock() - SAFETY_MS), maxMessages: entries.length + 1 });
         result.stored += r.stored;
-        if (r.errors.length > 0 || r.remaining > 0) {
+        if (r.errors.length > 0) {
           result.errors += r.errors.length;
           result.more = true;
-          failure = r.errors[0] ?? 'ran out of time inside a window';
+          failure = r.errors[0]!;
           break; // the mark stays before this window; it is read again next run
+        }
+        if (r.remaining > 0) {
+          // More than the time left could take: the same period in smaller slices, so each finished slice moves the mark forward and
+          // a busy day can never stall the mailbox on the same messages. Not an error; the next run carries on from the mark.
+          result.more = true;
+          if (step > MIN_WINDOW_MS && clock() < opts.deadline - SAFETY_MS) { step = Math.max(MIN_WINDOW_MS, Math.floor(step / 4)); result.more = false; continue; }
+          break;
         }
       }
       readUpTo = end;
+      start = end;
     }
   } catch (err) {
     result.ok = false;
@@ -134,10 +145,16 @@ export async function runReplyScan(opts: { budgetMs?: number; clock?: () => numb
   return summary;
 }
 
-/** True when some connected mailbox has not been reply-scanned for `staleMs`: the heartbeat then runs a short scan itself. */
-export async function replyScanStale(staleMs = 30 * 60_000, now = Date.now()): Promise<boolean> {
+/**
+ * True when some connected mailbox has been neither reply-scanned nor touched by any reader for `staleMs`. The cloud's timer and the
+ * heartbeat only scan then: while the laptop's scan runner (laptop-server/scan-runner.ts) keeps every mailbox current, a cloud call is
+ * one tiny query. When the laptop is off the mailboxes go stale and the cloud takes over by itself. (`updatedAt` counts as "touched":
+ * a mailbox that keeps failing records its error on every attempt, so two readers don't keep retrying it.)
+ */
+export async function replyScanStale(staleMs = 25 * 60_000, now = Date.now()): Promise<boolean> {
+  const cutoff = new Date(now - staleMs);
   const one = await prisma.emailProviderAccount.findFirst({
-    where: { status: 'CONNECTED', refreshTokenEnc: { not: null }, OR: [{ replyScanAt: null }, { replyScanAt: { lt: new Date(now - staleMs) } }] },
+    where: { status: 'CONNECTED', refreshTokenEnc: { not: null }, updatedAt: { lt: cutoff }, OR: [{ replyScanAt: null }, { replyScanAt: { lt: cutoff } }] },
     select: { id: true },
   });
   return !!one;

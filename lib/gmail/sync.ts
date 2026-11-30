@@ -76,7 +76,7 @@ export interface GmailSource {
   /** Bounded recent INBOX + SENT scan for the fallback path. */
   listRecentInbox(maxResults: number): Promise<{ entries: HistoryEntry[]; historyId: string | null }>;
   /** Everything received since a moment (inbox and archived, not sent / drafts / spam / trash), newest first, up to `max` (lib/gmail/backfill.ts: a gap in the history). */
-  listInboxSince(sinceMs: number, max: number, untilMs?: number): Promise<HistoryEntry[]>;
+  listInboxSince(sinceMs: number, max: number, untilMs?: number, opts?: { skipReports?: boolean }): Promise<HistoryEntry[]>;
   /** Headers + labels only: ~1/5 the cost of a full fetch. Null when the message is gone. */
   getMessageMetadata(id: string): Promise<MessageMetadata | null>;
   getMessage(id: string): Promise<GmailMessage | null>;
@@ -88,6 +88,8 @@ export interface GmailSource {
  * reply), but not what we sent, drafts, spam or trash.
  */
 const RECEIVED = '-in:sent -in:drafts -in:spam -in:trash';
+/** Delivery reports are the bounce scan's job (lib/email/bounceScan.ts, same search terms): the reply scan leaves them out so a big send's thousands of notices are not read twice. */
+const NOT_REPORTS = '-from:(mailer-daemon OR postmaster) -subject:(undeliverable OR "not delivered" OR "couldn\'t be delivered" OR "message blocked" OR "delivery status notification" OR "returned mail" OR "failure notice")';
 
 export class GmailHistoryGone extends Error {
   constructor() {
@@ -181,12 +183,12 @@ export function gmailSourceFor(account: EmailProviderAccount): GmailSource {
       return { entries, historyId: profile.data.historyId ?? null };
     },
 
-    async listInboxSince(sinceMs, max, untilMs) {
+    async listInboxSince(sinceMs, max, untilMs, opts) {
       const gmail = await api();
       const out: HistoryEntry[] = [];
       let pageToken: string | undefined;
       do {
-        const res = await gmail.users.messages.list({ userId: 'me', q: `${RECEIVED} after:${Math.floor(sinceMs / 1000)}${untilMs ? ` before:${Math.ceil(untilMs / 1000)}` : ''}`, maxResults: Math.min(500, max - out.length), pageToken });
+        const res = await gmail.users.messages.list({ userId: 'me', q: `${RECEIVED} after:${Math.floor(sinceMs / 1000)}${untilMs ? ` before:${Math.ceil(untilMs / 1000)}` : ''}${opts?.skipReports ? ` ${NOT_REPORTS}` : ''}`, maxResults: Math.min(500, max - out.length), pageToken });
         for (const m of res.data.messages ?? []) if (m.id) out.push({ messageId: m.id, threadId: m.threadId ?? null, labelIds: null });
         pageToken = res.data.nextPageToken ?? undefined;
       } while (pageToken && out.length < max);
