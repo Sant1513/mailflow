@@ -32,6 +32,12 @@ function loadEnv(file: string, rename: Record<string, string> = {}, only?: strin
 async function main() {
   loadEnv('C:/Users/abhis/mailflow-data/app.env', {}, ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'ENCRYPTION_KEY', 'NEXTAUTH_URL', 'NEXT_PUBLIC_APP_URL', 'ALLOWED_EMAIL_DOMAIN', 'GEMINI_API_KEY']);
   loadEnv('C:/Users/abhis/mailflow-data/supabase.env', { SUPABASE_DATABASE_URL: 'DATABASE_URL', SUPABASE_DIRECT_URL: 'DIRECT_URL' }, ['SUPABASE_DATABASE_URL', 'SUPABASE_DIRECT_URL']);
+  // The cloud link is made for short serverless calls (one connection, 10 s wait). A long read of a big mailbox needs a few connections and patience,
+  // or a busy moment shows up as "timed out fetching a connection" and stops the mailbox.
+  const dbUrl = new URL(process.env.DATABASE_URL!);
+  dbUrl.searchParams.set('connection_limit', '4');
+  dbUrl.searchParams.set('pool_timeout', '120');
+  process.env.DATABASE_URL = dbUrl.toString();
   const { prisma } = await import('../lib/db/client');
   const { backfillMailbox } = await import('../lib/gmail/backfill');
 
