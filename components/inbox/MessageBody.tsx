@@ -48,7 +48,7 @@ export function MessageBody({
         if (!body || !html) return;
         const h = Math.max(body.scrollHeight, html.scrollHeight);
         if (h > 0) {
-          const capped = Math.min(h + 4, 4000);
+          const capped = Math.min(h + 4, 30_000); // the frame never scrolls itself, so a lower cap would cut the end of a long email off
           setFullHeight(capped);
           // Auto-collapse if collapsible and tall enough and user hasn't acted yet.
           if (collapsible && capped > COLLAPSE_THRESHOLD) {

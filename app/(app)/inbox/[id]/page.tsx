@@ -409,7 +409,8 @@ export default function ConversationPage() {
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* Timeline */}
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-muted/30 p-4">
-          <div className="mx-auto w-full max-w-4xl divide-y overflow-hidden rounded-lg border bg-card" data-thread>
+          {/* shrink-0: this card clips its own corners (overflow-hidden), which lets a flex item shrink below its content. Without it a long message opened in full was squeezed to the screen height and clipped, and the page had nothing to scroll. */}
+          <div className="mx-auto w-full max-w-4xl shrink-0 divide-y overflow-hidden rounded-lg border bg-card" data-thread>
             {(() => {
               // Long threads: first message, a "N more messages" pill, then the latest three.
               const msgCount = timeline.filter((t) => t.kind === 'message').length;
