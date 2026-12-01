@@ -7,6 +7,7 @@
  *   npx tsx scripts/backfill-replies.ts --apply               store them
  *   npx tsx scripts/backfill-replies.ts --email=a@b.com       one mailbox
  *   npx tsx scripts/backfill-replies.ts --days=60             look back at most 60 days (default 120)
+ *   npx tsx scripts/backfill-replies.ts --from=2026-09-01 --to=2026-09-15   one date slice (for a mailbox with more than 20,000 messages; marks and cursor stay)
  *
  * Runs against production through mailflow-data/supabase.env and app.env (database url, Google client, encryption key).
  */
@@ -17,6 +18,8 @@ const apply = process.argv.includes('--apply');
 const only = arg('email')?.toLowerCase();
 const maxDays = Number(arg('days') ?? 120);
 const reportFile = arg('report');
+const fromDate = arg('from');
+const toDate = arg('to');
 
 function loadEnv(file: string, rename: Record<string, string> = {}, only?: string[]) {
   for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
@@ -48,10 +51,11 @@ async function main() {
   const totals = { listed: 0, stored: 0, human: 0, auto: 0, reports: 0, other: 0, errors: 0 };
   const rows: string[] = ['mailbox,received,from,subject,classification'];
   for (const a of accounts) {
-    const sinceMs = Math.max(cutoff, (first.get(a.id) ?? Date.now()) - 86_400_000);
+    const sinceMs = fromDate ? Date.parse(`${fromDate}T00:00:00Z`) : Math.max(cutoff, (first.get(a.id) ?? Date.now()) - 86_400_000);
+    const untilMs = toDate ? Date.parse(`${toDate}T00:00:00Z`) : undefined;
     const t0 = Date.now();
     try {
-      const r = await backfillMailbox(a, { sinceMs, dryRun: !apply });
+      const r = await backfillMailbox(a, { sinceMs, untilMs, dryRun: !apply });
       const by = (cls: string[]) => r.preview.filter((p) => cls.includes(p.classification)).length;
       const human = by(['HUMAN_REPLY']);
       const auto = by(['OUT_OF_OFFICE', 'AUTO_REPLY']);
@@ -62,7 +66,7 @@ async function main() {
       console.log(
         `${a.emailAddress.padEnd(34)} since ${new Date(sinceMs).toISOString().slice(0, 10)}  inbox=${String(r.listed).padStart(5)}  ` +
           (apply ? `stored=${r.stored} dup=${r.duplicates} ignored=${r.ignored}` : `replies=${human} auto=${auto} bounces=${reports} other=${other} (of ${r.preview.length} that belong to MailFlow)`) +
-          `  ${r.cursorSet ? 'cursor set  ' : ''}${r.errors.length ? `ERRORS ${r.errors.length}: ${r.errors[0]!.slice(0, 120)}  ` : ''}${Math.round((Date.now() - t0) / 1000)}s`,
+          `  ${r.cursorSet ? 'cursor set  ' : ''}${r.capped ? 'CAPPED (older mail not read; use --from/--to slices)  ' : ''}${r.errors.length ? `ERRORS ${r.errors.length}: ${r.errors[0]!.slice(0, 120)}  ` : ''}${Math.round((Date.now() - t0) / 1000)}s`,
       );
     } catch (err) {
       totals.errors += 1;

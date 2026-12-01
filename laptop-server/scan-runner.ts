@@ -23,6 +23,8 @@ import { runBounceScan } from '../lib/email/bounceScan';
 const CYCLE_MS = 10 * 60_000;
 /** The laptop has no 60 s function limit, so each step gets time to finish a backlog; the cycle just starts again after. */
 const STEP_BUDGET_MS = 3 * 60_000;
+/** A cycle is three steps of at most 3 minutes each. One that runs far longer is stuck on a dead network connection (a Wi-Fi drop leaves a request waiting for hours); the runner then exits and start.mjs starts a fresh one 30 s later. Meanwhile the cloud's own timer reads any mailbox that went stale. */
+const WATCHDOG_MS = 25 * 60_000;
 
 let stopping = false;
 const log = (...parts: unknown[]) => console.log(new Date().toISOString(), '[scan-runner]', ...parts);
@@ -75,7 +77,9 @@ async function main() {
   log('started: reading every connected mailbox for replies and bounces every 10 minutes.');
   while (!stopping) {
     const started = Date.now();
+    const watchdog = setTimeout(() => { log(`a cycle has run for ${Math.round(WATCHDOG_MS / 60_000)} minutes (stuck on the network?); restarting the runner.`); process.exit(1); }, WATCHDOG_MS);
     const took = await cycle();
+    clearTimeout(watchdog);
     if (took !== undefined && took > CYCLE_MS) log(`a cycle took ${Math.round(took / 1000)} s`);
     await idle(Math.max(30_000, CYCLE_MS - (Date.now() - started)));
   }

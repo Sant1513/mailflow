@@ -17,6 +17,8 @@ import { GmailHistoryGone, gmailSourceFor, syncAccount, type GmailSource, type P
  */
 export interface BackfillOptions {
   sinceMs: number;
+  /** Only mail before this moment (a slice of a very large mailbox). A slice moves no mark and no cursor: those belong to the run that reads up to now. */
+  untilMs?: number;
   /** Read and classify only: store nothing, move no cursor (result.preview lists what would be stored). */
   dryRun?: boolean;
   /** Most messages read (newest first). */
@@ -39,18 +41,22 @@ export interface BackfillResult {
   preview: PreviewRow[];
   /** The mailbox got a history cursor (it had none, or its history was gone). */
   cursorSet: boolean;
+  /** More mail than maxMessages in this period: the oldest was not read. Run again in smaller date slices (untilMs). */
+  capped: boolean;
 }
 
 export async function backfillMailbox(account: EmailProviderAccount, opts: BackfillOptions): Promise<BackfillResult> {
   const source = opts.source ?? gmailSourceFor(account);
   const windowSize = opts.windowSize ?? 200;
-  const out: BackfillResult = { email: account.emailAddress, listed: 0, fetched: 0, stored: 0, duplicates: 0, ignored: 0, outbound: 0, errors: [], preview: [], cursorSet: false };
+  const out: BackfillResult = { email: account.emailAddress, listed: 0, fetched: 0, stored: 0, duplicates: 0, ignored: 0, outbound: 0, errors: [], preview: [], cursorSet: false, capped: false };
 
   // Before listing: what arrives while we read is then covered by the history that starts here.
   const listedAt = Date.now();
   const profileHistoryId = await source.getProfileHistoryId();
-  const entries = await source.listInboxSince(opts.sinceMs, opts.maxMessages ?? 20_000);
+  const max = opts.maxMessages ?? 20_000;
+  const entries = await source.listInboxSince(opts.sinceMs, max, opts.untilMs);
   out.listed = entries.length;
+  out.capped = entries.length >= max;
 
   for (let i = 0; i < entries.length; i += windowSize) {
     const part = entries.slice(i, i + windowSize);
@@ -72,10 +78,11 @@ export async function backfillMailbox(account: EmailProviderAccount, opts: Backf
   }
 
   // The reply scan (lib/gmail/replyScan.ts) continues from the moment this backfill listed: nothing between is read twice or missed.
-  if (!opts.dryRun && out.errors.length === 0) {
+  const toNow = !opts.untilMs;
+  if (!opts.dryRun && toNow && out.errors.length === 0) {
     await prisma.emailProviderAccount.update({ where: { id: account.id }, data: { replyScanAt: new Date(listedAt), replyScanError: null } });
   }
-  if (!opts.dryRun && profileHistoryId && out.errors.length === 0) {
+  if (!opts.dryRun && toNow && profileHistoryId && out.errors.length === 0) {
     let needsCursor = !account.gmailHistoryId;
     if (!needsCursor) {
       try {

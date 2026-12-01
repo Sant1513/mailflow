@@ -33,7 +33,8 @@ describe('backfillMailbox', () => {
   it('works through the inbox in windows, quietly, without moving the history cursor itself', async () => {
     const s = source();
     const r = await backfillMailbox({ id: 'a1', emailAddress: 'x@y.com', gmailHistoryId: '100' } as any, { sinceMs: 1_000_000, source: s, windowSize: 200 });
-    expect(s.listInboxSince).toHaveBeenCalledWith(1_000_000, 20_000);
+    expect(s.listInboxSince).toHaveBeenCalledWith(1_000_000, 20_000, undefined);
+    expect(r.capped).toBe(false);
     expect(syncAccount).toHaveBeenCalledTimes(3); // 200 + 200 + 50
     for (const call of syncAccount.mock.calls) expect(call[2]).toMatchObject({ quiet: true, dryRun: undefined });
     expect(syncAccount.mock.calls.map((c) => c[2].entries.length)).toEqual([200, 200, 50]);
@@ -79,6 +80,20 @@ describe('backfillMailbox', () => {
     const r = await backfillMailbox({ id: 'a1', emailAddress: 'x@y.com', gmailHistoryId: null } as any, { sinceMs: 1, source: source({ listInboxSince: vi.fn().mockResolvedValue(mk(3)) }) });
     expect(r.cursorSet).toBe(false);
     expect(r.errors).toEqual(['m1: Backend Error']);
+    expect(db.emailProviderAccount.update).not.toHaveBeenCalled();
+  });
+
+  it('says so when a mailbox has more mail than one run reads (the oldest part was not read)', async () => {
+    const r = await backfillMailbox({ id: 'a1', emailAddress: 'x@y.com', gmailHistoryId: '100' } as any, { sinceMs: 1, maxMessages: 3, source: source({ listInboxSince: vi.fn().mockResolvedValue(mk(3)) }) });
+    expect(r.capped).toBe(true);
+  });
+
+  it('a date slice (untilMs) reads only that period and moves neither the mark nor the cursor', async () => {
+    const s = source({ listInboxSince: vi.fn().mockResolvedValue(mk(3)) });
+    const r = await backfillMailbox({ id: 'a1', emailAddress: 'x@y.com', gmailHistoryId: null } as any, { sinceMs: 1_000, untilMs: 9_000, source: s });
+    expect(s.listInboxSince).toHaveBeenCalledWith(1_000, 20_000, 9_000);
+    expect(r.stored).toBe(1);
+    expect(r.cursorSet).toBe(false);
     expect(db.emailProviderAccount.update).not.toHaveBeenCalled();
   });
 
