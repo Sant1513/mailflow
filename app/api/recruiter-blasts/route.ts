@@ -29,14 +29,16 @@ export const GET = withErrorHandling(async (req) => {
     select: { id: true, name: true, mode: true, status: true, subject: true, createdAt: true, startedAt: true, completedAt: true, scheduledAt: true, note: true },
   });
   const ids = blasts.map((b) => b.id);
+  // Opens are tracked per recruiter only in individual-copy sends; a BCC group has one message for many people, so there is nothing to count.
+  const individualIds = blasts.filter((b) => b.mode === 'INDIVIDUAL').map((b) => b.id);
   const [recipientCounts, groupStats] = ids.length
     ? await Promise.all([
         prisma.recruiterBlastRecipient.groupBy({ by: ['blastId', 'status'], where: { blastId: { in: ids } }, _count: { _all: true } }),
         prisma.recruiterBlastGroup.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, status: 'SENT' }, _sum: { openCount: true }, _count: { _all: true } }),
       ])
     : [[], []];
-  const openedRecipients = ids.length
-    ? await prisma.recruiterBlastRecipient.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, openCount: { gt: 0 } }, _count: { _all: true } })
+  const openedRecipients = individualIds.length
+    ? await prisma.recruiterBlastRecipient.groupBy({ by: ['blastId'], where: { blastId: { in: individualIds }, openCount: { gt: 0 } }, _count: { _all: true } })
     : [];
   return NextResponse.json({
     ...pageInfo(total, paging),

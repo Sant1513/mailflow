@@ -1701,6 +1701,7 @@ model RecruiterBlastRecipient {
 
   @@unique([blastId, email])
   @@index([blastId, status])
+  @@index([blastId, openCount])
   @@index([groupId])
   /// "When was this address last emailed?" (lib/recruiterSend/recent.ts)
   @@index([email, sentAt])
