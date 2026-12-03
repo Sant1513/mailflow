@@ -29,6 +29,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('the laptop\'s own copy of the app', () => {
+  afterEach(() => {
+    delete process.env.MAILFLOW_SERVER;
+  });
+
+  it('answers everything itself: no forwarding, no skipped timers, no switching page', async () => {
+    process.env.MAILFLOW_SERVER = 'laptop';
+    laptop(() => new Response('must not be called'));
+    for (const path of ['/dashboard', '/api/ping', '/api/cron/send-queue', '/api/system/state']) {
+      const res = await middleware(new NextRequest(`${ORIGIN}${path}`, { headers: html }));
+      expect(res.headers.get('x-middleware-next')).toBe('1'); // passed on to the app
+    }
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('front door pinned to the laptop', () => {
   it('forwards pages to the laptop without ever reading the cloud switch', async () => {
     laptop(() => new Response('hello from the laptop', { status: 200 }));

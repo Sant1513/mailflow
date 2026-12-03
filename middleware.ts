@@ -118,6 +118,10 @@ async function forwardRead(req: NextRequest, upstream: string): Promise<Response
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  // The laptop's own copy of the app (laptop-server/start.mjs sets MAILFLOW_SERVER) is where
+  // everything is forwarded to: it must never forward again, skip its own timers, or show the
+  // "switching servers" page, which would also block its own health check during a handover.
+  if (process.env.MAILFLOW_SERVER === 'laptop') return NextResponse.next();
   if (pathname === STATE_PATH) return NextResponse.next();
 
   const state = await serverState(req);
