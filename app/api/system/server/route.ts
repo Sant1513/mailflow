@@ -3,7 +3,7 @@ import { Role } from '@prisma/client';
 import { requireRole } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { audit } from '@/lib/audit/log';
-import { controlDb, currentState, laptopOnline, type ServerName } from '@/lib/system/serverState';
+import { controlDb, currentState, isStandalone, laptopOnline, type ServerName } from '@/lib/system/serverState';
 
 // Settings → Server: which server MailFlow runs on, and the switch (super admins only).
 export const dynamic = 'force-dynamic';
@@ -18,6 +18,7 @@ function view(s: Awaited<ReturnType<typeof currentState>>) {
     lastLaptopSeenAt: s.lastLaptopSeenAt,
     laptopOnline: laptopOnline(s),
     note: s.note,
+    standalone: isStandalone(),
   };
 }
 
@@ -31,6 +32,9 @@ export const POST = withErrorHandling(async (req) => {
   const body = (await req.json().catch(() => ({}))) as { to?: string; emergency?: boolean };
   const to = body.to === 'laptop' || body.to === 'cloud' ? body.to : null;
   if (!to) return NextResponse.json({ error: 'Choose "cloud" or "laptop".' }, { status: 400 });
+  if (isStandalone()) {
+    return NextResponse.json({ error: 'The laptop is the only server for now (the cloud database is paused), so there is nothing to switch to.' }, { status: 409 });
+  }
 
   const s = await currentState();
   if (s.switchTo) return NextResponse.json({ error: 'A switch is already in progress.' }, { status: 409 });

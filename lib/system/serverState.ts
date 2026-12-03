@@ -83,9 +83,19 @@ export async function readState(): Promise<SystemState> {
   return row ?? controlDb().systemState.upsert({ where: { id: 'main' }, create: { id: 'main' }, update: {} });
 }
 
+/**
+ * The laptop is the only server, with no cloud database to switch to (laptop-server/start.mjs sets
+ * MAILFLOW_STANDALONE=1 when MAILFLOW_DATA\supabase.env is absent). The switch row is then the
+ * laptop's own, kept current by start.mjs, and no automatic move or manual switch applies.
+ */
+export function isStandalone(): boolean {
+  return process.env.MAILFLOW_STANDALONE === '1';
+}
+
 /** Reads the switch and applies any automatic move that is due (only one caller wins). */
 export async function currentState(now = new Date()): Promise<SystemState> {
   const s = await readState();
+  if (isStandalone()) return s;
   const change = autoTransition(s, now);
   if (!change) return s;
   // Conditional on the row being unchanged, so two requests can't both apply it.

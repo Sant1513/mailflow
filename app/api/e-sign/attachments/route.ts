@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { put } from '@vercel/blob';
 import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
-import { putFile, storageEnabled } from '@/lib/storage/files';
+import { localFilesEnabled, putFile, storageEnabled } from '@/lib/storage/files';
 
 const MAX_SIZE = 10 * 1024 * 1024; // 10 MB per file
 const ALLOWED_TYPES = new Set([
@@ -38,7 +38,7 @@ export const POST = withErrorHandling(async (req) => {
   const safeName = file.name.replace(/[^\w.\- ]+/g, '_').slice(0, 120);
   const path = `signing-attachments/${session.workspaceId ?? 'shared'}/${Date.now()}-${safeName}`;
 
-  if (storageEnabled()) {
+  if (storageEnabled() || localFilesEnabled()) {
     const ref = await putFile(path, Buffer.from(await file.arrayBuffer()), file.type);
     return NextResponse.json({ url: ref, name: file.name, contentType: file.type, size: file.size });
   }

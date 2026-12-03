@@ -23,7 +23,8 @@
  *     counts checked), then flips the switch. Before any copy *into* the laptop, the laptop's
  *     own data is backed up first (backups\pre-pull-*), so nothing here is ever lost.
  *
- * Without MAILFLOW_DATA\supabase.env there is no switch and the laptop is simply always active.
+ * Without MAILFLOW_DATA\supabase.env there is no switch and the laptop is simply always active
+ * ("standalone": README.md, "Standalone mode").
  * Postgres runs from ./node_modules (no installer), listens on 127.0.0.1 only, and is backed up
  * every night (7 days kept). If the app stops unexpectedly while active, it is restarted.
  */
@@ -126,6 +127,10 @@ const CLOUD_URL = SUPABASE.SUPABASE_DIRECT_URL || '';
 const LOCAL_URL = DATABASE_URL.replace(/\?.*$/, '');
 const LAPTOP_PUBLIC_URL = (APP_ENV.LAPTOP_PUBLIC_URL || '').replace(/\/+$/, '');
 if (SUPABASE.SUPABASE_DATABASE_URL) APP_ENV.CONTROL_DATABASE_URL = SUPABASE.SUPABASE_DATABASE_URL;
+// No cloud database file: the laptop is the only server ("standalone"; lib/system/serverState.ts).
+// To pause Supabase, rename supabase.env to supabase.env.paused; to bring it back, rename it back
+// (README.md, "Standalone mode").
+if (!CLOUD_URL) APP_ENV.MAILFLOW_STANDALONE = '1';
 // Archived files (signed PDFs, signing attachments) live here once the cloud copy is removed.
 const FILES_DIR = path.join(DATA, 'files');
 fs.mkdirSync(FILES_DIR, { recursive: true });
@@ -491,12 +496,40 @@ function tickJobs() {
 // Every table as gzipped CSV (restore.mjs reads these back). Runs at 21:30 UTC (03:00 IST),
 // or as soon as the laptop is on if the last one is more than a day old.
 async function backup() {
-  await backupTo(new Date().toISOString().slice(0, 10));
+  const name = new Date().toISOString().slice(0, 10);
+  await backupTo(name);
   const all = fs.readdirSync(BACKUP_DIR).filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n)).sort();
   for (const old of all.slice(0, -7)) fs.rmSync(path.join(BACKUP_DIR, old), { recursive: true, force: true });
+  copyOffLaptop(name);
   const state = readState();
   state.lastBackup = Date.now();
   writeState(state);
+}
+
+/**
+ * A second copy of each nightly backup, and of the files folder, somewhere that is not only this
+ * disk: BACKUP_COPY_DIR in app.env (a OneDrive folder, for example). Written under a temporary
+ * name and renamed, so a sync never picks up half a backup. The last 3 nights are kept there.
+ * A failure is logged and never stops the backup itself.
+ */
+function copyOffLaptop(name) {
+  const root = (APP_ENV.BACKUP_COPY_DIR || '').trim();
+  if (!root) return;
+  try {
+    fs.mkdirSync(root, { recursive: true });
+    const dest = path.join(root, name);
+    fs.rmSync(`${dest}.partial`, { recursive: true, force: true });
+    fs.cpSync(path.join(BACKUP_DIR, name), `${dest}.partial`, { recursive: true });
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.renameSync(`${dest}.partial`, dest);
+    // Files (signing attachments the laptop holds): copied when new, never overwritten or removed.
+    fs.cpSync(FILES_DIR, path.join(root, 'files'), { recursive: true, force: false, errorOnExist: false });
+    const dated = fs.readdirSync(root).filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n)).sort();
+    for (const old of dated.slice(0, -3)) fs.rmSync(path.join(root, old), { recursive: true, force: true });
+    log(`Backup copied to ${root}.`);
+  } catch (err) {
+    log('Copying the backup off this laptop failed:', String(err?.message ?? err));
+  }
 }
 
 /** Before anything is copied into the laptop database, keep what is there (last 5 kept). */
@@ -627,6 +660,26 @@ async function setState(where, fields) {
   const sets = keys.map((k) => (fields[k] === NOW ? `"${k}" = now()` : (params.push(fields[k]), `"${k}" = ${params.length}`))).join(', ');
   const res = await control.query(`UPDATE "SystemState" SET ${sets}, "updatedAt" = now() WHERE id = 'main' AND ${where}`, params);
   return res.rowCount > 0;
+}
+
+/**
+ * Standalone (no cloud database): the switch row lives in this laptop's own database, so the
+ * Server page, the "Send from the laptop" checks and the other readers of it keep working
+ * unchanged. Times are written by the database in UTC, as everywhere else in SystemState.
+ */
+let localControl = null;
+async function standaloneHeartbeat() {
+  if (!localControl) {
+    localControl = new pg.Pool({ connectionString: LOCAL_URL, max: 1 });
+    localControl.on('error', () => {}); // a dropped idle connection is reopened on the next query
+  }
+  await localControl.query(
+    `INSERT INTO "SystemState" (id, "updatedAt", "activeServer", "lastLaptopSeenAt", "laptopUrl")
+     VALUES ('main', now() AT TIME ZONE 'UTC', 'laptop', now() AT TIME ZONE 'UTC', $1)
+     ON CONFLICT (id) DO UPDATE SET "activeServer" = 'laptop', "switchTo" = NULL, "switchStartedAt" = NULL,
+       "lastLaptopSeenAt" = now() AT TIME ZONE 'UTC', "laptopUrl" = COALESCE($1, "SystemState"."laptopUrl")`,
+    [LAPTOP_PUBLIC_URL || null],
+  );
 }
 
 async function requestSwitchToCloud(by) {
@@ -1104,7 +1157,9 @@ if (control) {
   setInterval(tickArchive, 15 * 60_000);
   setTimeout(tickPull, 20_000);
 } else {
-  log('No supabase.env: no server switch, this laptop is always the active server.');
+  log('No supabase.env: no server switch, this laptop is always the active server (standalone).');
+  await standaloneHeartbeat();
+  setInterval(() => standaloneHeartbeat().catch((err) => log('Standalone heartbeat failed:', String(err?.message ?? err))), 30_000);
   await becomeActive();
 }
 log('Ready.');

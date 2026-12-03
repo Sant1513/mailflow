@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { offlineFallback } from '@/lib/system/offlineFallback';
 
 /**
  * Front door for the server switch (lib/system/serverState.ts). MailFlow runs on the cloud
@@ -17,7 +18,20 @@ type EdgeState = { activeServer: 'cloud' | 'laptop'; switching: 'cloud' | 'lapto
 const CLOUD: EdgeState = { activeServer: 'cloud', switching: null, laptopUrl: null };
 let cached: { at: number; state: EdgeState } | null = null;
 
+/**
+ * MAILFLOW_LAPTOP_URL pins MailFlow to the laptop for good: the switch is not read at all (so a
+ * paused or over-quota Supabase can't take the front door down) and there is no automatic move
+ * to the cloud. If the laptop is off, MailFlow is simply paused until it is back. Unset it (and
+ * redeploy) to go back to the normal switch.
+ */
+function pinnedLaptop(): string | null {
+  const url = process.env.MAILFLOW_LAPTOP_URL?.trim();
+  return url && /^https?:\/\//.test(url) ? url : null;
+}
+
 async function serverState(req: NextRequest): Promise<EdgeState> {
+  const pinned = pinnedLaptop();
+  if (pinned) return { activeServer: 'laptop', switching: null, laptopUrl: pinned };
   if (cached && Date.now() - cached.at < 10_000) return cached.state;
   try {
     const res = await fetch(new URL(STATE_PATH, req.nextUrl.origin), {
@@ -78,7 +92,11 @@ async function forwardRead(req: NextRequest, upstream: string): Promise<Response
       });
       clearTimeout(timer);
       // 502/504 here come from the tunnel, not the app: the laptop side didn't answer.
-      if ((res.status === 502 || res.status === 504) && attempt < ATTEMPTS) continue;
+      // After the last try it counts as unreachable too, so people get the "offline" page, not a bare 502.
+      if (res.status === 502 || res.status === 504) {
+        if (attempt < ATTEMPTS) continue;
+        return null;
+      }
       const out = new Headers(res.headers);
       out.delete('content-encoding');
       out.delete('content-length');
@@ -123,13 +141,19 @@ export async function middleware(req: NextRequest) {
     return NextResponse.rewrite(new URL(pathname + req.nextUrl.search, upstream));
   }
   const res = await forwardRead(req, upstream);
-  return (
-    res ??
-    unavailable(req, 'MailFlow is offline for a moment', [
-      'The MailFlow server (on the laptop) is not reachable right now. Nothing is lost: emails that were waiting will go out as soon as it is back.',
-      'If it stays offline, MailFlow moves to the cloud by itself after 10 minutes.',
-    ])
-  );
+  if (res) return res;
+  // The laptop didn't answer. Links in emails already sent still behave (see offlineFallback.ts).
+  const fallback = await offlineFallback(req);
+  if (fallback) return fallback;
+  return pinnedLaptop()
+    ? unavailable(req, 'MailFlow is paused for now', [
+        'The MailFlow server is not reachable right now. Nothing is lost: everything is kept, and emails that were waiting will go out as soon as it is back.',
+        'Please try again in a little while. This page reloads by itself.',
+      ])
+    : unavailable(req, 'MailFlow is offline for a moment', [
+        'The MailFlow server (on the laptop) is not reachable right now. Nothing is lost: emails that were waiting will go out as soon as it is back.',
+        'If it stays offline, MailFlow moves to the cloud by itself after 10 minutes.',
+      ]);
 }
 
 /**

@@ -1,4 +1,6 @@
 import { createHmac } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import pathModule from 'node:path';
 import { controlDb } from '@/lib/system/serverState';
 
 /**
@@ -48,10 +50,38 @@ function ensureBucket(): Promise<void> {
   return bucketReady;
 }
 
-/** Uploads and returns the reference to store ("storage:<path>"). */
+/**
+ * The laptop's own files folder (MAILFLOW_DATA\files, ARCHIVE_DIR). Set only on the laptop server.
+ * It is where uploads go when there is no Supabase Storage (the laptop running alone), and where
+ * archived files are read from directly, without going through the public address.
+ */
+function localDir(): string | null {
+  return process.env.ARCHIVE_DIR ? pathModule.resolve(process.env.ARCHIVE_DIR) : null;
+}
+
+export function localFilesEnabled(): boolean {
+  return !!localDir();
+}
+
+/** A path inside the files folder, or null if it would escape it. */
+function localPath(rel: string): string | null {
+  const root = localDir();
+  if (!root) return null;
+  const full = pathModule.resolve(root, rel);
+  return full.startsWith(root + pathModule.sep) ? full : null;
+}
+
+/** Uploads and returns the reference to store ("storage:<path>", or "archive:<path>" on the laptop's disk). */
 export async function putFile(path: string, bytes: Buffer | Uint8Array, contentType: string): Promise<string> {
   const c = config();
-  if (!c) throw new Error('File storage is not set up.');
+  if (!c) {
+    const full = localPath(path);
+    if (!full) throw new Error('File storage is not set up.');
+    await fs.mkdir(pathModule.dirname(full), { recursive: true });
+    await fs.writeFile(`${full}.partial`, bytes);
+    await fs.rename(`${full}.partial`, full);
+    return `archive:${path}`;
+  }
   await ensureBucket();
   const res = await fetch(`${c.url}/storage/v1/object/${BUCKET}/${encodePath(path)}`, {
     method: 'POST',
@@ -68,6 +98,9 @@ export function archiveSignature(path: string, expires: number, secret = process
 }
 
 async function readArchived(path: string): Promise<Buffer | null> {
+  // On the laptop the file is on this disk: read it, no round trip through the public address.
+  const local = localPath(path);
+  if (local) return fs.readFile(local).catch(() => null);
   const state = await controlDb().systemState.findUnique({ where: { id: 'main' }, select: { laptopUrl: true } }).catch(() => null);
   if (!state?.laptopUrl) return null;
   const expires = Date.now() + 5 * 60_000;

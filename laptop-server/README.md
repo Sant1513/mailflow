@@ -119,6 +119,26 @@ Signing attachments and signed PDFs live in Supabase Storage (bucket `mailflow-f
 
 This keeps Supabase within its free plan. The cloud fetches archived files from the laptop through signed links that last 5 minutes. On standby the app isn't running, so a small file server answers on the app's port instead.
 
+## Standalone mode (Supabase paused)
+
+Used while the free Supabase project is over its limits: the laptop is the **only** server, there is no cloud copy to follow, and nothing talks to Supabase.
+
+**How it is on:**
+
+- `MAILFLOW_DATA\supabase.env` is renamed to `supabase.env.paused`. With no `supabase.env`, `start.mjs` runs the laptop as always active, sets `MAILFLOW_STANDALONE=1` for the app, and writes the switch row (`SystemState`) in the laptop's own database every 30 s. Nothing is pushed to or pulled from the cloud, and the laptop never hands back by itself.
+- Vercel has `MAILFLOW_LAPTOP_URL` set to the laptop's public address (`LAPTOP_PUBLIC_URL`). The front door (`middleware.ts`) then forwards everything there without reading the cloud database, and never runs the cloud timers.
+- `BACKUP_COPY_DIR` in `app.env` (a OneDrive folder) gets a second copy of every nightly backup (last 3 kept) and of `files\`.
+
+**If the laptop is off:** the site shows "MailFlow is paused for now" (503). Nothing is lost, and nothing runs anywhere else. Links in emails already sent still work: click links redirect to their destination (the click isn't counted) and open pixels answer with an empty image; unsubscribe and RSVP links need the laptop and work again when it is back. When it returns, overdue jobs run, half-sent emails are checked against the Gmail Sent folder, and sign-ins carry on (sessions are in the laptop database).
+
+**Going back to Supabase** (when the project is restored or upgraded):
+
+1. Rename `supabase.env.paused` back to `supabase.env`, then create `restart.request`. The laptop follows the cloud's switch row again, which says "laptop", so it stays active and the next push (within 30 minutes, once something has changed) rewrites the cloud copy from the laptop.
+2. In Vercel, remove `MAILFLOW_LAPTOP_URL` and redeploy. The front door follows the switch row again.
+3. When the cloud copy is current (Settings → Server → "Last copy between servers"), switch to the cloud there if you want it back as the main server. That is the normal handover, with a full copy.
+
+Do step 1 only when the Supabase project is healthy: a copy to the cloud rewrites its whole database in one transaction, which briefly needs about twice the space.
+
 ## What keeps it running
 
 - **`install.mjs`** adds `MailFlow server.vbs` to the Windows Startup folder. The server starts with no window whenever you sign in, and starts again a minute after it ever stops. Only one copy ever runs (`server.lock`).

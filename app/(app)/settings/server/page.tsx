@@ -15,6 +15,7 @@ interface ServerStatus {
   lastLaptopSeenAt: string | null;
   laptopOnline: boolean;
   note: string | null;
+  standalone?: boolean;
 }
 
 const LABEL: Record<ServerName, string> = { cloud: 'Cloud', laptop: 'Laptop' };
@@ -74,6 +75,25 @@ export default function ServerPage() {
 
   if (error) return <div className="p-6 text-sm text-red-600">{error}</div>;
   if (!status) return <LoadingScreen />;
+
+  if (status.standalone) {
+    return (
+      <div className="max-w-5xl p-4 sm:p-6">
+        <Link href="/settings" className="text-sm text-muted-foreground hover:underline">
+          ← Settings
+        </Link>
+        <h1 className="mb-1 mt-2 font-heading text-2xl font-bold tracking-tight">Server</h1>
+        <section className="mt-4 rounded-lg border bg-card p-4">
+          <div className="text-xs uppercase tracking-wide text-muted-foreground">Running on</div>
+          <div className="mt-1 text-lg font-semibold">Laptop (only server)</div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            The cloud database is paused for now, so MailFlow runs only on the laptop. If the laptop is off, MailFlow shows a
+            &quot;paused&quot; page; nothing is lost, and waiting emails go out when it is back. Backups are written every night.
+          </p>
+        </section>
+      </div>
+    );
+  }
 
   const other: ServerName = status.activeServer === 'cloud' ? 'laptop' : 'cloud';
   const canSwitch = !status.switchTo && (other === 'cloud' || status.laptopOnline);
