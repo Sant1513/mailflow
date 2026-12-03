@@ -231,6 +231,8 @@ type Person = { id: string; email: string; name: string | null; data: Prisma.Jso
 const waitsForMailbox = (blast: { onMailboxDown: string }, g: { inReplyToGroupId?: string | null; plannedAccountId: string | null }) =>
   blast.onMailboxDown === 'WAIT' && !!g.inReplyToGroupId && !!g.plannedAccountId;
 type Outcome = 'sent' | 'failed' | 'retry';
+/** Batches handed from a mailbox that cannot send to ones that can, per round (the next round takes the next slice). */
+const ORPHAN_SLICE = 500;
 
 /** At most this many Gmail messages are out at once in one run (a run has under 60 s). */
 export const MAX_PARALLEL = 10;
@@ -457,11 +459,13 @@ export async function planRound(blast: BlastRow, now = Date.now()): Promise<{ re
   const usableSet = new Set(usable);
   const left = new Map(usable.map((id) => [id, planned.get(id) ?? 0]));
   const orphanCount = totalPending - usable.reduce((n, id) => n + (planned.get(id) ?? 0), 0);
+  // Only the ones that can actually move, a slice at a time. A follow-up that waits for its thread's mailbox is left in the database (it
+  // used to be read again every round, over a thousand rows each time: most of the database's outgoing traffic in a send with mailboxes at their limit).
   const orphans: GroupRow[] = orphanCount > 0
     ? await prisma.recruiterBlastGroup.findMany({
-        where: { ...pendingWhere, OR: [{ plannedAccountId: null }, { plannedAccountId: { notIn: usable } }] },
+        where: { ...pendingWhere, OR: [{ plannedAccountId: null }, { plannedAccountId: { notIn: usable }, ...(blast.onMailboxDown === 'WAIT' ? { inReplyToGroupId: null } : {}) }] },
         orderBy: { seq: 'asc' },
-        take: 5000,
+        take: ORPHAN_SLICE,
         select: SELECT,
       })
     : [];
@@ -476,9 +480,8 @@ export async function planRound(blast: BlastRow, now = Date.now()): Promise<{ re
     g.plannedAccountId = target;
     movedTo.set(target, [...(movedTo.get(target) ?? []), g]);
   }
-  // Everything left is a follow-up waiting for a mailbox that can't send: say so (and stop handing over).
-  const blocked = orphans.filter((g) => waitsForMailbox(blast, g) && !left.has(g.plannedAccountId!));
-  if (orphans.length === totalPending && blocked.length === orphans.length) {
+  // Everything left is a follow-up waiting for a mailbox that can't send (every pending batch is an orphan and none could move): say so.
+  if (orphanCount === totalPending && orphans.length === 0) {
     return { ready: [], nextGap: Infinity, waiting: `Waiting: the mailbox that sent the original email can't send now (${reasons.join('; ') || 'it is not one of the chosen mailboxes'}). The follow-up goes out in its thread when it can; or choose “another mailbox (new thread)”.` };
   }
   for (const [target, ids] of moves) {

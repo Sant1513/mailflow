@@ -911,14 +911,21 @@ async function tickPush() {
 
 // Standby: pull the cloud database at 03:00 IST, and on start-up when a pull is overdue. Every
 // pull is Supabase egress the size of the whole database (free plan: 5 GB a month), so it is
-// nightly while the database is under 150 MB and every third night above that.
+// nightly while the database is under 150 MB, every third night up to 300 MB and weekly above that
+// (a 400 MB database nightly is 7 GB a month). When the size cannot be read it takes the middle
+// choice, not the most expensive one. A pull that fails halfway has still read its part, so a failed
+// pull is not tried again for a few hours.
 const PULL_DAILY_BELOW_BYTES = 150 * 1024 * 1024;
+const PULL_EVERY_3_DAYS_BELOW_BYTES = 300 * 1024 * 1024;
+const PULL_RETRY_AFTER_MS = 6 * 3600_000;
+let lastPullFailAt = 0;
 async function pullIntervalDays() {
   try {
     const { rows } = await control.query('SELECT pg_database_size(current_database())::bigint AS b');
-    return Number(rows[0]?.b ?? 0) < PULL_DAILY_BELOW_BYTES ? 1 : 3;
+    const bytes = Number(rows[0]?.b ?? 0);
+    return bytes < PULL_DAILY_BELOW_BYTES ? 1 : bytes < PULL_EVERY_3_DAYS_BELOW_BYTES ? 3 : 7;
   } catch {
-    return 1;
+    return 3;
   }
 }
 function state_lastPull(t) {
@@ -929,6 +936,7 @@ function state_lastPull(t) {
 let pulling = false;
 async function tickPull() {
   if (role !== 'standby' || handingOver || pulling) return;
+  if (Date.now() - lastPullFailAt < PULL_RETRY_AFTER_MS) return;
   const last = readState().lastPull ?? 0;
   const now = new Date();
   const dueToday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 21, 30));
@@ -945,7 +953,8 @@ async function tickPull() {
     await setState('true', { lastSyncAt: NOW });
     log(`Pulled ${r.rows} rows (${(r.bytes / MB).toFixed(1)} MB of Supabase egress) from the cloud (laptop backup copy).`);
   } catch (err) {
-    log('Pulling the cloud copy failed (will retry):', String(err?.message ?? err));
+    lastPullFailAt = Date.now();
+    log('Pulling the cloud copy failed (will retry in a few hours):', String(err?.message ?? err));
   } finally {
     pulling = false;
   }

@@ -178,6 +178,22 @@ describe('database traffic of a big send', () => {
     expect(orphanReads).toHaveLength(1);
     expect(state.groups.filter((g) => g.plannedAccountId === 'a3gone')).toHaveLength(0);
   });
+
+  it('the orphans are read a slice at a time (never thousands per round), and follow-ups that wait for the mailbox of their thread are not read at all', async () => {
+    setup(['a1', 'a2'], ['a1', 'a2', 'a3gone', 'a3gone']);
+    state.blast.onMailboxDown = 'WAIT';
+    await run();
+    const [q] = db.recruiterBlastGroup.findMany.mock.calls.find(([c]: any) => c.where.status === 'PENDING')! as [any];
+    expect(q.take).toBe(500);
+    expect(q.where.OR[1]).toMatchObject({ inReplyToGroupId: null }); // the waiting ones stay in the database
+    // and with "move to another mailbox" nothing is held back
+    db.recruiterBlastGroup.findMany.mockClear();
+    setup(['a1', 'a2'], ['a1', 'a2', 'a3gone', 'a3gone']);
+    state.blast.onMailboxDown = 'MOVE';
+    await run();
+    const [q2] = db.recruiterBlastGroup.findMany.mock.calls.find(([c]: any) => c.where.status === 'PENDING')! as [any];
+    expect(q2.where.OR[1].inReplyToGroupId).toBeUndefined();
+  });
 });
 
 describe('PARALLEL sending', () => {
