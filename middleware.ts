@@ -124,7 +124,7 @@ export async function middleware(req: NextRequest) {
 
   if (state.switching) {
     return unavailable(req, 'MailFlow is switching servers', [
-      `MailFlow is moving to the ${state.switching}. This takes about a minute, and nothing is lost: your work and sign-in carry over.`,
+      `MailFlow is moving to the ${state.switching}. This takes a few minutes, and nothing is lost: your work and sign-in carry over.`,
       'This page reloads by itself.',
     ]);
   }

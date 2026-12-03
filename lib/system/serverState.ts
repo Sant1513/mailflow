@@ -19,10 +19,15 @@ export type ServerName = 'cloud' | 'laptop';
 export const LAPTOP_ONLINE_MS = 2 * 60_000;
 /** While the laptop is active and silent this long, MailFlow moves to the cloud on its own. */
 export const LAPTOP_SILENT_MS = 10 * 60_000;
-/** A switch to the laptop that hasn't finished in this time is cancelled (MailFlow stays on the cloud). */
-export const SWITCH_TO_LAPTOP_TIMEOUT_MS = 5 * 60_000;
+/**
+ * A switch to the laptop that hasn't finished in this time is cancelled (MailFlow stays on the
+ * cloud). It has to outlast a real handover: 30 s of grace, a backup, the copy of a database of
+ * ~450,000 rows (2½ minutes) and the app's start (over a minute) took just over 5 minutes on
+ * 2026-12-03, which the old 5-minute limit cancelled seven seconds before it finished.
+ */
+export const SWITCH_TO_LAPTOP_TIMEOUT_MS = 15 * 60_000;
 /** A switch to the cloud the laptop hasn't finished in this time is completed without the laptop. */
-export const SWITCH_TO_CLOUD_TIMEOUT_MS = 10 * 60_000;
+export const SWITCH_TO_CLOUD_TIMEOUT_MS = 20 * 60_000;
 
 const globalForControl = globalThis as unknown as { controlDb?: PrismaClient };
 
@@ -55,7 +60,7 @@ export function autoTransition(s: StateFields, now: Date): Partial<Omit<SystemSt
     return {
       switchTo: null,
       switchStartedAt: null,
-      note: 'The switch to the laptop was cancelled: the laptop did not finish within 5 minutes. MailFlow stayed on the cloud, nothing was lost.',
+      note: `The switch to the laptop was cancelled: the laptop did not finish within ${SWITCH_TO_LAPTOP_TIMEOUT_MS / 60_000} minutes. MailFlow stayed on the cloud, nothing was lost.`,
     };
   }
   if (s.switchTo === 'cloud' && switchAge > SWITCH_TO_CLOUD_TIMEOUT_MS && silentFor > LAPTOP_ONLINE_MS) {

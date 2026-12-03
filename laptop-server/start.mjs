@@ -41,6 +41,7 @@ import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
 import copyStreams from 'pg-copy-streams';
 import { copyDatabase } from './copy-db.mjs';
+import { NOW, stateUpdate } from './switch-sql.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(HERE, '..');
@@ -651,14 +652,12 @@ async function heartbeat() {
 // SystemState's times are stored without a time zone, in UTC (Prisma's convention). Times are
 // therefore always written by the database (NOW → now()) and read back as UTC: passing a JS
 // Date would store this laptop's local (IST) wall-clock time instead.
-const NOW = Symbol('now');
+// (NOW and the statement itself: switch-sql.mjs, which has a test.)
 pg.types.setTypeParser(1114, (v) => new Date(v.replace(' ', 'T') + 'Z'));
 
 async function setState(where, fields) {
-  const keys = Object.keys(fields);
-  const params = [];
-  const sets = keys.map((k) => (fields[k] === NOW ? `"${k}" = now()` : (params.push(fields[k]), `"${k}" = ${params.length}`))).join(', ');
-  const res = await control.query(`UPDATE "SystemState" SET ${sets}, "updatedAt" = now() WHERE id = 'main' AND ${where}`, params);
+  const { text, params } = stateUpdate(where, fields);
+  const res = await control.query(text, params);
   return res.rowCount > 0;
 }
 

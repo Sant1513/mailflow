@@ -37,7 +37,7 @@ flowchart LR
   1. When someone switches in Settings → Server, everyone sees "MailFlow is switching servers".
   2. After a 30-second grace, the active database is copied to the other one (`copy-db.mjs`: one transaction, row counts checked, never copies `SystemState` or the migration history).
   3. Then the switch flips.
-- **Cloud safety moves.** A switch to the laptop that hasn't finished in 5 minutes is cancelled. A switch to the cloud is completed without the laptop after 10 minutes.
+- **Cloud safety moves.** A switch to the laptop that hasn't finished in 15 minutes is cancelled. A switch to the cloud is completed without the laptop after 20 minutes. (A real handover of the 450,000-row database takes about 5 minutes: 30 s grace, backup, a 2½-minute copy, the app starting; the old 5-minute limit cancelled one 7 seconds before it finished.)
 
 Without `mailflow-data\supabase.env` there is no switch, and the laptop is always the active server.
 

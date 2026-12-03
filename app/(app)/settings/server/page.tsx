@@ -57,7 +57,7 @@ export default function ServerPage() {
   async function switchTo(to: ServerName, emergency = false) {
     const message = emergency
       ? 'Emergency switch to the cloud WITHOUT copying from the laptop?\n\nUse this only if the laptop is off or unreachable. Changes made on the laptop since the last copy stay in its backups and will not appear in the cloud.'
-      : `Switch MailFlow to the ${LABEL[to].toLowerCase()}?\n\nEveryone sees a short "switching servers" page for about a minute while the data is copied. Nobody is signed out and nothing is lost.`;
+      : `Switch MailFlow to the ${LABEL[to].toLowerCase()}?\n\nEveryone sees a short "switching servers" page for a few minutes while the data is copied. Nobody is signed out and nothing is lost.`;
     if (!window.confirm(message)) return;
     setBusy(true);
     const res = await fetch('/api/system/server', {
@@ -116,7 +116,7 @@ export default function ServerPage() {
         {status.switchTo && (
           <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
             Switching to the {LABEL[status.switchTo].toLowerCase()} (started {when(status.switchStartedAt)}
-            {status.switchRequestedBy ? ` by ${status.switchRequestedBy}` : ''}). Copying the data; this usually takes about a minute.
+            {status.switchRequestedBy ? ` by ${status.switchRequestedBy}` : ''}). Copying the data; this usually takes a few minutes.
           </div>
         )}
         {status.note && !status.switchTo && <p className="mt-3 rounded border p-3 text-sm">{status.note}</p>}
