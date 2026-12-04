@@ -16,6 +16,7 @@ import { markRecruiterBounced, suppressRejectedRecruiter } from '@/lib/recruiter
 import { LAPTOP_SILENT_MS, readState } from '@/lib/system/serverState';
 import { audit } from '@/lib/audit/log';
 import { threadFor } from '@/lib/recruiterSend/followUp';
+import { shareSlots } from '@/lib/recruiterSend/fairShare';
 import { emailKey } from '@/lib/recruiterSend/emailKey';
 import { suppressedKeys } from '@/lib/email/suppressedKeys';
 import { coolOffReason, coolOffs, recentContacts, repeatReason, repeatWindow, type RecentContact } from '@/lib/recruiterSend/recent';
@@ -236,6 +237,8 @@ const ORPHAN_SLICE = 500;
 
 /** At most this many Gmail messages are out at once in one run (a run has under 60 s). */
 export const MAX_PARALLEL = 10;
+/** Which send is dealt a slot first in the next round (moves on each round, see shareSlots). */
+let fairTurn = 0;
 /** Time kept at the end of a Vercel run (60 s limit) to send safely and hand over. */
 export const SEND_RESERVE_MS = 18_000;
 
@@ -571,6 +574,8 @@ export async function runRecruiterWorker(opts: {
     let nextGap = Infinity; // shortest pause still to run, when everything is between messages
     // PARALLEL: this round's messages, from every send, sent together below.
     const round: { blast: BlastRow; group: GroupRow; account: EmailProviderAccount; recipients: Person[] }[] = [];
+    // PARALLEL sends with something ready, planned first and given their slots together (shareSlots) once all are planned.
+    const offered: { blast: BlastRow; ready: { group: GroupRow; accountId: string }[] }[] = [];
 
     for (const blast of blasts) {
       if (timeLeft() <= 0 || stopped()) break;
@@ -583,7 +588,6 @@ export async function runRecruiterWorker(opts: {
       }
 
       if (blast.sendOrder !== 'SEQUENTIAL') {
-        if (round.length >= maxParallel) continue;
         const planStart = Date.now();
         const plan = await planRound(blast);
         planMs += Date.now() - planStart;
@@ -592,27 +596,7 @@ export async function runRecruiterWorker(opts: {
           continue;
         }
         nextGap = Math.min(nextGap, plan.nextGap);
-        // As many of the ready mailboxes as fit in this round and in the time left to send safely.
-        const room = maxParallel - round.length;
-        const fit = Math.max(0, Math.floor((timeLeft() - reserveMs) / 1_500) - round.length);
-        const take = plan.ready.slice(0, Math.min(room, fit));
-        if (take.length < Math.min(room, plan.ready.length)) handOver = true;
-        // Prepared at the same time: each message's recruiters, mailbox and claim are independent.
-        const prepared = await Promise.all(
-          take.map(async ({ group, accountId }) => {
-            const recipients = await liveRecipients(blast, group.id);
-            if (!recipients.length) return 'empty' as const;
-            const account = await prisma.emailProviderAccount.findUnique({ where: { id: accountId } });
-            if (!account || !(await claim(blast, group.id, account, true, scope))) return null;
-            return { group, account, recipients };
-          }),
-        );
-        for (const p of prepared) {
-          if (p === null) continue;
-          progressed = true;
-          if (p !== 'empty') round.push({ blast, ...p });
-        }
-        if (handOver) break;
+        if (plan.ready.length) offered.push({ blast, ready: plan.ready });
         continue;
       }
 
@@ -654,6 +638,33 @@ export async function runRecruiterWorker(opts: {
       if (!(await claim(blast, group.id, account, false, scope))) continue;
       progressed = true;
       count(await deliver(blast, group, recipients, account, send));
+    }
+
+    // The round's slots, shared between the PARALLEL sends: one each in turn, so a big send cannot take them all and
+    // leave a small one waiting behind it. Limited by the time left to send safely (a Gmail send can take 10-20 s).
+    if (offered.length) {
+      const fit = Math.max(0, Math.floor((timeLeft() - reserveMs) / 1_500));
+      const slots = Math.min(maxParallel, fit);
+      if (slots < Math.min(maxParallel, offered.reduce((n, o) => n + o.ready.length, 0))) handOver = true;
+      const shares = shareSlots(offered.map((o) => o.ready.length), slots, fairTurn);
+      fairTurn = (fairTurn + 1) % 1_000_000;
+      // Prepared at the same time: each message's recruiters, mailbox and claim are independent.
+      const prepared = await Promise.all(
+        offered.flatMap((o, i) =>
+          o.ready.slice(0, shares[i]).map(async ({ group, accountId }) => {
+            const recipients = await liveRecipients(o.blast, group.id);
+            if (!recipients.length) return 'empty' as const;
+            const account = await prisma.emailProviderAccount.findUnique({ where: { id: accountId } });
+            if (!account || !(await claim(o.blast, group.id, account, true, scope))) return null;
+            return { blast: o.blast, group, account, recipients };
+          }),
+        ),
+      );
+      for (const p of prepared) {
+        if (p === null) continue;
+        progressed = true;
+        if (p !== 'empty') round.push(p);
+      }
     }
 
     // The round: every mailbox's message at once, a moment apart.
