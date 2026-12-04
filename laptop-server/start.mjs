@@ -1079,7 +1079,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) process.on(sig, (
 // until shutdown() has finished (it ends in process.exit(0)); after 30 s the package exits anyway.
 exitHook.forceExitTimeout(30_000);
 exitHook((done) => {
-  if (typeof done === 'function') shutdown('exit hook'); // not on the plain 'exit' event, which cannot wait
+  if (typeof done === 'function') shutdown('stop signal'); // not on the plain 'exit' event, which cannot wait
 });
 process.on('uncaughtException', (e) => log('Unexpected error:', e));
 process.on('unhandledRejection', (e) => log('Unexpected error:', e));

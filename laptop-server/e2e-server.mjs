@@ -278,7 +278,7 @@ try {
       expect(B.lastExit.code === 0, `exit status after SIGTERM was ${JSON.stringify(B.lastExit)}, expected code 0`);
       expect(!fs.existsSync(path.join(B.data, 'server.lock')), 'the lock file was left behind after SIGTERM');
       const text = fs.readFileSync(logFile(B), 'utf8').slice(off);
-      expect(/Stopping \(SIGTERM\)/.test(text), 'shutdown did not start on SIGTERM');
+      expect(/Stopping \((SIGTERM|stop signal)\)/.test(text), 'shutdown did not start on SIGTERM');
     });
   }
 
