@@ -31,7 +31,7 @@ interface Data {
   to: string;
   options: { workspaces: Option[]; users: (Option & { email: string })[]; mailboxes: (Option & { status: string })[] };
   report: {
-    totals: { emails: number; people: number; failed: number; borrowed: number; senders: number; mailboxes: number; replies: number; replyRate: number | null };
+    totals: { emails: number; people: number; failed: number; borrowed: number; senders: number; mailboxes: number; replies: number; replyRate: number | null; opened?: number; openedEmails?: number };
     bySource: { source: Source; emails: number; people: number; failed: number; borrowed: number }[];
     byDay: { day: string; source: Source; emails: number }[];
     byUser: { userId: string; name: string; email: string; workspace: string | null; emails: number; people: number; failed: number; bySource: Record<Source, number>; fromOwnMailbox: number; fromOthersMailboxes: number; othersUsedTheirMailbox: number; replies: number; lastAt: string | null }[];
@@ -242,13 +242,14 @@ export function SendLedger() {
       {data && t && (
         <div className={`space-y-4 transition-opacity ${loading ? 'opacity-60' : ''}`}>
           {/* Totals */}
-          <Stagger key={query} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <Stagger key={query} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
             {[
               { label: 'Emails sent', value: fmt(t.emails), note: `${t.mailboxes} mailbox${t.mailboxes === 1 ? '' : 'es'}`, noteDrill: ld('ledger-mailboxes', 'Mailboxes used'), drill: ld('ledger', 'Emails sent', { only: 'sent' }) },
               { label: 'People reached', value: fmt(t.people), note: 'To + Cc + Bcc', drill: ld('ledger', 'People reached (one row per email)', { only: 'sent' }) },
               { label: 'Failed', value: fmt(t.failed), warn: t.failed > 0, drill: ld('ledger', 'Failed emails', { only: 'failed' }) },
               { label: "From others' mailboxes", value: fmt(t.borrowed), note: 'backup / teammates', drill: ld('ledger', "Emails from others' mailboxes", { only: 'sent', borrowed: '1' }) },
               { label: 'Replies received', value: fmt(t.replies), note: t.replyRate !== null ? `${t.replyRate}% of emails` : '', drill: ld('ledger-replies', 'Replies received') },
+              { label: 'People who opened', value: fmt(t.opened ?? 0), note: `${fmt(t.openedEmails ?? 0)} email${t.openedEmails === 1 ? '' : 's'} opened`, drill: ld('ledger-opens', 'People who opened') },
               { label: 'People who sent', value: fmt(t.senders), note: 'launched something', drill: ld('ledger-senders', 'People who sent') },
             ].map((s) => (
               <StaggerItem key={s.label}>

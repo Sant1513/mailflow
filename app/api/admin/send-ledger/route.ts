@@ -20,7 +20,7 @@ export const GET = withErrorHandling(async (req) => {
   const q = new URL(req.url).searchParams;
   const filter = parseLedgerFilters(q, session.organizationId);
 
-  const [report, options] = await Promise.all([ledgerReport(filter), ledgerOptions(session.organizationId)]);
+  const [report, options] = await Promise.all([ledgerReport(filter, { withOpens: true }), ledgerOptions(session.organizationId)]);
   // Today's use of each mailbox in the table, against Google's daily limit.
   const usage = await Promise.all(report.byMailbox.slice(0, 40).map(async (m) => ({ id: m.accountId, last24h: (await usageLast24h(m.accountId)).messages })));
   return NextResponse.json({

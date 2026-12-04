@@ -5,7 +5,7 @@ import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/
 import { istRange } from '@/lib/dates/istRange';
 import { htmlToText } from '@/lib/editor/convert';
 import { conversationScope, type Scope } from '@/lib/analytics/metrics';
-import { ledgerReplyIds, ledgerReport, ledgerRows, parseLedgerFilters, type LedgerRow, type LedgerSource } from '@/lib/analytics/sendLedger';
+import { ledgerOpenedPeople, ledgerReplyIds, ledgerReport, ledgerRows, parseLedgerFilters, type LedgerRow, type LedgerSource, type OpenedPerson } from '@/lib/analytics/sendLedger';
 
 /**
  * "Click a number, see everything behind it." Every number on every dashboard has a `kind` here that
@@ -1012,6 +1012,48 @@ async function ledgerReplies(c: DrillQuery): Promise<Loaded> {
   return { title: 'Replies received', description: `Human replies to the organization's emails that match the filters — ${windowText({ ...c, since: filter.from.toISOString(), until: filter.to.toISOString() })}.`, total, rows: await replyRows(ids, c.withBody) };
 }
 
+/** "People who opened" on the Organization page: one row per person, with every email they opened. */
+async function ledgerOpens(c: DrillQuery): Promise<Loaded> {
+  const orgId = requireOrg(c);
+  const filter = parseLedgerFilters(c.params, orgId);
+  const { total, people } = await ledgerOpenedPeople(filter, c.skip, c.take, c.q);
+  const accountIds = [...new Set(people.flatMap((p) => p.opened.map((o) => o.accountId)).filter((x): x is string => !!x))];
+  const accounts = accountIds.length ? await prisma.emailProviderAccount.findMany({ where: { id: { in: accountIds } }, select: { id: true, emailAddress: true } }) : [];
+  const mailbox = new Map(accounts.map((a) => [a.id, a.emailAddress]));
+  const uniq = <T,>(xs: (T | null | undefined)[]) => [...new Set(xs.filter((x): x is T => !!x))];
+  const hrefOf = (o: { source: LedgerSource; refId: string }) => (o.source === 'RECRUITER' ? `/recruiter-send/${o.refId}` : `/campaigns/${o.refId}`);
+  const rows: DrillRow[] = people.map((p) => {
+    const first = p.opened[0];
+    const line = (o: OpenedPerson['opened'][number]) =>
+      `${ist(o.lastAt) ?? '—'} · ${o.subject ?? '(no subject)'} · ${SOURCE_LABEL[o.source]}${o.refName ? `: ${o.refName}` : ''}${o.accountId && mailbox.get(o.accountId) ? ` · sent from ${mailbox.get(o.accountId)}` : ''}`;
+    return {
+      id: p.email,
+      title: p.name ? `${p.name} <${p.email}>` : p.email,
+      subtitle: `${p.emailsOpened} email${p.emailsOpened === 1 ? '' : 's'} opened · ${p.sends} send${p.sends === 1 ? '' : 's'}`,
+      badge: { text: 'Opened', tone: 'info' },
+      at: ist(p.lastAt) ?? undefined,
+      href: first ? hrefOf(first) : undefined,
+      fields: compact([
+        f('Person', p.name ? `${p.name} <${p.email}>` : p.email),
+        f('Emails opened', p.emailsOpened),
+        f('Types', p.sources.map((s) => SOURCE_LABEL[s]).join(', ')),
+        f('First opened', ist(p.firstAt)),
+        f('Latest opened', ist(p.lastAt)),
+        f('Campaigns / sends', uniq(p.opened.map((o) => o.refName)).slice(0, 10).join(', '), { long: true }),
+        f('Subjects', uniq(p.opened.map((o) => o.subject)).slice(0, 10).join(' | '), { long: true }),
+        f('Sent from', uniq(p.opened.map((o) => (o.accountId ? mailbox.get(o.accountId) : null))).slice(0, 8).join(', '), { long: true }),
+        f('Emails they opened', p.opened.slice(0, 40).map(line).join('\n') + (p.emailsOpened > 40 ? `\n…and ${p.emailsOpened - 40} more` : ''), { long: true }),
+      ]),
+    };
+  });
+  return {
+    title: 'People who opened',
+    description: `People who opened an email that matches the filters (emails sent ${windowText({ ...c, since: filter.from.toISOString(), until: filter.to.toISOString() })}). Link scanners and preview bots are not counted; Recruiter Bulk Send counts individual copies only, since a BCC message cannot say who opened it.`,
+    total,
+    rows,
+  };
+}
+
 async function ledgerSenders(c: DrillQuery): Promise<Loaded> {
   const orgId = requireOrg(c);
   const filter = parseLedgerFilters(c.params, orgId);
@@ -1188,6 +1230,7 @@ const LOADERS: Record<string, (c: DrillQuery) => Promise<Loaded>> = {
   signing,
   ledger,
   'ledger-replies': ledgerReplies,
+  'ledger-opens': ledgerOpens,
   'ledger-senders': ledgerSenders,
   'ledger-mailboxes': ledgerMailboxes,
   'mailbox-sends': mailboxSends,

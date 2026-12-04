@@ -8,15 +8,19 @@ import {
   approvalStats,
   campaignPerformance,
   changePct,
+  conversationScope,
   dailySeries,
+  jobScope,
   parseDays,
   periodCounts,
   responseTimeMetrics,
   totals,
   trackingStats,
+  type Scope,
 } from '@/lib/analytics/metrics';
 import { ApprovalsChart } from '@/components/analytics/Charts';
 import { DayFilter } from '@/components/dashboard/DayFilter';
+import { ScopeFilter } from '@/components/dashboard/ScopeFilter';
 import { BarTrend, Donut, Greeting, HeroCard, QuickAction, StatCard } from '@/components/dashboard/Widgets';
 import { Reveal, Stagger, StaggerItem } from '@/components/motion/Motion';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
@@ -49,13 +53,17 @@ function fmtDuration(minutes: number | null): string {
 const n = (v: number) => v.toLocaleString('en-IN');
 
 /** §86/§140 dashboard — workspace numbers, FRT/ART, email chart, approvals, campaigns. */
-export default async function DashboardPage({ searchParams }: { searchParams: { days?: string } }) {
+export default async function DashboardPage({ searchParams }: { searchParams: { days?: string; scope?: string } }) {
   const session = await getOptionalSession();
   if (!session) redirect('/login');
   const workspaceId = session.workspaceId;
   const days = parseDays(searchParams.days, 30);
+  // A Super Admin can switch from their own workspace to every workspace of the organization (?scope=org).
+  // (Not while viewing as someone else: that dashboard is that person's workspace.)
+  const canSeeOrg = session.role === 'SUPER_ADMIN' && !session.viewingAs;
+  const orgView = canSeeOrg && (searchParams.scope === 'org' || !workspaceId);
 
-  if (!workspaceId) {
+  if (!workspaceId && !orgView) {
     return (
       <div className="p-6">
         <h1 className="font-heading text-2xl font-bold tracking-tight">Dashboard</h1>
@@ -64,7 +72,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
     );
   }
 
-  const scope = { workspaceId };
+  const scope: Scope = orgView ? { organizationId: session.organizationId } : { workspaceId: workspaceId as string };
   const since = windowStart(days);
   const before = new Date(since.getTime() - (Date.now() - since.getTime()));
   // Every number below opens the rows it counted (components/drill/Drill.tsx → /api/drill), over the same window.
@@ -72,7 +80,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
   const drill = (kind: string, title: string, params: Record<string, string | number | undefined> = {}, windowed = true, openHref?: string): DrillSpec => ({
     kind,
     title: windowed ? `${title} · last ${days} days` : title,
-    params: { ...(windowed ? { since: sinceIso } : {}), ...params },
+    params: { ...(orgView ? { scope: 'org' } : {}), ...(windowed ? { since: sinceIso } : {}), ...params },
     openHref,
   });
 
@@ -81,19 +89,19 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
     periodCounts(scope, before, since),
     dailySeries(scope, days),
     prisma.batch.findMany({
-      where: { campaign: { workspaceId } },
+      where: jobScope(scope),
       orderBy: { createdAt: 'desc' },
       take: 5,
       select: { id: true, label: true, status: true, total: true, sentCount: true, failedCount: true, createdAt: true, campaign: { select: { id: true, name: true } } },
     }),
     prisma.conversation.findMany({
-      where: { workspaceId },
+      where: conversationScope(scope),
       orderBy: { lastMessageAt: { sort: 'desc', nulls: 'last' } },
       take: 5,
       select: { id: true, subject: true, recipientEmail: true, status: true, unread: true, lastMessageAt: true },
     }),
     prisma.auditLog.findMany({
-      where: { organizationId: session.organizationId, actorId: session.viewingAs ? undefined : session.userId },
+      where: { organizationId: session.organizationId, actorId: session.viewingAs || orgView ? undefined : session.userId },
       orderBy: { createdAt: 'desc' },
       take: 8,
       select: { id: true, action: true, targetType: true, createdAt: true, actor: { select: { name: true } } },
@@ -118,6 +126,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           {session.viewingAs && <div className="eyebrow mb-2">{session.viewingAs.workspaceName}</div>}
+          {orgView && <div className="eyebrow mb-2">Whole organization · every workspace</div>}
           {session.viewingAs ? <h1 className="font-heading text-[26px] font-bold tracking-tight sm:text-3xl">{firstName}&apos;s dashboard</h1> : <Greeting name={firstName} />}
           <p className="mt-1 text-sm text-faint">
             {today}
@@ -125,6 +134,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {canSeeOrg && (
+            <Suspense fallback={null}>
+              <ScopeFilter orgView={orgView} />
+            </Suspense>
+          )}
           <Suspense fallback={null}>
             <DayFilter current={days} />
           </Suspense>

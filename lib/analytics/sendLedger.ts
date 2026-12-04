@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
+import { OPEN_TOO_FAST_MS } from '@/lib/email/botDetect';
 import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/stats';
 
 /**
@@ -175,6 +176,129 @@ export async function ledgerRows(f: LedgerFilter, skip: number, take: number, q?
   };
 }
 
+/** One email a person opened: a campaign / Quick Send email, or a Recruiter send's individual copy. */
+interface OpenedEmail {
+  source: LedgerSource;
+  email: string;
+  name: string | null;
+  refId: string;
+  refName: string | null;
+  subject: string | null;
+  accountId: string | null;
+  sentAt: Date | null;
+  hits: number;
+  firstAt: Date | null;
+  lastAt: Date | null;
+}
+
+/**
+ * The opened emails inside the (filtered) ledger. Campaign and Quick Send emails count a real open (a
+ * link scanner or preview bot does not: `automated = false`). Recruiter Bulk Send counts per recruiter
+ * with the same rule as lib/recruiterSend/opens.ts countedOpens(): delivered (SENT), with at least one
+ * hit that was not only in the first minute after sending. A BCC message is one email for many people,
+ * so it has no person to name and is left out. The window and every other filter are the ledger's own:
+ * emails SENT in it, opened since.
+ *
+ * The recruiters that were opened are read on their own first (some tens of thousands at most) and
+ * matched to the ledger by Gmail message afterwards, in two steps. One SQL join of the ledger's
+ * 150 000+ Recruiter messages with the recipients table gets a nested-loop plan that takes minutes.
+ */
+async function openedEmails(f: LedgerFilter): Promise<OpenedEmail[]> {
+  const L = ledgerSql(f);
+  const tooFast = Prisma.raw(String(OPEN_TOO_FAST_MS / 1000));
+  const [campaign, recruiters] = await Promise.all([
+    prisma.$queryRaw<any[]>`${L}
+      SELECT f.source, lower(btrim(f.to_email)) AS email, f.ref_id, f.ref_name, f.subject, f.account_id, f.at AS sent_at, o.hits, o.first_at, o.last_at
+      FROM f
+      JOIN LATERAL (
+        SELECT COUNT(*) AS hits, MIN(e."createdAt") AS first_at, MAX(e."createdAt") AS last_at
+        FROM "EmailTrackingEvent" e WHERE e."emailJobId" = f.item_id AND e."type" = 'OPEN' AND e."automated" = false
+      ) o ON o.hits > 0
+      WHERE f.source IN ('CAMPAIGN', 'QUICK_SEND') AND f.sent = 1 AND f.to_email IS NOT NULL`,
+    prisma.$queryRaw<any[]>`
+      SELECT r."groupId" AS group_id, lower(btrim(r."email")) AS email, r."name" AS name, r."openCount"::int AS hits,
+             COALESCE(r."openedAt", g."lastOpenedAt") AS first_at, COALESCE(g."lastOpenedAt", r."openedAt") AS last_at
+      FROM "RecruiterBlastRecipient" r
+      JOIN "RecruiterBlastGroup" g ON g."id" = r."groupId"
+      JOIN "RecruiterBlast" b ON b."id" = g."blastId" AND b."mode" = 'INDIVIDUAL' AND b."organizationId" = ${f.organizationId}
+      WHERE r."openCount" > 0 AND r."status" = 'SENT' AND g."status" = 'SENT'
+        AND NOT (
+          COALESCE(r."sentAt", g."sentAt") IS NOT NULL AND COALESCE(r."openedAt", g."lastOpenedAt") IS NOT NULL AND COALESCE(g."lastOpenedAt", r."openedAt") IS NOT NULL
+          AND COALESCE(g."lastOpenedAt", r."openedAt") < COALESCE(r."sentAt", g."sentAt") + make_interval(secs => ${tooFast})
+        )`,
+  ]);
+  const groupIds = [...new Set(recruiters.map((r) => r.group_id as string))];
+  const held = groupIds.length
+    ? await prisma.$queryRaw<any[]>`${L} SELECT item_id, ref_id, ref_name, subject, account_id, at FROM f WHERE source = 'RECRUITER' AND sent = 1 AND item_id = ANY(${groupIds}::text[])`
+    : [];
+  const heldBy = new Map(held.map((h) => [h.item_id as string, h]));
+  const when = (v: unknown) => (v ? new Date(v as string) : null);
+
+  const out: OpenedEmail[] = campaign.map((r) => ({
+    source: r.source as LedgerSource, email: r.email as string, name: null, refId: r.ref_id as string, refName: r.ref_name ?? null, subject: r.subject ?? null,
+    accountId: r.account_id ?? null, sentAt: when(r.sent_at), hits: n(r.hits), firstAt: when(r.first_at), lastAt: when(r.last_at),
+  }));
+  for (const r of recruiters) {
+    const h = heldBy.get(r.group_id as string);
+    if (!h) continue;
+    out.push({
+      source: 'RECRUITER', email: r.email as string, name: r.name ?? null, refId: h.ref_id as string, refName: h.ref_name ?? null, subject: h.subject ?? null,
+      accountId: h.account_id ?? null, sentAt: when(h.at), hits: n(r.hits), firstAt: when(r.first_at), lastAt: when(r.last_at),
+    });
+  }
+  return out;
+}
+
+/** People who opened and emails opened, for the card (one person who opened two emails counts once). */
+export async function ledgerOpenTotals(f: LedgerFilter): Promise<{ people: number; emails: number }> {
+  const all = await openedEmails(f);
+  return { people: new Set(all.map((o) => o.email)).size, emails: all.length };
+}
+
+export interface OpenedPerson {
+  email: string;
+  name: string | null;
+  /** How many of the filtered emails this person opened. */
+  emailsOpened: number;
+  firstAt: Date | null;
+  lastAt: Date | null;
+  /** How many campaigns / Quick Sends / Recruiter sends those emails belong to. */
+  sends: number;
+  sources: LedgerSource[];
+  /** The newest of those emails (at most 40), newest first. */
+  opened: Omit<OpenedEmail, 'email' | 'name'>[];
+}
+
+/** People who opened the filtered emails, one row per person (newest opener first), with the emails they opened. */
+export async function ledgerOpenedPeople(f: LedgerFilter, skip: number, take: number, q?: string): Promise<{ total: number; people: OpenedPerson[] }> {
+  const all = await openedEmails(f);
+  const needle = q?.trim().toLowerCase();
+  const match = needle ? all.filter((o) => [o.email, o.name, o.subject, o.refName].some((v) => v?.toLowerCase().includes(needle))) : all;
+  const byPerson = new Map<string, OpenedEmail[]>();
+  for (const o of match) {
+    const list = byPerson.get(o.email);
+    if (list) list.push(o);
+    else byPerson.set(o.email, [o]);
+  }
+  const time = (d: Date | null) => d?.getTime() ?? 0;
+  const people: OpenedPerson[] = [...byPerson.entries()].map(([email, list]) => {
+    const newestFirst = [...list].sort((a, b) => time(b.lastAt) - time(a.lastAt));
+    const firsts = list.map((o) => o.firstAt).filter((d): d is Date => !!d);
+    return {
+      email,
+      name: list.find((o) => o.name)?.name ?? null,
+      emailsOpened: list.length,
+      firstAt: firsts.length ? new Date(Math.min(...firsts.map((d) => d.getTime()))) : null,
+      lastAt: newestFirst[0]?.lastAt ?? null,
+      sends: new Set(list.map((o) => o.refId)).size,
+      sources: [...new Set(list.map((o) => o.source))],
+      opened: newestFirst.slice(0, 40).map(({ email: _e, name: _n, ...rest }) => rest),
+    };
+  });
+  people.sort((a, b) => time(b.lastAt) - time(a.lastAt) || a.email.localeCompare(b.email));
+  return { total: people.length, people: people.slice(skip, skip + take) };
+}
+
 /** Reads the ledger's filters from a query string (days or from/to IST dates; workspace, user, mailbox, type, status, borrowed, own…). */
 export function parseLedgerFilters(q: URLSearchParams, organizationId: string, now = new Date()): LedgerFilter {
   const list = (v: string | null) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 50) : undefined);
@@ -210,7 +334,7 @@ export function parseLedgerFilters(q: URLSearchParams, organizationId: string, n
 }
 
 export interface LedgerReport {
-  totals: { emails: number; people: number; failed: number; borrowed: number; senders: number; mailboxes: number; replies: number; replyRate: number | null };
+  totals: { emails: number; people: number; failed: number; borrowed: number; senders: number; mailboxes: number; replies: number; replyRate: number | null; opened?: number; openedEmails?: number };
   bySource: { source: LedgerSource; emails: number; people: number; failed: number; borrowed: number }[];
   byDay: { day: string; source: LedgerSource; emails: number }[];
   byUser: {
@@ -223,12 +347,16 @@ export interface LedgerReport {
   sends: { source: LedgerSource; refId: string; name: string; launchedBy: string; launchedByName: string; workspace: string | null; mailboxes: string[]; emails: number; people: number; failed: number; replies: number; firstAt: string; lastAt: string; borrowed: boolean }[];
 }
 
-/** Every number on the Organization "Everything sent" section, for one set of filters. */
-export async function ledgerReport(f: LedgerFilter): Promise<LedgerReport> {
+/**
+ * Every number on the Organization "Everything sent" section, for one set of filters.
+ * `withOpens` adds the people who opened (a heavier read, so only the page asks; the digests do not).
+ */
+export async function ledgerReport(f: LedgerFilter, opts: { withOpens?: boolean } = {}): Promise<LedgerReport> {
   const L = ledgerSql(f);
-  const [totals, bySource, byDay, byUser, byOwner, byMailbox, pairs, sends] = await Promise.all([
+  const [totals, opens, bySource, byDay, byUser, byOwner, byMailbox, pairs, sends] = await Promise.all([
     prisma.$queryRaw<any[]>`${L} SELECT COALESCE(SUM(sent),0) emails, COALESCE(SUM(CASE WHEN sent = 1 THEN people END),0) people, COALESCE(SUM(failed),0) failed,
       COALESCE(SUM(CASE WHEN borrowed AND sent = 1 THEN 1 END),0) borrowed, COUNT(DISTINCT launched_by) senders, COUNT(DISTINCT account_id) mailboxes FROM f`,
+    opts.withOpens ? ledgerOpenTotals(f) : Promise.resolve(null),
     prisma.$queryRaw<any[]>`${L} SELECT source, SUM(sent) emails, SUM(CASE WHEN sent = 1 THEN people ELSE 0 END) people, SUM(failed) failed, SUM(CASE WHEN borrowed AND sent = 1 THEN 1 ELSE 0 END) borrowed FROM f GROUP BY source`,
     prisma.$queryRaw<any[]>`${L} SELECT to_char((at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS day, source, SUM(sent) emails FROM f GROUP BY 1, 2 ORDER BY 1`,
     prisma.$queryRaw<any[]>`${L} SELECT launched_by, source, SUM(sent) emails, SUM(CASE WHEN sent = 1 THEN people ELSE 0 END) people, SUM(failed) failed,
@@ -324,7 +452,7 @@ export async function ledgerReport(f: LedgerFilter): Promise<LedgerReport> {
   }
 
   return {
-    totals: { emails, people: n(t.people), failed: n(t.failed), borrowed: n(t.borrowed), senders: n(t.senders), mailboxes: n(t.mailboxes), replies: repliesTotal, replyRate: emails ? Math.round((repliesTotal / emails) * 1000) / 10 : null },
+    totals: { emails, people: n(t.people), failed: n(t.failed), borrowed: n(t.borrowed), senders: n(t.senders), mailboxes: n(t.mailboxes), replies: repliesTotal, replyRate: emails ? Math.round((repliesTotal / emails) * 1000) / 10 : null, ...(opens ? { opened: opens.people, openedEmails: opens.emails } : {}) },
     bySource: LEDGER_SOURCES.map((s) => {
       const r = bySource.find((x) => x.source === s);
       return { source: s, emails: n(r?.emails), people: n(r?.people), failed: n(r?.failed), borrowed: n(r?.borrowed) };

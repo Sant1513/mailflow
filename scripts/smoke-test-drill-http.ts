@@ -78,7 +78,8 @@ async function uiChecks(cookie: string, ids: { campaignId: string; blastId: stri
         if (extra) await extra(page);
         // The number itself, or a number inside a small tile (a few levels up) whose text mentions the label.
         // Pages load their numbers after opening, so wait for it to appear.
-        const find = `((t) => [...document.querySelectorAll('[aria-haspopup="dialog"]')].find((e) => { let n = e; for (let i = 0; i < 4 && n; i++, n = n.parentElement) { const tx = n.textContent || ''; if (tx.includes(t) && tx.length < 250) return true; } return false; }) || null)(${JSON.stringify(text)})`;
+        // The element whose own text names it comes first (a card labelled "People who opened"); only then one inside a labelled tile.
+        const find = `((t) => { const all = [...document.querySelectorAll('[aria-haspopup="dialog"]')]; return all.find((e) => { const tx = e.textContent || ''; return tx.includes(t) && tx.length < 250; }) || all.find((e) => { let n = e; for (let i = 0; i < 4 && n; i++, n = n.parentElement) { const tx = n.textContent || ''; if (tx.includes(t) && tx.length < 250) return true; } return false; }) || null; })(${JSON.stringify(text)})`;
         await page.waitForFunction(`!!${find}`, { timeout: 45000 }).catch(() => undefined);
         const clicked = (await page.evaluate(`(() => { const el = ${find}; if (!el) return false; el.scrollIntoView({ block: 'center' }); el.click(); return true; })()`)) as boolean;
         if (!clicked) {
@@ -111,6 +112,24 @@ async function uiChecks(cookie: string, ids: { campaignId: string; blastId: stri
 
       await openAndCheck('/dashboard', 'workspace dashboard', '', /alice@|bob@/, 'dashboard-first-number');
       await openAndCheck('/admin/organization?days=30', 'organization', 'Users', /Drill Operator|Drill Admin/, 'org-users');
+      await openAndCheck('/admin/organization?days=30', 'organization: people who opened', 'People who opened', /alice@[\s\S]*\d+ emails? opened[\s\S]*Rita|Rita[\s\S]*\d+ emails? opened[\s\S]*alice@/, 'org-people-opened', async (p) => {
+        // The card itself, on the page (before anything is opened).
+        await p.waitForFunction(() => /People who opened/.test(document.body.innerText), { timeout: 45000 }).catch(() => undefined);
+        await sleep(700);
+        await p.screenshot({ path: `${shots}/org-people-opened-card-${view.label}.png` });
+      });
+
+      // The Super Admin's scope switch on the dashboard: click "Whole organization", the page follows, and the numbers include workspace B.
+      await page.goto(`${BASE_URL}/dashboard`, { waitUntil: 'networkidle2', timeout: 60000 });
+      const switched = (await page.evaluate(`(() => { const a = [...document.querySelectorAll('a')].find((x) => /Whole organization/.test(x.textContent || '')); if (!a) return false; a.click(); return true; })()`)) as boolean;
+      check(`[${view.label}] dashboard: the "Whole organization" switch is there`, switched);
+      if (switched) {
+        // (innerText follows the page's upper-casing of the small heading, so match any case)
+        await page.waitForFunction(() => location.search.includes('scope=org') && /every workspace/i.test(document.body.innerText), { timeout: 30000 }).catch(() => undefined);
+        check(`[${view.label}] dashboard: clicking it shows the whole-organization view`, await page.evaluate(() => location.search.includes('scope=org') && /every workspace/i.test(document.body.innerText)));
+        await page.screenshot({ path: `${shots}/dashboard-org-switch-${view.label}.png` });
+      }
+      await openAndCheck('/dashboard?scope=org', 'organization dashboard', '', /zed@/, 'dashboard-org');
       await openAndCheck(`/campaigns/${ids.campaignId}`, 'campaign analytics', 'Unique opens', /alice@/, 'campaign-unique-opens', async (p) => {
         // The page loads its data after opening: wait for the Analytics switch to exist, then press it.
         await p.waitForFunction(() => [...document.querySelectorAll('button')].some((x) => /^\s*Analytics\s*$/.test(x.textContent ?? '')), { timeout: 20000 }).catch(() => undefined);
@@ -355,7 +374,7 @@ async function main() {
     check('…nor A’s Recruiter send (404)', r.status === 404, r.body);
     r = await drill(opCookie, 'kind=emails-sent&scope=org');
     check('operator cannot ask for the whole organization (403)', r.status === 403, r.body);
-    for (const kind of ['users', 'workspaces', 'audit-actions', 'ledger']) {
+    for (const kind of ['users', 'workspaces', 'audit-actions', 'ledger', 'ledger-opens']) {
       r = await drill(opCookie, `kind=${kind}`);
       check(`operator cannot open the organization list "${kind}" (403)`, r.status === 403, r.body);
     }
@@ -364,6 +383,30 @@ async function main() {
     r = await drill(adminCookie, 'kind=ledger&scope=org&only=sent');
     // 2 campaign emails (A) + 1 (B) + the Recruiter send's 1 message
     check('ledger (org): 4 sent (3 campaign emails + 1 Recruiter message)', r.status === 200 && r.body.total === 4, r.body?.total);
+    // "People who opened" on the Organization page: Alice (campaign email, opened twice) and Rita (a Recruiter send's
+    // individual copy). Bob only triggered a link scanner, Ravi never opened, so neither is counted.
+    r = await drill(adminCookie, 'kind=ledger-opens&scope=org');
+    check('people who opened (org): Alice and Rita, one row each', r.status === 200 && r.body.total === 2 && titles(r).some((t) => t.includes('alice@')) && titles(r).some((t) => t.includes('r1@')) && !titles(r).some((t) => /bob@|r2@/.test(t)), r.body?.rows && titles(r));
+    check('…each with the emails they opened and when', hasField(r, 'Emails they opened', /Hello alice|Open roles/) && hasField(r, 'Latest opened', /./), r.body?.rows?.[0]?.fields);
+    r = await drill(adminCookie, 'kind=ledger-opens&scope=org&type=CAMPAIGN');
+    check('…filtered to Campaigns: only Alice', r.body.total === 1 && titles(r)[0]!.includes('alice@'), titles(r));
+    r = await drill(adminCookie, 'kind=ledger-opens&scope=org&type=RECRUITER');
+    check('…filtered to Recruiter Bulk Send: only Rita', r.body.total === 1 && titles(r)[0]!.includes('r1@'), titles(r));
+    r = await drill(adminCookie, `kind=ledger-opens&scope=org&workspace=${wsB.id}`);
+    check('…filtered to workspace B (no opens there): 0', r.body.total === 0, r.body?.total);
+    r = await drill(adminCookie, 'kind=ledger-opens&scope=org&q=rita');
+    check('…search by name finds Rita', r.body.total === 1, r.body?.total);
+    r = await drill(adminCookie, `kind=ledger-opens&scope=org&from=${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}&to=${new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)}`);
+    check('…a window with no sends: 0', r.body.total === 0, r.body?.total);
+    // The dashboard's other numbers, asked for the whole organization (the Super Admin's "Whole organization" view).
+    r = await drill(adminCookie, 'kind=unique-opens&scope=org');
+    check('whole-organization dashboard: unique opens lists Alice', r.status === 200 && r.body.total === 1 && titles(r)[0]!.includes('alice@'), titles(r));
+    r = await drill(adminCookie, 'kind=approvals&scope=org&view=pending');
+    check('whole-organization dashboard: approvals answers (200)', r.status === 200, r.body);
+    r = await drill(adminCookie, 'kind=follow-ups&scope=org');
+    check('whole-organization dashboard: follow-ups answers (200)', r.status === 200, r.body);
+    r = await drill(adminCookie, 'kind=conversations&scope=org&view=open');
+    check('whole-organization dashboard: open conversations: 1', r.status === 200 && r.body.total === 1, r.body?.total);
     r = await drill(adminCookie, 'kind=users&scope=org');
     check('users (org): 2', r.status === 200 && r.body.total === 2, r.body);
     r = await drill(adminCookie, 'kind=workspaces&scope=org');
@@ -386,6 +429,12 @@ async function main() {
     check('dashboard numbers are clickable (role=button with a hint)', (dash.text.match(/role="button"/g) ?? []).length >= 8 && dash.text.includes('Click to see the details'), (dash.text.match(/role="button"/g) ?? []).length);
     const orgPage = await call('/admin/organization?days=30', adminCookie);
     check('organization page numbers are clickable', (orgPage.text.match(/role="button"/g) ?? []).length >= 12, (orgPage.text.match(/role="button"/g) ?? []).length);
+    // The dashboard's scope switch: a Super Admin sees it and can ask for the whole organization; an operator never does.
+    check('super admin: the dashboard offers "Whole organization"', dash.text.includes('Whole organization') && dash.text.includes('My workspace') && !dash.text.includes('every workspace'), dash.text.includes('Whole organization'));
+    const dashOrg = await call('/dashboard?scope=org', adminCookie);
+    check('super admin: /dashboard?scope=org renders the whole-organization view', dashOrg.status === 200 && dashOrg.text.includes('Whole organization · every workspace'), dashOrg.status);
+    const dashOp = await call('/dashboard?scope=org', opCookie);
+    check('operator: /dashboard?scope=org is ignored (own workspace, no switch)', dashOp.status === 200 && !dashOp.text.includes('Whole organization') && !dashOp.text.includes('every workspace'), dashOp.status);
 
     if (process.env.DRILL_UI) {
       console.log('-- in a real browser (headless Chrome) --');

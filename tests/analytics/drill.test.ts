@@ -56,7 +56,7 @@ describe('loadDrill: who may open what', () => {
   });
 
   it('keeps the organization-wide lists for a Super Admin', async () => {
-    for (const kind of ['users', 'workspaces', 'audit-actions', 'ledger', 'ledger-replies', 'ledger-senders', 'ledger-mailboxes']) {
+    for (const kind of ['users', 'workspaces', 'audit-actions', 'ledger', 'ledger-replies', 'ledger-opens', 'ledger-senders', 'ledger-mailboxes']) {
       const err = await loadDrill(query({ kind, scope: { organizationId: 'o1' }, isSuperAdmin: false, isAdmin: true })).catch((e) => e);
       expect(err, kind).toBeInstanceOf(DrillError);
       expect((err as DrillError).status, kind).toBe(403);
