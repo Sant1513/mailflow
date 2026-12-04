@@ -98,8 +98,12 @@ jobs:
           waitfor 2 'MAILFLOW_PASSIVE=1: database' 300   # systemd started it again
           systemctl is-active mailflow
           sudo systemctl stop mailflow
-          ! systemctl is-active --quiet mailflow
-          test ! -f "$DATA/server.lock"
+          if systemctl is-active --quiet mailflow; then echo "still active after stop"; exit 1; fi
+          RESULT="$(systemctl show mailflow -p Result --value)"
+          STATUS="$(systemctl show mailflow -p ExecMainStatus --value)"
+          echo "stop result: $RESULT, exit status: $STATUS"
+          [ "$RESULT" = "success" ] && [ "$STATUS" = "0" ] || { echo "the service did not stop cleanly"; exit 1; }
+          [ ! -f "$DATA/server.lock" ] || { echo "lock file left behind"; exit 1; }
           echo "installer and service ok"
       - name: Service log on failure
         if: failure()

@@ -79,9 +79,10 @@ function launch(s) {
     stdio: 'ignore',
   });
   s.child = child;
-  child.on('exit', () => {
+  child.on('exit', (code, signal) => {
     s.child = null;
     s.exits++;
+    s.lastExit = { code, signal };
     if (s.supervise) setTimeout(() => s.supervise && !s.child && launch(s), 2000);
   });
 }
@@ -263,6 +264,23 @@ try {
     await waitExit(B, 2 * 60_000, 'B stop');
     expect(!fs.existsSync(path.join(B.data, 'server.lock')), 'B left its lock file behind');
   });
+
+  if (process.platform !== 'win32') {
+    // What systemd sends on "stop" and at reboot: SIGTERM must end in a clean exit (code 0) that
+    // has stopped the database and removed the lock file, not in the exit(143) of the Postgres package.
+    await step('SIGTERM (systemd stop, reboot) stops the server cleanly', async () => {
+      const off = logSize(B);
+      B.supervise = false;
+      launch(B);
+      await waitLog(B, /\bReady\./, off, 10 * 60_000, 'Ready');
+      B.child.kill('SIGTERM');
+      await waitExit(B, 60_000, 'SIGTERM stop');
+      expect(B.lastExit.code === 0, `exit status after SIGTERM was ${JSON.stringify(B.lastExit)}, expected code 0`);
+      expect(!fs.existsSync(path.join(B.data, 'server.lock')), 'the lock file was left behind after SIGTERM');
+      const text = fs.readFileSync(logFile(B), 'utf8').slice(off);
+      expect(/Stopping \(SIGTERM\)/.test(text), 'shutdown did not start on SIGTERM');
+    });
+  }
 
   if (process.env.E2E_PDF === '1') {
     await step('signing PDFs: the app prints a PDF with the installed Chrome/Chromium', async () => {

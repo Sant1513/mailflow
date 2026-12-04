@@ -40,6 +40,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import exitHook from 'async-exit-hook';
 import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
 import { writeBackup } from './backup.mjs';
@@ -1071,6 +1072,15 @@ async function shutdown(signal) {
   process.exit(0);
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) process.on(sig, () => shutdown(sig));
+// The Postgres package (embedded-postgres) hooks the same signals with async-exit-hook and exits
+// with 128+signal as soon as ITS hook has stopped the database, which on Linux (systemd sends
+// SIGTERM on stop and on reboot) cut shutdown() off before it removed the lock file or gave the
+// sender time to finish. An asynchronous hook of ours that never calls done() holds that exit back
+// until shutdown() has finished (it ends in process.exit(0)); after 30 s the package exits anyway.
+exitHook.forceExitTimeout(30_000);
+exitHook((done) => {
+  if (typeof done === 'function') shutdown('exit hook'); // not on the plain 'exit' event, which cannot wait
+});
 process.on('uncaughtException', (e) => log('Unexpected error:', e));
 process.on('unhandledRejection', (e) => log('Unexpected error:', e));
 
