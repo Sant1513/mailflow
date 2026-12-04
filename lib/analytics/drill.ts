@@ -1,0 +1,1219 @@
+import { ConversationStatus, EmailJobStatus, MessageClassification, MessageDirection, Prisma } from '@prisma/client';
+import { prisma } from '@/lib/db/client';
+import { utcTimestamp } from '@/lib/db/utcTimestamp';
+import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/stats';
+import { istRange } from '@/lib/dates/istRange';
+import { htmlToText } from '@/lib/editor/convert';
+import { conversationScope, type Scope } from '@/lib/analytics/metrics';
+import { ledgerReplyIds, ledgerReport, ledgerRows, parseLedgerFilters, type LedgerRow, type LedgerSource } from '@/lib/analytics/sendLedger';
+
+/**
+ * "Click a number, see everything behind it." Every number on every dashboard has a `kind` here that
+ * lists the rows that were counted — with the same filters the number used — and, for each row, the
+ * full details: who, which campaign, what was sent, when, from which mailbox, what went wrong, and the
+ * content. GET /api/drill (app/api/drill/route.ts) calls `loadDrill`; components/drill/Drill.tsx shows it.
+ *
+ * Scope is never taken from the browser: the route derives it from the session (the workspace, or the
+ * whole organization for a Super Admin who asks for it), exactly as the dashboards do.
+ */
+
+export type Tone = 'good' | 'warn' | 'bad' | 'info' | 'neutral';
+export interface DrillField { label: string; value: string; long?: boolean; href?: string }
+export interface DrillRow {
+  id: string;
+  /** Who / what the row is about (a recipient, a campaign, a conversation…). */
+  title: string;
+  subtitle?: string;
+  badge?: { text: string; tone: Tone };
+  /** When, already formatted in India time. */
+  at?: string;
+  /** Where to open it in MailFlow. */
+  href?: string;
+  fields: DrillField[];
+  /** The content (an email, a reply), as plain text. */
+  body?: { label: string; text: string };
+}
+export interface DrillResult {
+  kind: string;
+  title: string;
+  description: string;
+  total: number;
+  page: number;
+  pageSize: number;
+  rows: DrillRow[];
+  note?: string;
+}
+
+export interface DrillQuery {
+  kind: string;
+  scope: Scope;
+  /** The signed-in person's organization (for things that belong to it whatever the scope). */
+  organizationId: string;
+  isSuperAdmin: boolean;
+  isAdmin: boolean;
+  /** ISO instant or IST day (YYYY-MM-DD): the window the number was counted over. */
+  since?: string;
+  until?: string;
+  campaignId?: string;
+  userId?: string;
+  blastId?: string;
+  batchId?: string;
+  view?: string;
+  q?: string;
+  page: number;
+  skip: number;
+  take: number;
+  /** Include the email / reply text (off for the CSV download). */
+  withBody: boolean;
+  /** Every raw query parameter, for kind-specific filters (assigneeId, status, tag, the ledger's filters…). */
+  params: URLSearchParams;
+}
+
+export class DrillError extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+  }
+}
+
+type Loaded = Omit<DrillResult, 'kind' | 'page' | 'pageSize'>;
+
+// ── small helpers ────────────────────────────────────────────────────────────
+
+const IST = 'Asia/Kolkata';
+export const ist = (d: Date | null | undefined): string | null => (d ? d.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: IST }) : null);
+type Maybe = string | number | boolean | null | undefined;
+const f = (label: string, value: Maybe, extra: Partial<DrillField> = {}): DrillField | null => (value === null || value === undefined || value === '' ? null : { label, value: String(value), ...extra });
+const compact = (xs: (DrillField | null)[]): DrillField[] => xs.filter((x): x is DrillField => !!x);
+const yesNo = (b: boolean) => (b ? 'Yes' : 'No');
+const nice = (s: string | null | undefined) => (s ? s.replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()) : null);
+const MAX_BODY = 4000;
+const text = (plain: string | null | undefined, html?: string | null): string | null => {
+  const t = (plain && plain.trim()) || (html ? htmlToText(html) : '');
+  if (!t) return null;
+  return t.length > MAX_BODY ? `${t.slice(0, MAX_BODY).trimEnd()}…` : t;
+};
+const bodyOf = (label: string, t: string | null | undefined, html?: string | null): DrillRow['body'] => {
+  const v = text(t, html);
+  return v ? { label, text: v } : undefined;
+};
+const ci = (q: string) => ({ contains: q, mode: 'insensitive' as const });
+const isQuickSend = (description: string | null | undefined) => description === QUICK_SEND_DESCRIPTION || description === QUICK_SEND_ON_APPROVAL;
+
+function windowText(c: DrillQuery): string {
+  const r = istRange(c.since, c.until);
+  if (r.gte && r.lt) return `${ist(r.gte)} to ${ist(r.lt)}`;
+  if (r.gte) return `since ${ist(r.gte)}`;
+  if (r.lt) return `until ${ist(r.lt)}`;
+  return 'all time';
+}
+
+/** "Chrome on Windows" from a browser's user-agent text. */
+export function deviceOf(ua: string | null | undefined): string | null {
+  if (!ua) return null;
+  const os = /Windows/i.test(ua) ? 'Windows' : /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iOS/i.test(ua) ? 'iOS' : /Mac OS X|Macintosh/i.test(ua) ? 'macOS' : /Linux/i.test(ua) ? 'Linux' : null;
+  const browser = /Edg\//i.test(ua) ? 'Edge' : /Firefox\//i.test(ua) ? 'Firefox' : /Chrome\//i.test(ua) ? 'Chrome' : /Safari\//i.test(ua) ? 'Safari' : null;
+  if (/GoogleImageProxy|Googlebot/i.test(ua)) return 'Gmail image proxy';
+  return [browser ?? 'Unknown browser', os ? `on ${os}` : null].filter(Boolean).join(' ');
+}
+
+const campaignWhere = (c: DrillQuery): Prisma.CampaignWhereInput => ({
+  ...('workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { organizationId: c.scope.organizationId }),
+  ...(c.campaignId ? { id: c.campaignId } : {}),
+  ...(c.userId ? { createdById: c.userId } : {}),
+});
+
+async function nameMap(ids: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const uniq = [...new Set(ids.filter((x): x is string => !!x))];
+  if (!uniq.length) return new Map();
+  const users = await prisma.user.findMany({ where: { id: { in: uniq } }, select: { id: true, name: true, email: true } });
+  return new Map(users.map((u) => [u.id, u.name ? `${u.name} (${u.email})` : u.email]));
+}
+
+const personOf = (u: { name: string | null; email: string } | null | undefined) => (u ? (u.name ? `${u.name} (${u.email})` : u.email) : null);
+
+function requireOrg(c: DrillQuery): string {
+  if (!('organizationId' in c.scope) || !c.isSuperAdmin) throw new DrillError('Only a Super Admin can open this.', 403);
+  return c.scope.organizationId;
+}
+
+// ── emails sent / failed / queued (campaigns + Quick Send) ───────────────────
+
+async function emailJobs(c: DrillQuery, mode: 'SENT' | 'FAILED' | 'PENDING' | 'SKIPPED' | 'ALL'): Promise<Loaded> {
+  const range = istRange(c.since, c.until);
+  const dateKey = mode === 'SENT' ? 'sentAt' : mode === 'FAILED' ? 'lastAttemptAt' : null;
+  const engagement = c.params.get('engagement');
+  const touched = engagement === 'opened' || engagement === 'clicked';
+  const where: Prisma.EmailJobWhereInput = {
+    campaign: campaignWhere(c),
+    ...(mode === 'ALL' ? {} : { status: mode === 'PENDING' ? { in: [EmailJobStatus.QUEUED, EmailJobStatus.SENDING] } : mode === 'SENT' ? EmailJobStatus.SENT : mode === 'SKIPPED' ? EmailJobStatus.SKIPPED : EmailJobStatus.FAILED }),
+    ...(c.batchId ? { batchId: c.batchId } : {}),
+    ...(c.params.get('accountId') ? { emailProviderAccountId: c.params.get('accountId')! } : {}),
+    // "Not opened": sent, with no open by a person recorded (images blocked also counts).
+    ...(engagement === 'unopened' ? { trackingEvents: { none: { type: 'OPEN', automated: false } } } : {}),
+    // "Opened" / "clicked": a person opened or clicked it (inside the window, when one is given — the window then
+    // dates the open or click, not the send, as the Deliverability page counts it).
+    ...(touched ? { trackingEvents: { some: { type: engagement === 'opened' ? 'OPEN' : 'CLICK', automated: false, ...(range.gte || range.lt ? { createdAt: range } : {}) } } } : {}),
+    ...(dateKey && !touched && (range.gte || range.lt) ? { [dateKey]: range } : {}),
+    ...(c.q ? { OR: [{ toEmail: ci(c.q) }, { subject: ci(c.q) }, { campaign: { name: ci(c.q) } }] } : {}),
+  };
+  const [total, jobs] = await Promise.all([
+    prisma.emailJob.count({ where }),
+    prisma.emailJob.findMany({
+      where,
+      orderBy: mode === 'SENT' ? [{ sentAt: 'desc' }, { id: 'asc' }] : mode === 'FAILED' ? [{ lastAttemptAt: 'desc' }, { id: 'asc' }] : [{ createdAt: 'desc' }, { id: 'asc' }],
+      skip: c.skip,
+      take: c.take,
+      select: {
+        id: true, status: true, toEmail: true, ccEmails: true, bccEmails: true, fromName: true, fromEmail: true, replyTo: true, subject: true,
+        sendReason: true, skipReason: true, errorCode: true, errorMessage: true, retryCount: true, lastAttemptAt: true, sentAt: true, createdAt: true,
+        campaign: { select: { id: true, name: true, description: true, createdBy: { select: { name: true, email: true } }, workspace: { select: { name: true } } } },
+        batch: { select: { label: true } },
+        emailProviderAccount: { select: { emailAddress: true } },
+        record: { select: { contact: { select: { name: true } } } },
+      },
+    }),
+  ]);
+  const ids = jobs.map((j) => j.id);
+  const [tracking, bodies] = await Promise.all([
+    ids.length ? prisma.emailTrackingEvent.groupBy({ by: ['emailJobId', 'type'], where: { automated: false, emailJobId: { in: ids } }, _count: { _all: true } }) : Promise.resolve([]),
+    c.withBody && ids.length ? prisma.emailJob.findMany({ where: { id: { in: ids } }, select: { id: true, plainText: true, html: true } }) : Promise.resolve([]),
+  ]);
+  const seen = (id: string, type: string) => tracking.find((t) => t.emailJobId === id && t.type === type)?._count._all ?? 0;
+  const bodyById = new Map(bodies.map((b) => [b.id, b]));
+
+  const rows: DrillRow[] = jobs.map((j) => {
+    const opens = seen(j.id, 'OPEN');
+    const clicks = seen(j.id, 'CLICK');
+    const b = bodyById.get(j.id);
+    return {
+      id: j.id,
+      title: j.toEmail,
+      subtitle: `${j.campaign.name} · ${j.subject}`,
+      badge: j.status === 'SENT' ? { text: 'Sent', tone: 'good' } : j.status === 'FAILED' ? { text: 'Failed', tone: 'bad' } : j.status === 'SKIPPED' ? { text: 'Skipped', tone: 'warn' } : { text: nice(j.status) ?? j.status, tone: 'info' },
+      at: ist(j.sentAt ?? j.lastAttemptAt ?? j.createdAt) ?? undefined,
+      href: `/campaigns/${j.campaign.id}`,
+      fields: compact([
+        f('Recipient', j.record?.contact?.name ? `${j.record.contact.name} <${j.toEmail}>` : j.toEmail),
+        f('Campaign', j.campaign.name, { href: `/campaigns/${j.campaign.id}` }),
+        f('Type', isQuickSend(j.campaign.description) ? 'Quick Send' : 'Campaign'),
+        f('Subject', j.subject),
+        f('Status', nice(j.status)),
+        f('Sent', ist(j.sentAt)),
+        f('Last attempt', ist(j.lastAttemptAt)),
+        f('Queued', ist(j.createdAt)),
+        f('What went wrong', [j.errorCode, j.errorMessage].filter(Boolean).join(' — '), { long: true }),
+        f('Skipped because', j.skipReason, { long: true }),
+        f('Attempts', j.retryCount || null),
+        f('Sent as', j.fromName ? `${j.fromName} <${j.fromEmail}>` : j.fromEmail),
+        f('Sent from mailbox', j.emailProviderAccount?.emailAddress),
+        f('Reply-To', j.replyTo),
+        f('Cc', j.ccEmails.join(', ')),
+        f('Bcc', j.bccEmails.join(', ')),
+        f('Launched by', personOf(j.campaign.createdBy)),
+        f('Workspace', j.campaign.workspace.name),
+        f('Batch', j.batch?.label),
+        f('Opened', j.status === 'SENT' ? `${opens} time${opens === 1 ? '' : 's'}` : null),
+        f('Link clicks', j.status === 'SENT' ? clicks : null),
+        f('Why it was sent', j.sendReason, { long: true }),
+      ]),
+      body: b ? bodyOf('Email content', b.plainText, b.html) : undefined,
+    };
+  });
+  const what = mode === 'ALL' ? 'Every email this campaign made, whatever happened to it' : mode === 'SENT' ? 'Campaign and Quick Send emails that were sent' : mode === 'FAILED' ? 'Campaign and Quick Send emails that failed' : mode === 'SKIPPED' ? 'Emails that were skipped (not sent on purpose: suppressed, duplicate, cool-off…)' : 'Campaign and Quick Send emails waiting to be sent (queued or sending now)';
+  return { title: mode === 'ALL' ? 'All emails' : mode === 'SENT' ? 'Emails sent' : mode === 'FAILED' ? 'Failed emails' : mode === 'SKIPPED' ? 'Skipped emails' : 'Pending sends', description: `${what} — ${mode === 'PENDING' ? 'right now' : windowText(c)}.`, total, rows };
+}
+
+// ── replies ──────────────────────────────────────────────────────────────────
+
+/** Which campaign / Recruiter send each conversation belongs to (matched by Gmail thread + mailbox). */
+async function campaignsByThread(items: { threadId: string | null; accountId: string }[]) {
+  const map = new Map<string, { id: string; name: string }>();
+  const pairs = items.filter((i) => i.threadId);
+  if (!pairs.length) return map;
+  const jobs = await prisma.emailJob.findMany({
+    where: { OR: pairs.map((p) => ({ gmailThreadId: p.threadId!, emailProviderAccountId: p.accountId })) },
+    select: { gmailThreadId: true, emailProviderAccountId: true, campaign: { select: { id: true, name: true } } },
+    take: pairs.length * 3,
+  });
+  for (const j of jobs) map.set(`${j.emailProviderAccountId}:${j.gmailThreadId}`, j.campaign);
+  return map;
+}
+
+const blastNames = async (ids: (string | null)[]) => {
+  const uniq = [...new Set(ids.filter((x): x is string => !!x))];
+  const rows = uniq.length ? await prisma.recruiterBlast.findMany({ where: { id: { in: uniq } }, select: { id: true, name: true } }) : [];
+  return new Map(rows.map((b) => [b.id, b.name]));
+};
+
+/** The full rows for a list of reply message ids, in that order. */
+async function replyRows(ids: string[], withBody: boolean): Promise<DrillRow[]> {
+  if (!ids.length) return [];
+  const msgs = await prisma.conversationMessage.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true, senderEmail: true, senderName: true, subject: true, snippet: true, receivedAt: true, aiIntent: true, aiIntentConfidence: true, hasAttachments: true, isRead: true, conversationId: true,
+      conversation: {
+        select: {
+          id: true, status: true, unread: true, ownerId: true, gmailThreadId: true, emailProviderAccountId: true, recruiterBlastId: true,
+          assignee: { select: { name: true, email: true } }, account: { select: { emailAddress: true } }, workspace: { select: { name: true } }, contact: { select: { name: true } },
+        },
+      },
+    },
+  });
+  const [bodies, owners, byThread, blasts] = await Promise.all([
+    withBody ? prisma.conversationMessage.findMany({ where: { id: { in: ids } }, select: { id: true, plainTextBody: true, htmlBody: true } }) : Promise.resolve([]),
+    nameMap(msgs.map((m) => m.conversation.ownerId)),
+    campaignsByThread(msgs.map((m) => ({ threadId: m.conversation.gmailThreadId, accountId: m.conversation.emailProviderAccountId }))),
+    blastNames(msgs.map((m) => m.conversation.recruiterBlastId)),
+  ]);
+  const bodyById = new Map(bodies.map((b) => [b.id, b]));
+  const byId = new Map(msgs.map((m) => [m.id, m]));
+  return ids.flatMap((id) => {
+    const m = byId.get(id);
+    if (!m) return [];
+    const cv = m.conversation;
+    const campaign = byThread.get(`${cv.emailProviderAccountId}:${cv.gmailThreadId}`);
+    const blast = cv.recruiterBlastId ? blasts.get(cv.recruiterBlastId) : null;
+    const b = bodyById.get(id);
+    return [{
+      id,
+      title: m.senderName ? `${m.senderName} <${m.senderEmail}>` : m.senderEmail,
+      subtitle: m.subject || '(no subject)',
+      badge: m.aiIntent ? { text: nice(m.aiIntent) ?? m.aiIntent, tone: 'info' as Tone } : undefined,
+      at: ist(m.receivedAt) ?? undefined,
+      href: `/inbox/${m.conversationId}`,
+      fields: compact([
+        f('From', m.senderName ? `${m.senderName} <${m.senderEmail}>` : m.senderEmail),
+        f('Contact name', cv.contact.name),
+        f('Subject', m.subject),
+        f('Received', ist(m.receivedAt)),
+        f('Replied to', campaign?.name ?? (blast ? `Recruiter Bulk Send: ${blast}` : null), { href: campaign ? `/campaigns/${campaign.id}` : cv.recruiterBlastId ? `/recruiter-send/${cv.recruiterBlastId}` : undefined }),
+        f('Came into mailbox', cv.account.emailAddress),
+        f('Conversation owner', owners.get(cv.ownerId)),
+        f('Assigned to', personOf(cv.assignee)),
+        f('Workspace', cv.workspace.name),
+        f('Conversation status', nice(cv.status)),
+        f('Read', yesNo(m.isRead)),
+        f('What the reply is about', m.aiIntent ? `${nice(m.aiIntent)}${m.aiIntentConfidence ? ` (${Math.round(m.aiIntentConfidence * 100)}% sure)` : ''}` : null),
+        f('Attachments', m.hasAttachments ? 'Yes' : null),
+      ]),
+      body: b ? bodyOf('Reply', b.plainTextBody, b.htmlBody) : m.snippet ? { label: 'Reply (preview)', text: m.snippet } : undefined,
+    }];
+  });
+}
+
+/** Conversations that were started by a campaign's emails (Gmail thread + mailbox match). */
+async function conversationIdsOfCampaign(campaignId: string): Promise<string[]> {
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT DISTINCT cv."id" FROM "Conversation" cv JOIN "EmailJob" j ON j."gmailThreadId" = cv."gmailThreadId" AND j."emailProviderAccountId" = cv."emailProviderAccountId"
+    WHERE j."campaignId" = ${campaignId}`;
+  return rows.map((r) => r.id);
+}
+
+async function replies(c: DrillQuery): Promise<Loaded> {
+  const range = istRange(c.since, c.until);
+  const conv: Prisma.ConversationWhereInput = { ...conversationScope(c.scope), ...(c.userId ? { ownerId: c.userId } : {}), ...(c.blastId ? { recruiterBlastId: c.blastId } : {}) };
+  if (c.campaignId) {
+    const ok = await prisma.campaign.findFirst({ where: campaignWhere(c), select: { id: true } });
+    conv.id = { in: ok ? await conversationIdsOfCampaign(c.campaignId) : [] };
+  }
+  const where: Prisma.ConversationMessageWhereInput = {
+    conversation: conv,
+    direction: MessageDirection.INBOUND,
+    classification: MessageClassification.HUMAN_REPLY,
+    ...(range.gte || range.lt ? { receivedAt: range } : {}),
+    ...(c.q ? { OR: [{ senderEmail: ci(c.q) }, { senderName: ci(c.q) }, { subject: ci(c.q) }] } : {}),
+  };
+  const [total, ids] = await Promise.all([
+    prisma.conversationMessage.count({ where }),
+    prisma.conversationMessage.findMany({ where, orderBy: [{ receivedAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take, select: { id: true } }),
+  ]);
+  return {
+    title: 'Replies received',
+    description: `Human replies (not out-of-office, auto-replies or bounces) — ${windowText(c)}.`,
+    total,
+    rows: await replyRows(ids.map((i) => i.id), c.withBody),
+  };
+}
+
+// ── conversations (inbox) ────────────────────────────────────────────────────
+
+const CONV_SELECT = {
+  id: true, subject: true, recipientEmail: true, status: true, unread: true, ownerId: true, messageCount: true, firstMessageAt: true, lastMessageAt: true, createdAt: true,
+  gmailThreadId: true, emailProviderAccountId: true, recruiterBlastId: true,
+  account: { select: { emailAddress: true } }, workspace: { select: { name: true } }, assignee: { select: { name: true, email: true } }, contact: { select: { name: true } },
+  tags: { select: { tag: { select: { name: true } } } },
+} satisfies Prisma.ConversationSelect;
+type ConvRow = Prisma.ConversationGetPayload<{ select: typeof CONV_SELECT }>;
+
+async function conversationRows(convs: ConvRow[], withBody: boolean): Promise<DrillRow[]> {
+  if (!convs.length) return [];
+  const ids = convs.map((x) => x.id);
+  const [owners, byThread, blasts, last] = await Promise.all([
+    nameMap(convs.map((x) => x.ownerId)),
+    campaignsByThread(convs.map((x) => ({ threadId: x.gmailThreadId, accountId: x.emailProviderAccountId }))),
+    blastNames(convs.map((x) => x.recruiterBlastId)),
+    (async () => {
+      const newest = await prisma.conversationMessage.findMany({ where: { conversationId: { in: ids } }, orderBy: { createdAt: 'desc' }, distinct: ['conversationId'], select: { id: true, conversationId: true } });
+      const msgs = newest.length
+        ? await prisma.conversationMessage.findMany({ where: { id: { in: newest.map((n) => n.id) } }, select: { conversationId: true, direction: true, senderEmail: true, snippet: true, sentAt: true, receivedAt: true, ...(withBody ? { plainTextBody: true, htmlBody: true } : {}) } })
+        : [];
+      return new Map(msgs.map((m) => [m.conversationId, m]));
+    })(),
+  ]);
+  return convs.map((cv) => {
+    const campaign = byThread.get(`${cv.emailProviderAccountId}:${cv.gmailThreadId}`);
+    const blast = cv.recruiterBlastId ? blasts.get(cv.recruiterBlastId) : null;
+    const m = last.get(cv.id) as ({ direction: string; senderEmail: string; snippet: string | null; sentAt: Date | null; receivedAt: Date | null; plainTextBody?: string | null; htmlBody?: string | null }) | undefined;
+    return {
+      id: cv.id,
+      title: cv.subject || '(no subject)',
+      subtitle: cv.contact.name ? `${cv.contact.name} · ${cv.recipientEmail}` : cv.recipientEmail,
+      badge: cv.unread ? { text: 'Unread', tone: 'warn' as Tone } : { text: nice(cv.status) ?? cv.status, tone: cv.status === 'RESOLVED' || cv.status === 'CLOSED' ? ('good' as Tone) : ('neutral' as Tone) },
+      at: ist(cv.lastMessageAt ?? cv.createdAt) ?? undefined,
+      href: `/inbox/${cv.id}`,
+      fields: compact([
+        f('Contact', cv.contact.name ? `${cv.contact.name} <${cv.recipientEmail}>` : cv.recipientEmail),
+        f('Subject', cv.subject),
+        f('Status', nice(cv.status)),
+        f('Unread', yesNo(cv.unread)),
+        f('Campaign', campaign?.name ?? (blast ? `Recruiter Bulk Send: ${blast}` : null), { href: campaign ? `/campaigns/${campaign.id}` : cv.recruiterBlastId ? `/recruiter-send/${cv.recruiterBlastId}` : undefined }),
+        f('Mailbox', cv.account.emailAddress),
+        f('Owner', owners.get(cv.ownerId)),
+        f('Assigned to', personOf(cv.assignee) ?? 'Nobody'),
+        f('Workspace', cv.workspace.name),
+        f('Messages', cv.messageCount),
+        f('Started', ist(cv.firstMessageAt ?? cv.createdAt)),
+        f('Last message', ist(cv.lastMessageAt)),
+        f('Tags', cv.tags.map((t) => t.tag.name).join(', ')),
+        f('Last message from', m ? `${m.direction === 'INBOUND' ? 'Them' : 'You'}: ${m.senderEmail}` : null),
+      ]),
+      body: m ? (withBody ? bodyOf('Last message', m.plainTextBody, m.htmlBody) ?? (m.snippet ? { label: 'Last message (preview)', text: m.snippet } : undefined) : undefined) : undefined,
+    };
+  });
+}
+
+/** Conversations that were answered: a person wrote, and someone replied afterwards (noise ignored) — the dashboard's "Conversations replied". */
+async function respondedIdsFirstReply(where: Prisma.ConversationWhereInput): Promise<string[]> {
+  const NOISE = [MessageClassification.BOUNCE, MessageClassification.DELIVERY_FAILURE, MessageClassification.OUT_OF_OFFICE, MessageClassification.AUTO_REPLY];
+  const rows = await prisma.conversation.findMany({
+    where,
+    select: { id: true, messages: { orderBy: { sentAt: 'asc' }, where: { classification: { notIn: NOISE } }, select: { direction: true, sentAt: true, receivedAt: true } } },
+  });
+  return rows
+    .filter((r) => {
+      const inbound = r.messages.find((m) => m.direction === MessageDirection.INBOUND);
+      const outbound = r.messages.find((m) => m.direction === MessageDirection.OUTBOUND);
+      const at = inbound ? inbound.receivedAt ?? inbound.sentAt : null;
+      return !!(at && outbound?.sentAt && outbound.sentAt > at);
+    })
+    .map((r) => r.id);
+}
+
+/** Team Performance's "Reply rate": conversations where an inbound message was directly followed by an outbound one. */
+async function respondedIdsPairs(where: Prisma.ConversationWhereInput): Promise<string[]> {
+  const NOISE = [MessageClassification.OUT_OF_OFFICE, MessageClassification.AUTO_REPLY, MessageClassification.BOUNCE, MessageClassification.DELIVERY_FAILURE];
+  const msgs = await prisma.conversationMessage.findMany({
+    where: { classification: { notIn: NOISE }, conversation: { AND: [where, { messages: { some: { direction: MessageDirection.INBOUND, classification: { notIn: NOISE } } } }] } },
+    orderBy: { sentAt: 'asc' },
+    select: { conversationId: true, direction: true, sentAt: true, receivedAt: true },
+  });
+  const by = new Map<string, typeof msgs>();
+  for (const m of msgs) by.set(m.conversationId, [...(by.get(m.conversationId) ?? []), m]);
+  const out: string[] = [];
+  for (const [id, list] of by) {
+    for (let i = 0; i < list.length - 1; i++) {
+      const a = list[i]!;
+      const b = list[i + 1]!;
+      const at = a.receivedAt ?? a.sentAt;
+      if (a.direction === MessageDirection.INBOUND && b.direction === MessageDirection.OUTBOUND && at && b.sentAt && b.sentAt > at) {
+        out.push(id);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+const OPEN_STATUSES = [ConversationStatus.OPEN, ConversationStatus.IN_PROGRESS, ConversationStatus.WAITING_FOR_STUDENT];
+const DONE_STATUSES = [ConversationStatus.RESOLVED, ConversationStatus.CLOSED];
+
+async function conversationList(where: Prisma.ConversationWhereInput, c: DrillQuery, pairs = false, responded = false): Promise<{ total: number; rows: DrillRow[] }> {
+  const full: Prisma.ConversationWhereInput = {
+    ...where,
+    ...(c.q ? { AND: [{ OR: [{ subject: ci(c.q) }, { recipientEmail: ci(c.q) }, { contact: { name: ci(c.q) } }] }] } : {}),
+  };
+  if (responded) {
+    const ids = await (pairs ? respondedIdsPairs(full) : respondedIdsFirstReply(full));
+    full.id = { in: ids };
+  }
+  const [total, convs] = await Promise.all([
+    prisma.conversation.count({ where: full }),
+    prisma.conversation.findMany({ where: full, orderBy: [{ lastMessageAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }], skip: c.skip, take: c.take, select: CONV_SELECT }),
+  ]);
+  return { total, rows: await conversationRows(convs, c.withBody) };
+}
+
+async function conversations(c: DrillQuery): Promise<Loaded> {
+  const range = istRange(c.since, c.until);
+  const view = c.view ?? 'all';
+  const where: Prisma.ConversationWhereInput = {
+    ...conversationScope(c.scope),
+    ...(range.gte || range.lt ? { createdAt: range } : {}),
+    ...(view === 'open' ? { status: { in: OPEN_STATUSES } } : view === 'resolved' ? { status: { in: DONE_STATUSES } } : view === 'unread' ? { unread: true } : {}),
+  };
+  if (c.campaignId) {
+    // One campaign's conversations: the email threads its sends started (what the campaign page counts as replied).
+    const ok = await prisma.campaign.findFirst({ where: campaignWhere(c), select: { id: true } });
+    where.id = { in: ok ? await conversationIdsOfCampaign(c.campaignId) : [] };
+  }
+  // "Replied": a person answered in the thread (not a bounce or auto-reply) — how Quick Send counts replies.
+  if (c.params.get('engagement') === 'replied') where.messages = { some: { direction: MessageDirection.INBOUND, classification: MessageClassification.HUMAN_REPLY } };
+  const { total, rows } = await conversationList(where, c, false, view === 'responded');
+  const what: Record<string, string> = {
+    all: 'Conversations (an email thread with one person)',
+    open: 'Open conversations (open, in progress or waiting for the other person)',
+    resolved: 'Resolved or closed conversations',
+    unread: 'Conversations with a reply nobody has read yet',
+    responded: 'Conversations where a person wrote and someone replied afterwards',
+  };
+  return { title: view === 'unread' ? 'Unread conversations' : view === 'open' ? 'Open conversations' : view === 'resolved' ? 'Resolved conversations' : view === 'responded' ? 'Conversations replied' : 'Conversations', description: `${what[view] ?? what.all}${range.gte || range.lt ? ` — started ${windowText(c)}` : ''}.`, total, rows };
+}
+
+/** Team Performance: the same conversations its tiles count (its date range, agent, status and tag filters). */
+async function performance(c: DrillQuery): Promise<Loaded> {
+  if (!('workspaceId' in c.scope)) throw new DrillError('Team Performance is per workspace.');
+  const range = istRange(c.since, c.until);
+  const p = c.params;
+  const base: Prisma.ConversationWhereInput = { workspaceId: c.scope.workspaceId, ...(range.gte || range.lt ? { createdAt: range } : {}) };
+  const assignee = p.get('assigneeId');
+  if (assignee === 'none') base.assigneeId = null;
+  else if (assignee) base.assigneeId = assignee;
+  const status = p.get('status');
+  if (status === 'resolved') base.status = { in: DONE_STATUSES };
+  else if (status === 'open') base.status = { in: [ConversationStatus.OPEN, ConversationStatus.IN_PROGRESS] };
+  else if (status) base.status = status as ConversationStatus;
+  if (p.get('tag')) base.tags = { some: { tag: { name: p.get('tag')! } } };
+  const view = c.view ?? 'total';
+  const where: Prisma.ConversationWhereInput = { ...base };
+  if (view === 'open') where.status = { notIn: DONE_STATUSES, ...(typeof base.status === 'object' && base.status && 'in' in base.status ? { in: base.status.in } : {}) };
+  if (view === 'resolved') where.status = { in: DONE_STATUSES };
+  if (view === 'unread') where.unread = true;
+  const { total, rows } = await conversationList(where, c, true, view === 'responded');
+  const names: Record<string, string> = { total: 'Total conversations', open: 'Open', resolved: 'Resolved', unread: 'Unread', responded: 'Replied' };
+  return { title: names[view] ?? 'Conversations', description: `Conversations started ${windowText(c)}${assignee ? (assignee === 'none' ? ', not assigned to anyone' : ', assigned to the chosen agent') : ''}${status ? `, status ${status}` : ''}${p.get('tag') ? `, tagged ${p.get('tag')}` : ''} — the same ones Team Performance counted.`, total, rows };
+}
+
+async function followUps(c: DrillQuery): Promise<Loaded> {
+  const where: Prisma.FollowUpWhereInput = { conversation: conversationScope(c.scope), completed: false, dueDate: { lte: new Date() }, ...(c.q ? { OR: [{ note: ci(c.q) }, { conversation: { subject: ci(c.q) } }, { conversation: { recipientEmail: ci(c.q) } }] } : {}) };
+  const [total, list] = await Promise.all([
+    prisma.followUp.count({ where }),
+    prisma.followUp.findMany({ where, orderBy: [{ dueDate: 'asc' }, { id: 'asc' }], skip: c.skip, take: c.take, select: { id: true, dueDate: true, note: true, remindedAt: true, createdAt: true, conversation: { select: CONV_SELECT } } }),
+  ]);
+  const base = await conversationRows(list.map((l) => l.conversation), c.withBody);
+  const rows = list.map((l, i) => {
+    const r = base[i]!;
+    const days = Math.max(0, Math.floor((Date.now() - l.dueDate.getTime()) / 86_400_000));
+    return {
+      ...r,
+      id: l.id,
+      badge: { text: days > 0 ? `${days} day${days === 1 ? '' : 's'} overdue` : 'Due now', tone: days > 2 ? ('bad' as Tone) : ('warn' as Tone) },
+      at: ist(l.dueDate) ?? undefined,
+      fields: compact([f('Follow-up due', ist(l.dueDate)), f('Note', l.note, { long: true }), f('Reminder sent', ist(l.remindedAt)), f('Follow-up created', ist(l.createdAt))]).concat(r.fields),
+    };
+  });
+  return { title: 'Follow-ups due', description: 'Follow-ups that are due now and not yet done.', total, rows };
+}
+
+// ── opens, clicks, unsubscribes ──────────────────────────────────────────────
+
+async function trackingEvents(c: DrillQuery, type: 'OPEN' | 'CLICK'): Promise<Loaded> {
+  const range = istRange(c.since, c.until);
+  const where: Prisma.EmailTrackingEventWhereInput = {
+    automated: false,
+    type,
+    campaign: campaignWhere(c),
+    ...(range.gte || range.lt ? { createdAt: range } : {}),
+    ...(c.q ? { OR: [{ email: ci(c.q) }, { url: ci(c.q) }, { emailJob: { subject: ci(c.q) } }] } : {}),
+  };
+  const [total, events] = await Promise.all([
+    prisma.emailTrackingEvent.count({ where }),
+    prisma.emailTrackingEvent.findMany({
+      where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take,
+      select: { id: true, email: true, url: true, userAgent: true, createdAt: true, campaign: { select: { id: true, name: true } }, emailJob: { select: { subject: true, sentAt: true, fromEmail: true } } },
+    }),
+  ]);
+  const rows: DrillRow[] = events.map((e) => ({
+    id: e.id,
+    title: e.email,
+    subtitle: `${e.campaign.name}${e.emailJob.subject ? ` · ${e.emailJob.subject}` : ''}`,
+    badge: { text: type === 'OPEN' ? 'Opened' : 'Clicked', tone: 'info' },
+    at: ist(e.createdAt) ?? undefined,
+    href: `/campaigns/${e.campaign.id}`,
+    fields: compact([
+      f('Recipient', e.email),
+      f(type === 'OPEN' ? 'Opened' : 'Clicked', ist(e.createdAt)),
+      f('Link clicked', type === 'CLICK' ? e.url : null, { long: true }),
+      f('Campaign', e.campaign.name, { href: `/campaigns/${e.campaign.id}` }),
+      f('Subject', e.emailJob.subject),
+      f('Email sent', ist(e.emailJob.sentAt)),
+      f('Sent from', e.emailJob.fromEmail),
+      f('Device', deviceOf(e.userAgent)),
+    ]),
+  }));
+  return { title: type === 'OPEN' ? 'Email opens' : 'Link clicks', description: `Every ${type === 'OPEN' ? 'open' : 'click'} by a person (link scanners and preview bots are left out) — ${windowText(c)}.`, total, rows };
+}
+
+/** Unique openers / clickers — one row per person, with everything they opened or clicked. */
+async function uniqueTracking(c: DrillQuery, type: 'OPEN' | 'CLICK'): Promise<Loaded> {
+  const range = istRange(c.since, c.until);
+  const conds: Prisma.Sql[] = [
+    'workspaceId' in c.scope ? Prisma.sql`ca."workspaceId" = ${c.scope.workspaceId}` : Prisma.sql`ca."organizationId" = ${c.scope.organizationId}`,
+    Prisma.sql`e."automated" = false`,
+    Prisma.sql`e."type" = ${type}`,
+  ];
+  if (range.gte) conds.push(Prisma.sql`e."createdAt" >= ${utcTimestamp(range.gte)}`);
+  if (range.lt) conds.push(Prisma.sql`e."createdAt" < ${utcTimestamp(range.lt)}`);
+  if (c.campaignId) conds.push(Prisma.sql`e."campaignId" = ${c.campaignId}`);
+  if (c.userId) conds.push(Prisma.sql`ca."createdById" = ${c.userId}`);
+  if (c.q) conds.push(Prisma.sql`e."email" ILIKE ${`%${c.q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`}`);
+  const where = Prisma.join(conds, ' AND ');
+  // "Opened more than once": only people with at least `min` opens / clicks.
+  const min = Math.max(1, Math.floor(Number(c.params.get('min')) || 1));
+  const having = min > 1 ? Prisma.sql`HAVING COUNT(*) >= ${min}` : Prisma.empty;
+  const [count, people] = await Promise.all([
+    prisma.$queryRaw<any[]>`SELECT COUNT(*) n FROM (SELECT e."email" FROM "EmailTrackingEvent" e JOIN "Campaign" ca ON ca."id" = e."campaignId" WHERE ${where} GROUP BY e."email" ${having}) t`,
+    prisma.$queryRaw<any[]>`SELECT e."email" email, COUNT(*) times, MIN(e."createdAt") first_at, MAX(e."createdAt") last_at, COUNT(DISTINCT e."campaignId") campaigns
+      FROM "EmailTrackingEvent" e JOIN "Campaign" ca ON ca."id" = e."campaignId" WHERE ${where}
+      GROUP BY e."email" ${having} ORDER BY MAX(e."createdAt") DESC, e."email" LIMIT ${c.take} OFFSET ${c.skip}`,
+  ]);
+  const emails = people.map((p) => p.email as string);
+  const events = emails.length
+    ? await prisma.emailTrackingEvent.findMany({
+        where: { automated: false, type, email: { in: emails }, campaign: campaignWhere(c), ...(range.gte || range.lt ? { createdAt: range } : {}) },
+        orderBy: { createdAt: 'desc' },
+        take: Math.min(3000, emails.length * 60),
+        select: { email: true, url: true, userAgent: true, createdAt: true, campaign: { select: { id: true, name: true } }, emailJob: { select: { subject: true } } },
+      })
+    : [];
+  const rows: DrillRow[] = people.map((p) => {
+    const mine = events.filter((e) => e.email === p.email);
+    const uniq = <T,>(xs: (T | null | undefined)[]) => [...new Set(xs.filter((x): x is T => !!x))];
+    const campaigns = uniq(mine.map((e) => e.campaign.name));
+    const firstCampaign = mine[0]?.campaign;
+    const times = Number(p.times);
+    return {
+      id: p.email as string,
+      title: p.email as string,
+      subtitle: `${times} ${type === 'OPEN' ? 'open' : 'click'}${times === 1 ? '' : 's'} · ${Number(p.campaigns)} campaign${Number(p.campaigns) === 1 ? '' : 's'}`,
+      badge: { text: type === 'OPEN' ? 'Opened' : 'Clicked', tone: 'info' },
+      at: ist(new Date(p.last_at)) ?? undefined,
+      href: firstCampaign ? `/campaigns/${firstCampaign.id}` : undefined,
+      fields: compact([
+        f('Person', p.email),
+        f(type === 'OPEN' ? 'Times opened' : 'Times clicked', times),
+        f('First', ist(new Date(p.first_at))),
+        f('Latest', ist(new Date(p.last_at))),
+        f('Campaigns', campaigns.slice(0, 8).join(', '), { long: true }),
+        f('Subjects', uniq(mine.map((e) => e.emailJob.subject)).slice(0, 8).join(' | '), { long: true }),
+        f('Links clicked', type === 'CLICK' ? uniq(mine.map((e) => e.url)).slice(0, 12).join('\n') : null, { long: true }),
+        f('Last device', deviceOf(mine[0]?.userAgent)),
+      ]),
+    };
+  });
+  return {
+    title: type === 'OPEN' ? 'People who opened' : 'People who clicked',
+    description: `One row per person who ${type === 'OPEN' ? 'opened an email' : 'clicked a link'} (link scanners and preview bots are left out) — ${windowText(c)}.`,
+    total: Number(count[0]?.n ?? 0),
+    rows,
+  };
+}
+
+async function suppressions(c: DrillQuery): Promise<Loaded> {
+  const range = istRange(c.since, c.until);
+  // One campaign's unsubscribes: people it was sent to who unsubscribed after it was created (as Quick Send counts them).
+  let ofCampaign: Prisma.EmailSuppressionWhereInput = {};
+  if (c.view === 'unsubscribed' && c.campaignId) {
+    const camp = await prisma.campaign.findFirst({ where: campaignWhere(c), select: { id: true, createdAt: true } });
+    const sent = camp ? await prisma.emailJob.findMany({ where: { campaignId: camp.id, status: EmailJobStatus.SENT }, select: { toEmail: true } }) : [];
+    ofCampaign = camp ? { createdAt: { gte: camp.createdAt }, email: { in: [...new Set(sent.flatMap((r) => [r.toEmail, r.toEmail.toLowerCase()]))] } } : { id: 'none' };
+  }
+  const where: Prisma.EmailSuppressionWhereInput = {
+    ...('workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { workspace: { organizationId: c.scope.organizationId } }),
+    ...(range.gte || range.lt ? { createdAt: range } : {}),
+    // "Bounced" is counted the way the campaign page counts it: a bounce notice tied to a campaign.
+    ...(c.view === 'bounced' ? { source: 'BOUNCE', campaignId: c.campaignId ?? { not: null } } : c.view === 'unsubscribed' ? { reason: 'UNSUBSCRIBED', ...ofCampaign } : c.campaignId ? { campaignId: c.campaignId } : {}),
+    ...(c.q ? { OR: [{ email: ci(c.q) }, { remark: ci(c.q) }, { detail: ci(c.q) }] } : {}),
+  };
+  const [total, list] = await Promise.all([
+    prisma.emailSuppression.count({ where }),
+    prisma.emailSuppression.findMany({
+      where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take,
+      select: { id: true, email: true, reason: true, source: true, category: true, remark: true, detail: true, statusCode: true, recruiterBlastId: true, createdAt: true, campaign: { select: { id: true, name: true } }, addedBy: { select: { name: true, email: true } }, workspace: { select: { name: true } } },
+    }),
+  ]);
+  const blasts = await blastNames(list.map((s) => s.recruiterBlastId));
+  const rows: DrillRow[] = list.map((s) => ({
+    id: s.id,
+    title: s.email,
+    subtitle: s.remark || nice(s.category) || nice(s.reason) || undefined,
+    badge: { text: nice(s.reason) ?? s.reason, tone: s.reason === 'UNSUBSCRIBED' ? 'neutral' : 'bad' },
+    at: ist(s.createdAt) ?? undefined,
+    href: '/suppressions',
+    fields: compact([
+      f('Address', s.email),
+      f('Why', nice(s.reason)),
+      f('How it was added', nice(s.source)),
+      f('Category', nice(s.category)),
+      f('Plain-English reason', s.remark, { long: true }),
+      f("Server's words", s.detail, { long: true }),
+      f('Status code', s.statusCode),
+      f('Campaign', s.campaign?.name, { href: s.campaign ? `/campaigns/${s.campaign.id}` : undefined }),
+      f('Recruiter Bulk Send', s.recruiterBlastId ? blasts.get(s.recruiterBlastId) ?? 'Deleted send' : null, { href: s.recruiterBlastId ? `/recruiter-send/${s.recruiterBlastId}` : undefined }),
+      f('Added by', personOf(s.addedBy)),
+      f('Workspace', s.workspace.name),
+      f('Added', ist(s.createdAt)),
+    ]),
+  }));
+  return { title: 'Unsubscribes and blocked addresses', description: `Addresses that will no longer be emailed (unsubscribed, bounced, complaints or added by hand) — ${windowText(c)}.`, total, rows };
+}
+
+// ── approvals, campaigns ─────────────────────────────────────────────────────
+
+async function approvals(c: DrillQuery): Promise<Loaded> {
+  const range = istRange(c.since, c.until);
+  const scope = 'workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { organizationId: c.scope.organizationId };
+  const view = c.view ?? 'pending';
+  const decidedInWindow: Prisma.CampaignWhereInput = range.gte ? { OR: [{ approvedAt: { gte: range.gte } }, { rejectedAt: { gte: range.gte } }] } : {};
+  const where: Prisma.CampaignWhereInput = {
+    ...scope,
+    ...(view === 'pending' ? { status: 'PENDING_APPROVAL' } : view === 'approved' ? { approvedAt: { not: null }, ...decidedInWindow } : view === 'rejected' ? { rejectedAt: { not: null }, ...decidedInWindow } : { submittedAt: range.gte ? { gte: range.gte } : { not: null } }),
+    ...(c.q ? { name: ci(c.q) } : {}),
+  };
+  const [total, list] = await Promise.all([
+    prisma.campaign.count({ where }),
+    prisma.campaign.findMany({
+      where, orderBy: [{ submittedAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }], skip: c.skip, take: c.take,
+      select: { id: true, name: true, status: true, submittedAt: true, approvedAt: true, rejectedAt: true, approvalRemarks: true, rejectionReason: true, reviewedById: true, approvedById: true, createdBy: { select: { name: true, email: true } }, workspace: { select: { name: true } }, _count: { select: { campaignRecords: true } } },
+    }),
+  ]);
+  const reviewers = await nameMap(list.flatMap((l) => [l.reviewedById, l.approvedById]));
+  const rows: DrillRow[] = list.map((l) => ({
+    id: l.id,
+    title: l.name,
+    subtitle: `${personOf(l.createdBy)} · ${l.workspace.name}`,
+    badge: l.rejectedAt && !l.approvedAt ? { text: 'Rejected', tone: 'bad' } : l.approvedAt ? { text: 'Approved', tone: 'good' } : { text: 'Waiting for approval', tone: 'warn' },
+    at: ist(l.submittedAt) ?? undefined,
+    href: `/campaigns/${l.id}`,
+    fields: compact([
+      f('Campaign', l.name, { href: `/campaigns/${l.id}` }),
+      f('Asked by', personOf(l.createdBy)),
+      f('Workspace', l.workspace.name),
+      f('Recipients', l._count.campaignRecords),
+      f('Submitted', ist(l.submittedAt)),
+      f('Approved', ist(l.approvedAt)),
+      f('Rejected', ist(l.rejectedAt)),
+      f('Decided by', reviewers.get(l.reviewedById ?? l.approvedById ?? '')),
+      f('Waited', l.submittedAt && (l.approvedAt ?? l.rejectedAt) ? `${Math.round(((l.approvedAt ?? l.rejectedAt)!.getTime() - l.submittedAt.getTime()) / 360_000) / 10} h` : null),
+      f('Reviewer remarks', l.approvalRemarks, { long: true }),
+      f('Rejection reason', l.rejectionReason, { long: true }),
+      f('Campaign status', nice(l.status)),
+    ]),
+  }));
+  return { title: view === 'pending' ? 'Campaigns waiting for approval' : view === 'approved' ? 'Approved campaigns' : view === 'rejected' ? 'Rejected campaigns' : 'Campaigns sent for approval', description: view === 'pending' ? 'Campaigns waiting for an admin to approve them right now.' : `Campaigns that were ${view} — ${windowText(c)}.`, total, rows };
+}
+
+async function campaigns(c: DrillQuery): Promise<Loaded> {
+  const range = istRange(c.since, c.until);
+  const where: Prisma.CampaignWhereInput = { ...campaignWhere(c), ...(range.gte || range.lt ? { createdAt: range } : {}), ...(c.q ? { name: ci(c.q) } : {}) };
+  const [total, list] = await Promise.all([
+    prisma.campaign.count({ where }),
+    prisma.campaign.findMany({
+      where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take,
+      select: { id: true, name: true, description: true, status: true, createdAt: true, scheduledAt: true, createdBy: { select: { name: true, email: true } }, workspace: { select: { name: true } }, template: { select: { name: true } }, dataset: { select: { name: true } }, _count: { select: { campaignRecords: true, emailJobs: true } } },
+    }),
+  ]);
+  const rows: DrillRow[] = list.map((l) => ({
+    id: l.id,
+    title: l.name,
+    subtitle: `${personOf(l.createdBy)} · ${l.workspace.name}`,
+    badge: { text: nice(l.status) ?? l.status, tone: l.status === 'COMPLETED' ? 'good' : l.status === 'PARTIALLY_FAILED' || l.status === 'REJECTED' ? 'bad' : 'neutral' },
+    at: ist(l.createdAt) ?? undefined,
+    href: `/campaigns/${l.id}`,
+    fields: compact([
+      f('Campaign', l.name, { href: `/campaigns/${l.id}` }),
+      f('Type', isQuickSend(l.description) ? 'Quick Send' : 'Campaign'),
+      f('Status', nice(l.status)),
+      f('Created by', personOf(l.createdBy)),
+      f('Workspace', l.workspace.name),
+      f('Template', l.template.name),
+      f('Data list', l.dataset.name),
+      f('Recipients', l._count.campaignRecords),
+      f('Emails made', l._count.emailJobs),
+      f('Created', ist(l.createdAt)),
+      f('Scheduled for', ist(l.scheduledAt)),
+      f('Description', isQuickSend(l.description) ? null : l.description, { long: true }),
+    ]),
+  }));
+  return { title: 'Campaigns', description: `Campaigns and Quick Sends${range.gte || range.lt ? ` created ${windowText(c)}` : ''}.`, total, rows };
+}
+
+// ── people, workspaces, contacts, data, AI, audit (Super Admin / org) ────────
+
+async function users(c: DrillQuery): Promise<Loaded> {
+  const orgId = requireOrg(c);
+  const range = istRange(c.since, c.until);
+  const where: Prisma.UserWhereInput = {
+    organizationId: orgId,
+    ...(c.view === 'active' ? { status: 'ACTIVE', lastLoginAt: { gte: range.gte ?? new Date(Date.now() - 30 * 86_400_000) } } : {}),
+    ...(c.q ? { OR: [{ name: ci(c.q) }, { email: ci(c.q) }] } : {}),
+  };
+  const [total, list] = await Promise.all([
+    prisma.user.count({ where }),
+    prisma.user.findMany({
+      where, orderBy: [{ lastLoginAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }], skip: c.skip, take: c.take,
+      select: { id: true, name: true, email: true, role: true, status: true, lastLoginAt: true, createdAt: true, ownedWorkspaces: { select: { name: true } }, emailProviderAccounts: { select: { emailAddress: true, status: true } } },
+    }),
+  ]);
+  const rows: DrillRow[] = list.map((u) => ({
+    id: u.id,
+    title: u.name || u.email,
+    subtitle: u.email,
+    badge: { text: nice(u.status) ?? u.status, tone: u.status === 'ACTIVE' ? 'good' : 'bad' },
+    at: u.lastLoginAt ? `Last login ${ist(u.lastLoginAt)}` : 'Never logged in',
+    href: '/admin/users',
+    fields: compact([
+      f('Name', u.name),
+      f('Email', u.email),
+      f('Role', nice(u.role)),
+      f('Status', nice(u.status)),
+      f('Workspace', u.ownedWorkspaces.map((w) => w.name).join(', ')),
+      f('Connected mailboxes', u.emailProviderAccounts.map((a) => `${a.emailAddress} (${nice(a.status)})`).join('\n'), { long: true }),
+      f('Last login', ist(u.lastLoginAt) ?? 'Never'),
+      f('Joined', ist(u.createdAt)),
+    ]),
+  }));
+  return { title: c.view === 'active' ? 'Active users' : 'Users', description: c.view === 'active' ? `People who signed in ${windowText(c)}.` : 'Everyone in the organization.', total, rows };
+}
+
+async function workspaces(c: DrillQuery): Promise<Loaded> {
+  const orgId = requireOrg(c);
+  const where: Prisma.WorkspaceWhereInput = { organizationId: orgId, ...(c.q ? { OR: [{ name: ci(c.q) }, { owner: { name: ci(c.q) } }, { owner: { email: ci(c.q) } }] } : {}) };
+  const [total, list] = await Promise.all([
+    prisma.workspace.count({ where }),
+    prisma.workspace.findMany({
+      where, orderBy: [{ name: 'asc' }, { id: 'asc' }], skip: c.skip, take: c.take,
+      select: { id: true, name: true, disabled: true, createdAt: true, owner: { select: { name: true, email: true } }, _count: { select: { members: true, contacts: true, datasets: true, campaigns: true, conversations: true } } },
+    }),
+  ]);
+  const rows: DrillRow[] = list.map((w) => ({
+    id: w.id,
+    title: w.name,
+    subtitle: personOf(w.owner) ?? undefined,
+    badge: w.disabled ? { text: 'Disabled', tone: 'bad' } : { text: 'Active', tone: 'good' },
+    at: ist(w.createdAt) ?? undefined,
+    href: '/admin/workspaces',
+    fields: compact([f('Workspace', w.name), f('Owner', personOf(w.owner)), f('Members', w._count.members), f('Contacts', w._count.contacts), f('Data lists', w._count.datasets), f('Campaigns', w._count.campaigns), f('Conversations', w._count.conversations), f('Created', ist(w.createdAt))]),
+  }));
+  return { title: 'Workspaces', description: 'Every workspace in the organization.', total, rows };
+}
+
+async function contacts(c: DrillQuery): Promise<Loaded> {
+  const range = istRange(c.since, c.until);
+  const where: Prisma.ContactWhereInput = {
+    ...('workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { organizationId: c.scope.organizationId }),
+    ...(range.gte || range.lt ? { createdAt: range } : {}),
+    ...(c.q ? { OR: [{ name: ci(c.q) }, { primaryEmail: ci(c.q) }, { phone: ci(c.q) }] } : {}),
+  };
+  const [total, list] = await Promise.all([
+    prisma.contact.count({ where }),
+    prisma.contact.findMany({
+      where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take,
+      select: { id: true, name: true, primaryEmail: true, phone: true, doNotContactUntil: true, coolOffNote: true, createdAt: true, workspace: { select: { name: true } }, _count: { select: { conversations: true } } },
+    }),
+  ]);
+  const rows: DrillRow[] = list.map((x) => ({
+    id: x.id,
+    title: x.name || x.primaryEmail,
+    subtitle: x.name ? x.primaryEmail : undefined,
+    badge: x.doNotContactUntil && x.doNotContactUntil > new Date() ? { text: 'Cool-off', tone: 'warn' } : undefined,
+    at: ist(x.createdAt) ?? undefined,
+    href: `/contacts/${x.id}`,
+    fields: compact([f('Name', x.name), f('Email', x.primaryEmail), f('Phone', x.phone), f('Workspace', x.workspace.name), f('Conversations', x._count.conversations), f('Do not contact until', ist(x.doNotContactUntil)), f('Cool-off note', x.coolOffNote, { long: true }), f('Added', ist(x.createdAt))]),
+  }));
+  return { title: 'Contacts', description: 'Everyone MailFlow has emailed or heard from.', total, rows };
+}
+
+async function datasets(c: DrillQuery): Promise<Loaded> {
+  const where: Prisma.DatasetWhereInput = { ...('workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { workspace: { organizationId: c.scope.organizationId } }), ...(c.q ? { name: ci(c.q) } : {}) };
+  const [total, list] = await Promise.all([
+    prisma.dataset.count({ where }),
+    prisma.dataset.findMany({
+      where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take,
+      select: { id: true, name: true, description: true, createdAt: true, updatedAt: true, workspace: { select: { name: true } }, owner: { select: { name: true, email: true } }, _count: { select: { records: true, campaigns: true } } },
+    }),
+  ]);
+  const rows: DrillRow[] = list.map((d) => ({
+    id: d.id,
+    title: d.name,
+    subtitle: `${d._count.records.toLocaleString('en-IN')} rows · ${d.workspace.name}`,
+    at: ist(d.createdAt) ?? undefined,
+    href: `/data/${d.id}`,
+    fields: compact([f('Data list', d.name), f('Description', d.description, { long: true }), f('Rows', d._count.records), f('Campaigns using it', d._count.campaigns), f('Owner', personOf(d.owner)), f('Workspace', d.workspace.name), f('Created', ist(d.createdAt)), f('Updated', ist(d.updatedAt))]),
+  }));
+  return { title: 'Data lists', description: 'Imported lists of people.', total, rows };
+}
+
+async function aiCalls(c: DrillQuery): Promise<Loaded> {
+  const range = istRange(c.since, c.until);
+  const where: Prisma.AiUsageWhereInput = { ...('workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { organizationId: c.scope.organizationId }), ...(range.gte || range.lt ? { createdAt: range } : {}), ...(c.q ? { OR: [{ feature: ci(c.q) }, { user: { name: ci(c.q) } }] } : {}) };
+  const [total, list] = await Promise.all([
+    prisma.aiUsage.count({ where }),
+    prisma.aiUsage.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take, select: { id: true, feature: true, success: true, tokensUsed: true, latencyMs: true, errorReason: true, createdAt: true, user: { select: { name: true, email: true } }, workspace: { select: { name: true } } } }),
+  ]);
+  const rows: DrillRow[] = list.map((a) => ({
+    id: a.id,
+    title: nice(a.feature) ?? a.feature,
+    subtitle: personOf(a.user) ?? undefined,
+    badge: a.success ? { text: 'Worked', tone: 'good' } : { text: 'Failed', tone: 'bad' },
+    at: ist(a.createdAt) ?? undefined,
+    fields: compact([f('Feature', nice(a.feature)), f('Used by', personOf(a.user)), f('Workspace', a.workspace.name), f('Result', a.success ? 'Worked' : 'Failed'), f('Error', a.errorReason, { long: true }), f('Tokens used', a.tokensUsed), f('Took', a.latencyMs ? `${(a.latencyMs / 1000).toFixed(1)} s` : null), f('When', ist(a.createdAt))]),
+  }));
+  return { title: 'AI calls', description: `Times the AI helpers were used — ${windowText(c)}.`, total, rows };
+}
+
+async function auditActions(c: DrillQuery): Promise<Loaded> {
+  const orgId = requireOrg(c);
+  const range = istRange(c.since, c.until);
+  const where: Prisma.AuditLogWhereInput = { organizationId: orgId, ...(c.userId ? { actorId: c.userId } : {}), ...(range.gte || range.lt ? { createdAt: range } : {}), ...(c.q ? { OR: [{ action: ci(c.q) }, { targetType: ci(c.q) }] } : {}) };
+  const [total, list] = await Promise.all([
+    prisma.auditLog.count({ where }),
+    prisma.auditLog.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take, select: { id: true, action: true, targetType: true, targetId: true, metadata: true, createdAt: true, actor: { select: { name: true, email: true } } } }),
+  ]);
+  const rows: DrillRow[] = list.map((a) => {
+    const meta = a.metadata ? JSON.stringify(a.metadata, null, 2) : null;
+    return {
+      id: a.id,
+      title: nice(a.action) ?? a.action,
+      subtitle: [personOf(a.actor) ?? 'System', a.targetType].filter(Boolean).join(' · '),
+      at: ist(a.createdAt) ?? undefined,
+      fields: compact([f('Action', nice(a.action)), f('Done by', personOf(a.actor) ?? 'System'), f('On', a.targetType), f('Item id', a.targetId), f('Details', meta && meta.length > 1500 ? `${meta.slice(0, 1500)}…` : meta, { long: true }), f('When', ist(a.createdAt))]),
+    };
+  });
+  return { title: 'Actions', description: `Things people did in MailFlow (the audit log) — ${windowText(c)}.`, total, rows };
+}
+
+// ── document signing (Reports) ───────────────────────────────────────────────
+
+async function signing(c: DrillQuery): Promise<Loaded> {
+  if (!('workspaceId' in c.scope)) throw new DrillError('Signing reports are per workspace.');
+  const range = istRange(c.since, c.until);
+  const view = c.view ?? 'all';
+  const windowed = !!(range.gte || range.lt);
+  const where: Prisma.SigningRequestWhereInput = {
+    workspaceId: c.scope.workspaceId,
+    ...(windowed ? { sentAt: range } : {}),
+    ...(view === 'signed' ? { status: 'SIGNED' } : view === 'viewed' ? { status: 'VIEWED' } : view === 'pending' ? { status: { in: ['SENT', 'VIEWED'] } } : view === 'expired' ? { status: 'EXPIRED' } : windowed ? {} : { status: { not: 'DRAFT' } }),
+    ...(c.q ? { OR: [{ recipientEmail: ci(c.q) }, { recipientName: ci(c.q) }, { title: ci(c.q) }] } : {}),
+  };
+  const [total, list] = await Promise.all([
+    prisma.signingRequest.count({ where }),
+    prisma.signingRequest.findMany({
+      where, orderBy: [{ sentAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take,
+      select: { id: true, title: true, recipientName: true, recipientEmail: true, status: true, sentAt: true, viewedAt: true, signedAt: true, expiresAt: true, voidedAt: true, reminderCount: true, reminderSentAt: true, sentBy: { select: { name: true, email: true } } },
+    }),
+  ]);
+  const rows: DrillRow[] = list.map((s) => ({
+    id: s.id,
+    title: s.recipientName || s.recipientEmail,
+    subtitle: `${s.title} · ${s.recipientEmail}`,
+    badge: { text: nice(s.status) ?? s.status, tone: s.status === 'SIGNED' ? 'good' : s.status === 'EXPIRED' || s.status === 'VOIDED' ? 'bad' : 'info' },
+    at: ist(s.sentAt) ?? undefined,
+    href: `/documents/${s.id}`,
+    fields: compact([
+      f('Document', s.title), f('Signer', `${s.recipientName} <${s.recipientEmail}>`), f('Status', nice(s.status)), f('Sent by', personOf(s.sentBy)), f('Sent', ist(s.sentAt)), f('Opened by signer', ist(s.viewedAt)), f('Signed', ist(s.signedAt)),
+      f('Takes', s.sentAt && s.signedAt ? `${Math.round((s.signedAt.getTime() - s.sentAt.getTime()) / 3_600_000)} h to sign` : null), f('Expires', ist(s.expiresAt)), f('Voided', ist(s.voidedAt)), f('Reminders sent', s.reminderCount || null), f('Last reminder', ist(s.reminderSentAt)),
+    ]),
+  }));
+  return { title: 'Documents', description: `Documents sent for signing — ${windowText(c)}.`, total, rows };
+}
+
+// ── "Everything sent" (Super Admin → Organization) ───────────────────────────
+
+const SOURCE_LABEL: Record<LedgerSource, string> = { CAMPAIGN: 'Campaign', QUICK_SEND: 'Quick Send', RECRUITER: 'Recruiter Bulk Send', INBOX_REPLY: 'Inbox reply' };
+
+async function ledger(c: DrillQuery): Promise<Loaded> {
+  const orgId = requireOrg(c);
+  const filter = parseLedgerFilters(c.params, orgId);
+  // `only`: the number clicked counts just the sent (or just the failed) emails, inside whatever status filter is on.
+  const only = c.params.get('only');
+  if (only === 'sent' || only === 'failed') {
+    const want = only === 'sent' ? 'SENT' : 'FAILED';
+    if (filter.status !== 'ALL' && filter.status !== want) return { title: 'Emails', description: 'Nothing matches these filters.', total: 0, rows: [] };
+    filter.status = want;
+  }
+  const { total, rows: list } = await ledgerRows(filter, c.skip, c.take, c.q);
+  return { title: 'Emails', description: `Every email the organization sent that matches the filters — ${windowText({ ...c, since: filter.from.toISOString(), until: filter.to.toISOString() })}.`, total, rows: await ledgerDrillRows(list, c.withBody) };
+}
+
+/** The full rows for ledger entries: who launched it, which mailbox, the recipients, the content. */
+async function ledgerDrillRows(list: LedgerRow[], withBody: boolean): Promise<DrillRow[]> {
+  const jobIds = list.filter((r) => r.source === 'CAMPAIGN' || r.source === 'QUICK_SEND').map((r) => r.itemId);
+  const groupIds = list.filter((r) => r.source === 'RECRUITER').map((r) => r.itemId);
+  const blastIds = [...new Set(list.filter((r) => r.source === 'RECRUITER').map((r) => r.refId))];
+  const msgIds = list.filter((r) => r.source === 'INBOX_REPLY').map((r) => r.itemId);
+  const [names, accounts, spaces, recipients, jobBodies, blastBodies, msgBodies] = await Promise.all([
+    nameMap(list.flatMap((r) => [r.launchedBy, r.ownerId])),
+    prisma.emailProviderAccount.findMany({ where: { id: { in: [...new Set(list.map((r) => r.accountId).filter((x): x is string => !!x))] } }, select: { id: true, emailAddress: true } }),
+    prisma.workspace.findMany({ where: { id: { in: [...new Set(list.map((r) => r.workspaceId).filter((x): x is string => !!x))] } }, select: { id: true, name: true } }),
+    groupIds.length ? prisma.recruiterBlastRecipient.findMany({ where: { groupId: { in: groupIds } }, select: { groupId: true, email: true, name: true, status: true, openedAt: true, repliedAt: true }, take: 4000 }) : Promise.resolve([]),
+    withBody && jobIds.length ? prisma.emailJob.findMany({ where: { id: { in: jobIds } }, select: { id: true, plainText: true, html: true } }) : Promise.resolve([]),
+    withBody && blastIds.length ? prisma.recruiterBlast.findMany({ where: { id: { in: blastIds } }, select: { id: true, plainText: true } }) : Promise.resolve([]),
+    withBody && msgIds.length ? prisma.conversationMessage.findMany({ where: { id: { in: msgIds } }, select: { id: true, plainTextBody: true, htmlBody: true } }) : Promise.resolve([]),
+  ]);
+  const accountById = new Map(accounts.map((a) => [a.id, a.emailAddress]));
+  const spaceById = new Map(spaces.map((w) => [w.id, w.name]));
+  return list.map((r) => {
+    const people = recipients.filter((x) => x.groupId === r.itemId);
+    const who = r.source === 'RECRUITER' && people.length ? `${people.length} recruiter${people.length === 1 ? '' : 's'}` : null;
+    const href = r.source === 'RECRUITER' ? `/recruiter-send/${r.refId}` : r.source === 'INBOX_REPLY' ? `/inbox/${r.refId}` : `/campaigns/${r.refId}`;
+    const body = r.source === 'RECRUITER' ? blastBodies.find((b) => b.id === r.refId) : r.source === 'INBOX_REPLY' ? msgBodies.find((b) => b.id === r.itemId) : jobBodies.find((b) => b.id === r.itemId);
+    return {
+      id: `${r.source}:${r.itemId}`,
+      title: r.source === 'RECRUITER' ? who ?? r.toEmail ?? 'Recruiter message' : r.toEmail ?? '(no recipient)',
+      subtitle: `${SOURCE_LABEL[r.source]} · ${r.refName ?? ''}`.trim(),
+      badge: r.failed ? { text: 'Failed', tone: 'bad' } : { text: 'Sent', tone: 'good' },
+      at: ist(r.at) ?? undefined,
+      href,
+      fields: compact([
+        f('Type', SOURCE_LABEL[r.source]),
+        f(r.source === 'INBOX_REPLY' ? 'Conversation' : r.source === 'RECRUITER' ? 'Recruiter send' : 'Campaign', r.refName, { href }),
+        f('Subject', r.subject),
+        f('Sent to', r.toEmail),
+        f('People on this message', r.people),
+        f('Recruiters', people.length ? people.slice(0, 40).map((p) => `${p.name ? `${p.name} <${p.email}>` : p.email}${p.repliedAt ? ' — replied' : p.openedAt ? ' — opened' : ''}`).join('\n') + (people.length > 40 ? `\n…and ${people.length - 40} more` : '') : null, { long: true }),
+        f('Status', r.failed ? 'Failed' : 'Sent'),
+        f(r.failed ? 'Attempted' : 'Sent at', ist(r.at)),
+        f('Launched by', r.launchedBy ? names.get(r.launchedBy) : null),
+        f('Sent from mailbox', r.accountId ? accountById.get(r.accountId) : null),
+        f('Mailbox owner', r.ownerId ? names.get(r.ownerId) : null),
+        f("Someone else's mailbox", r.borrowed ? 'Yes' : 'No'),
+        f('Workspace', r.workspaceId ? spaceById.get(r.workspaceId) : null),
+      ]),
+      body: body ? bodyOf('Email content', 'plainText' in body ? body.plainText : 'plainTextBody' in body ? body.plainTextBody : null, 'html' in body ? body.html : 'htmlBody' in body ? body.htmlBody : null) : undefined,
+    };
+  });
+}
+
+async function ledgerReplies(c: DrillQuery): Promise<Loaded> {
+  const orgId = requireOrg(c);
+  const filter = parseLedgerFilters(c.params, orgId);
+  const { total, ids } = await ledgerReplyIds(filter, c.skip, c.take);
+  return { title: 'Replies received', description: `Human replies to the organization's emails that match the filters — ${windowText({ ...c, since: filter.from.toISOString(), until: filter.to.toISOString() })}.`, total, rows: await replyRows(ids, c.withBody) };
+}
+
+async function ledgerSenders(c: DrillQuery): Promise<Loaded> {
+  const orgId = requireOrg(c);
+  const filter = parseLedgerFilters(c.params, orgId);
+  const report = await ledgerReport(filter);
+  const q = c.q?.toLowerCase();
+  const all = report.byUser.filter((u) => !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
+  const rows: DrillRow[] = all.slice(c.skip, c.skip + c.take).map((u) => ({
+    id: u.userId,
+    title: u.name,
+    subtitle: u.workspace ?? u.email,
+    at: u.lastAt ? `Last sent ${ist(new Date(u.lastAt))}` : undefined,
+    fields: compact([
+      f('Person', `${u.name} <${u.email}>`), f('Workspace', u.workspace), f('Emails sent', u.emails), f('People reached', u.people), f('Campaigns', u.bySource.CAMPAIGN), f('Quick Send', u.bySource.QUICK_SEND), f('Recruiter Bulk Send', u.bySource.RECRUITER), f('Inbox replies', u.bySource.INBOX_REPLY),
+      f('From their own mailbox', u.fromOwnMailbox), f("From others' mailboxes", u.fromOthersMailboxes), f('Their mailbox used by others', u.othersUsedTheirMailbox), f('Failed', u.failed), f('Replies received', u.replies), f('Last sent', ist(u.lastAt ? new Date(u.lastAt) : null)),
+    ]),
+  }));
+  return { title: 'People who sent', description: 'Everyone who launched an email in this period (with the same filters).', total: all.length, rows };
+}
+
+async function ledgerMailboxes(c: DrillQuery): Promise<Loaded> {
+  const orgId = requireOrg(c);
+  const filter = parseLedgerFilters(c.params, orgId);
+  const report = await ledgerReport(filter);
+  const q = c.q?.toLowerCase();
+  const all = report.byMailbox.filter((m) => !q || m.emailAddress.toLowerCase().includes(q) || (m.ownerName ?? '').toLowerCase().includes(q));
+  const rows: DrillRow[] = all.slice(c.skip, c.skip + c.take).map((m) => ({
+    id: m.accountId,
+    title: m.emailAddress,
+    subtitle: m.ownerName ? `${m.ownerName}'s mailbox` : undefined,
+    fields: compact([f('Mailbox', m.emailAddress), f('Owner', m.ownerName), f('Emails sent from it', m.emails), f('People reached', m.people), f('Sent by its owner', m.byOwner), f('Sent by others', m.byOthers), f('Who sent from it', m.senders.map((s) => `${s.name}: ${s.emails}`).join('\n'), { long: true })]),
+  }));
+  return { title: 'Mailboxes used', description: 'Every mailbox that carried an email in this period (with the same filters).', total: all.length, rows };
+}
+
+// ── a mailbox's sends, a Recruiter send's recipients and messages ────────────
+
+/** What a mailbox sent (campaigns, Quick Sends and Recruiter sends), the way the daily-limit numbers count it. */
+async function mailboxSends(c: DrillQuery): Promise<Loaded> {
+  // Admins see every mailbox of the organization (Mailbox usage); everyone else, the workspace's mailboxes and
+  // only the campaign / Quick Send emails (Deliverability lists a workspace's mailboxes for them).
+  const id = c.params.get('accountId');
+  if (!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new DrillError('Pick a mailbox.');
+  if (!c.isAdmin && !('workspaceId' in c.scope)) throw new DrillError('That mailbox is not available to you.', 403);
+  const account = await prisma.emailProviderAccount.findFirst({
+    where: { id, organizationId: c.organizationId, ...(c.isAdmin || !('workspaceId' in c.scope) ? {} : { workspaceId: c.scope.workspaceId }) },
+    select: { id: true, emailAddress: true },
+  });
+  if (!account) throw new DrillError('That mailbox is not available to you.', 403);
+  const view = c.view ?? 'all';
+  const wanted: LedgerSource[] = view === 'campaign' ? ['CAMPAIGN', 'QUICK_SEND'] : view === 'recruiter' ? ['RECRUITER'] : ['CAMPAIGN', 'QUICK_SEND', 'RECRUITER'];
+  const sources = c.isAdmin ? wanted : wanted.filter((s) => s !== 'RECRUITER');
+  if (!sources.length) throw new DrillError('Only an Admin can open this.', 403);
+  const range = istRange(c.since, c.until);
+  const from = range.gte ?? new Date(Date.now() - 24 * 3_600_000);
+  const to = range.lt ?? new Date(Date.now() + 60_000);
+  const { total, rows: list } = await ledgerRows({ organizationId: c.organizationId, from, to, accountIds: [account.id], sources, status: 'SENT' }, c.skip, c.take, c.q);
+  return {
+    title: account.emailAddress,
+    description: `${view === 'campaign' ? 'Campaign and Quick Send emails' : view === 'recruiter' ? 'Recruiter Bulk Send messages' : 'Campaign, Quick Send and Recruiter Bulk Send emails'} sent from this mailbox — ${range.gte || range.lt ? windowText(c) : 'in the last 24 hours'}.`,
+    total,
+    rows: await ledgerDrillRows(list, c.withBody),
+  };
+}
+
+async function recruiterBlastOf(c: DrillQuery) {
+  if (!c.blastId) throw new DrillError('Pick a Recruiter send.');
+  const blast = await prisma.recruiterBlast.findFirst({
+    where: { id: c.blastId, ...('workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { organizationId: c.scope.organizationId }) },
+    select: { id: true, name: true, subject: true, mode: true, plainText: true },
+  });
+  if (!blast) throw new DrillError('That Recruiter send was not found.', 404);
+  return blast;
+}
+
+/** The recruiters of one Recruiter Bulk Send, with what happened to each. */
+async function recruiterRecipients(c: DrillQuery): Promise<Loaded> {
+  const blast = await recruiterBlastOf(c);
+  const view = c.view ?? 'all';
+  const status: Prisma.RecruiterBlastRecipientWhereInput =
+    view === 'sent' ? { status: 'SENT' } : view === 'replied' ? { repliedAt: { not: null } } : view === 'opened' ? { openCount: { gt: 0 } } : view === 'skipped' ? { status: 'SKIPPED' } : view === 'failed' ? { status: 'FAILED' }
+    : view === 'bounced' ? { status: 'BOUNCED' } : view === 'problems' ? { status: { in: ['SKIPPED', 'FAILED', 'BOUNCED'] } } : view === 'pending' ? { status: { in: ['PENDING', 'QUEUED'] } } : {};
+  const where: Prisma.RecruiterBlastRecipientWhereInput = { blastId: blast.id, ...status, ...(c.q ? { OR: [{ email: ci(c.q) }, { name: ci(c.q) }] } : {}) };
+  const [total, list] = await Promise.all([
+    prisma.recruiterBlastRecipient.count({ where }),
+    prisma.recruiterBlastRecipient.findMany({
+      where, orderBy: [{ repliedAt: { sort: 'desc', nulls: 'last' } }, { openCount: 'desc' }, { email: 'asc' }], skip: c.skip, take: c.take,
+      select: { id: true, email: true, name: true, status: true, skipReason: true, skipKind: true, sentAt: true, repliedAt: true, openedAt: true, openCount: true, data: true, group: { select: { seq: true, fromEmail: true } } },
+    }),
+  ]);
+  const template = c.withBody ? text(blast.plainText.slice(0, 1500)) : null;
+  const rows: DrillRow[] = list.map((r) => {
+    const row = r.data && typeof r.data === 'object' && !Array.isArray(r.data) ? Object.entries(r.data as Record<string, unknown>).filter(([, v]) => v !== null && v !== '' && typeof v !== 'object').slice(0, 15).map(([k, v]) => `${k}: ${String(v).slice(0, 120)}`).join('\n') : null;
+    return {
+      id: r.id,
+      title: r.name ? `${r.name} <${r.email}>` : r.email,
+      subtitle: blast.name,
+      badge: r.repliedAt ? { text: 'Replied', tone: 'good' } : r.status === 'SENT' ? { text: 'Sent', tone: 'neutral' } : r.status === 'FAILED' || r.status === 'BOUNCED' ? { text: nice(r.status) ?? r.status, tone: 'bad' } : r.status === 'SKIPPED' ? { text: 'Skipped', tone: 'warn' } : { text: nice(r.status) ?? r.status, tone: 'info' },
+      at: ist(r.repliedAt ?? r.sentAt) ?? undefined,
+      href: `/recruiter-send/${blast.id}`,
+      fields: compact([
+        f('Recruiter', r.name ? `${r.name} <${r.email}>` : r.email),
+        f('Status', nice(r.status)),
+        f('Skipped / failed because', r.skipReason, { long: true }),
+        f('Reason code', nice(r.skipKind)),
+        f('Sent', ist(r.sentAt)),
+        f('Sent from', r.group?.fromEmail),
+        f('Message number', r.group?.seq),
+        f('Replied', ist(r.repliedAt)),
+        f('Opened', blast.mode === 'INDIVIDUAL' ? (r.openCount ? `${r.openCount} time${r.openCount === 1 ? '' : 's'}, first ${ist(r.openedAt)}` : 'Not opened') : null),
+        f('Recruiter send', blast.name, { href: `/recruiter-send/${blast.id}` }),
+        f('Subject', blast.subject),
+        f('From your list', row, { long: true }),
+      ]),
+      body: template ? { label: 'Email (as written; {{fields}} are filled in for each recruiter)', text: template } : undefined,
+    };
+  });
+  const names: Record<string, string> = { all: 'Recruiters', sent: 'Recruiters who were sent the email', replied: 'Recruiters who replied', opened: 'Recruiters who opened', skipped: 'Skipped recruiters', failed: 'Failed recruiters', bounced: 'Bounced recruiters', problems: 'Skipped, failed or bounced recruiters', pending: 'Recruiters still waiting' };
+  return { title: names[view] ?? 'Recruiters', description: `${blast.name} — ${names[view] ?? 'recruiters'}.`, total, rows };
+}
+
+/** The Gmail messages of one Recruiter Bulk Send (a Bcc group, or one copy per recruiter). */
+async function recruiterMessages(c: DrillQuery): Promise<Loaded> {
+  const blast = await recruiterBlastOf(c);
+  const where: Prisma.RecruiterBlastGroupWhereInput = { blastId: blast.id, ...(c.view === 'sent' ? { status: 'SENT' } : c.view === 'failed' ? { status: 'FAILED' } : {}) };
+  const [total, list] = await Promise.all([
+    prisma.recruiterBlastGroup.count({ where }),
+    prisma.recruiterBlastGroup.findMany({
+      where, orderBy: [{ seq: 'asc' }], skip: c.skip, take: c.take,
+      select: { id: true, seq: true, status: true, recipientCount: true, fromEmail: true, error: true, errorCode: true, attempts: true, sentAt: true, openCount: true, firstOpenedAt: true, lastOpenedAt: true, recipients: { select: { email: true, name: true, repliedAt: true, openedAt: true }, take: 60 } },
+    }),
+  ]);
+  const rows: DrillRow[] = list.map((g) => ({
+    id: g.id,
+    title: `Message ${g.seq} · ${g.recipientCount} recruiter${g.recipientCount === 1 ? '' : 's'}`,
+    subtitle: g.fromEmail ?? undefined,
+    badge: g.status === 'SENT' ? { text: 'Sent', tone: 'good' } : g.status === 'FAILED' ? { text: 'Failed', tone: 'bad' } : { text: nice(g.status) ?? g.status, tone: 'info' },
+    at: ist(g.sentAt) ?? undefined,
+    href: `/recruiter-send/${blast.id}`,
+    fields: compact([
+      f('Message number', g.seq), f('Status', nice(g.status)), f('Sent', ist(g.sentAt)), f('Sent from', g.fromEmail),
+      f('Recruiters', g.recipients.map((r) => `${r.name ? `${r.name} <${r.email}>` : r.email}${r.repliedAt ? ' — replied' : r.openedAt ? ' — opened' : ''}`).join('\n') + (g.recipientCount > g.recipients.length ? `\n…and ${g.recipientCount - g.recipients.length} more` : ''), { long: true }),
+      f('What went wrong', [g.errorCode, g.error].filter(Boolean).join(' — '), { long: true }), f('Attempts', g.attempts || null),
+      f('Opens', blast.mode === 'INDIVIDUAL' && g.openCount ? `${g.openCount} (first ${ist(g.firstOpenedAt)}, latest ${ist(g.lastOpenedAt)})` : null),
+    ]),
+  }));
+  return { title: 'Emails sent', description: `${blast.name} — the messages that went out (a Bcc group, or one copy per recruiter).`, total, rows };
+}
+
+// ── registry ─────────────────────────────────────────────────────────────────
+
+const LOADERS: Record<string, (c: DrillQuery) => Promise<Loaded>> = {
+  'emails-sent': (c) => emailJobs(c, 'SENT'),
+  'emails-failed': (c) => emailJobs(c, 'FAILED'),
+  'emails-pending': (c) => emailJobs(c, 'PENDING'),
+  'emails-skipped': (c) => emailJobs(c, 'SKIPPED'),
+  'emails-all': (c) => emailJobs(c, 'ALL'),
+  replies,
+  conversations,
+  performance,
+  'follow-ups': followUps,
+  opens: (c) => trackingEvents(c, 'OPEN'),
+  clicks: (c) => trackingEvents(c, 'CLICK'),
+  'unique-opens': (c) => uniqueTracking(c, 'OPEN'),
+  'unique-clicks': (c) => uniqueTracking(c, 'CLICK'),
+  suppressions,
+  approvals,
+  campaigns,
+  users,
+  workspaces,
+  contacts,
+  datasets,
+  'ai-calls': aiCalls,
+  'audit-actions': auditActions,
+  signing,
+  ledger,
+  'ledger-replies': ledgerReplies,
+  'ledger-senders': ledgerSenders,
+  'ledger-mailboxes': ledgerMailboxes,
+  'mailbox-sends': mailboxSends,
+  'recruiter-recipients': recruiterRecipients,
+  'recruiter-messages': recruiterMessages,
+};
+
+export const DRILL_KINDS = Object.keys(LOADERS);
+
+export async function loadDrill(c: DrillQuery): Promise<DrillResult> {
+  const loader = LOADERS[c.kind];
+  if (!loader) throw new DrillError(`Unknown list: ${c.kind}`);
+  const out = await loader(c);
+  return { kind: c.kind, page: c.page, pageSize: c.take, ...out };
+}
+
+/** The whole list as CSV text (one line per row, every detail as a column; email text left out). */
+export function drillCsv(res: DrillResult): string {
+  const labels: string[] = [];
+  for (const r of res.rows) for (const fl of r.fields) if (!labels.includes(fl.label)) labels.push(fl.label);
+  const head = ['Item', 'Details', 'Status', 'When', ...labels];
+  const esc = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const lines = [head.map(esc).join(',')];
+  for (const r of res.rows) {
+    const byLabel = new Map(r.fields.map((x) => [x.label, x.value]));
+    lines.push([r.title, r.subtitle ?? '', r.badge?.text ?? '', r.at ?? '', ...labels.map((l) => byLabel.get(l) ?? '')].map((v) => esc(String(v))).join(','));
+  }
+  return lines.join('\r\n');
+}

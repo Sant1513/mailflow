@@ -19,6 +19,7 @@ import { ApprovalsChart } from '@/components/analytics/Charts';
 import { DayFilter } from '@/components/dashboard/DayFilter';
 import { BarTrend, Donut, Greeting, HeroCard, QuickAction, StatCard } from '@/components/dashboard/Widgets';
 import { Reveal, Stagger, StaggerItem } from '@/components/motion/Motion';
+import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { windowStart } from '@/lib/analytics/series';
 
 export const dynamic = 'force-dynamic';
@@ -66,6 +67,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
   const scope = { workspaceId };
   const since = windowStart(days);
   const before = new Date(since.getTime() - (Date.now() - since.getTime()));
+  // Every number below opens the rows it counted (components/drill/Drill.tsx → /api/drill), over the same window.
+  const sinceIso = since.toISOString();
+  const drill = (kind: string, title: string, params: Record<string, string | number | undefined> = {}, windowed = true, openHref?: string): DrillSpec => ({
+    kind,
+    title: windowed ? `${title} · last ${days} days` : title,
+    params: { ...(windowed ? { since: sinceIso } : {}), ...params },
+    openHref,
+  });
 
   const [t, prev, series, batches, conversations, activity, approvals, rt, campaigns, tracking] = await Promise.all([
     totals(scope, new Date(), since),
@@ -130,10 +139,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
           <HeroCard
             label={`Campaign & Quick Send emails · last ${days} days`}
             value={n(t.emailsSent)}
+            valueDrill={drill('emails-sent', 'Campaign & Quick Send emails sent')}
             pct={changePct(t.emailsSent, prev.emailsSent)}
             rows={[
-              { label: 'Replies', value: n(t.replies) },
-              { label: 'Reply rate', value: replyRate !== null ? `${replyRate}%` : '—' },
+              { label: 'Replies', value: n(t.replies), drill: drill('replies', 'Replies received', {}, true, '/inbox') },
+              { label: 'Reply rate', value: replyRate !== null ? `${replyRate}%` : '—', drill: drill('replies', 'Replies behind the reply rate') },
             ]}
             actions={[
               { href: '/quick-send', label: 'Quick Send', icon: 'zap' },
@@ -142,10 +152,10 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
           />
         </StaggerItem>
         <StaggerItem className="grid grid-cols-2 gap-4 lg:col-span-4" lift={false}>
-          <StatCard icon="reply" label="Replies received" value={n(t.replies)} pct={changePct(t.replies, prev.replies)} note="vs the period before" href="/inbox" />
-          <StatCard icon="percent" label="Reply rate" value={replyRate !== null ? `${replyRate}%` : '—'} pct={replyRate !== null && prevReplyRate !== null ? replyRate - prevReplyRate : undefined} note="replies per campaign / Quick Send email (Recruiter Bulk Send is under Recruiter Bulk Send and Organization)" />
-          <StatCard icon="eye" label="Unique opens" value={n(tracking.uniqueOpens)} note={tracking.openRate !== null ? `${tracking.openRate}% open rate` : 'no tracked sends yet'} />
-          <StatCard icon="click" label="Unique clicks" value={n(tracking.uniqueClicks)} note={tracking.clickRate !== null ? `${tracking.clickRate}% click rate` : 'no tracked links yet'} />
+          <StatCard icon="reply" label="Replies received" value={n(t.replies)} pct={changePct(t.replies, prev.replies)} note="vs the period before" href="/inbox" drill={drill('replies', 'Replies received')} />
+          <StatCard icon="percent" label="Reply rate" value={replyRate !== null ? `${replyRate}%` : '—'} pct={replyRate !== null && prevReplyRate !== null ? replyRate - prevReplyRate : undefined} note="replies per campaign / Quick Send email (Recruiter Bulk Send is under Recruiter Bulk Send and Organization)" drill={drill('replies', 'Replies behind the reply rate')} />
+          <StatCard icon="eye" label="Unique opens" value={n(tracking.uniqueOpens)} note={tracking.openRate !== null ? `${tracking.openRate}% open rate` : 'no tracked sends yet'} drill={drill('unique-opens', 'People who opened')} />
+          <StatCard icon="click" label="Unique clicks" value={n(tracking.uniqueClicks)} note={tracking.clickRate !== null ? `${tracking.clickRate}% click rate` : 'no tracked links yet'} drill={drill('unique-clicks', 'People who clicked')} />
         </StaggerItem>
         <StaggerItem className="lg:col-span-4">
           <div className="panel h-full p-5">
@@ -159,10 +169,10 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
             <Donut
               centerLabel="emails"
               slices={[
-                { label: 'Sent', value: t.emailsSent, color: 'hsl(var(--success))' },
-                { label: 'Failed', value: t.emailsFailed, color: 'hsl(var(--destructive))' },
-                { label: 'Queued', value: t.emailsPending, color: 'hsl(var(--info))' },
-                { label: 'Replied', value: t.replies, color: 'hsl(var(--accent-to))' },
+                { label: 'Sent', value: t.emailsSent, color: 'hsl(var(--success))', drill: drill('emails-sent', 'Emails sent') },
+                { label: 'Failed', value: t.emailsFailed, color: 'hsl(var(--destructive))', drill: drill('emails-failed', 'Failed emails') },
+                { label: 'Queued', value: t.emailsPending, color: 'hsl(var(--info))', drill: drill('emails-pending', 'Queued emails', {}, false) },
+                { label: 'Replied', value: t.replies, color: 'hsl(var(--accent-to))', drill: drill('replies', 'Replies received') },
               ]}
             />
           </div>
@@ -184,7 +194,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
               <DayFilter current={days} pillId="day-filter-chart" />
             </Suspense>
           </div>
-          <BarTrend points={series.emailsByDay} height={230} />
+          <BarTrend points={series.emailsByDay} height={230} drill={{ kind: 'emails-sent', title: 'Emails sent' }} />
         </div>
         <div className="panel p-5 lg:col-span-4">
           <div className="mb-3 font-heading text-sm font-semibold text-foreground">Quick actions</div>
@@ -199,18 +209,18 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
 
       {/* Row 3: every other number */}
       <Stagger className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
-        <StaggerItem><StatCard icon="alert" label="Failed emails" value={n(t.emailsFailed)} tone={t.emailsFailed > 0 ? 'warn' : undefined} note={`last ${days} days`} href="/batches" /></StaggerItem>
-        <StaggerItem><StatCard icon="hourglass" label="Pending sends" value={n(t.emailsPending)} note="queued or sending" /></StaggerItem>
-        <StaggerItem><StatCard icon="inbox" label="Unread" value={n(t.unread)} tone={t.unread > 0 ? 'warn' : undefined} note="conversations" href="/inbox?filter=unread" /></StaggerItem>
-        <StaggerItem><StatCard icon="mail" label="Open conversations" value={n(t.openConversations)} note="open or waiting" href="/inbox" /></StaggerItem>
-        <StaggerItem><StatCard icon="check" label="Resolution rate" value={resolutionRate !== null ? `${resolutionRate}%` : '—'} tone="good" note="resolved of all" /></StaggerItem>
-        <StaggerItem><StatCard icon="bell" label="Follow-ups due" value={n(t.followUpsDue)} tone={t.followUpsDue > 0 ? 'warn' : undefined} note="due now" /></StaggerItem>
-        <StaggerItem><StatCard icon="timer" label="First response" value={fmtDuration(rt.frtMinutes)} note="avg time to first reply" /></StaggerItem>
-        <StaggerItem><StatCard icon="clock" label="Avg response" value={fmtDuration(rt.artMinutes)} note="avg across all replies" /></StaggerItem>
-        <StaggerItem><StatCard icon="reply" label="Conversations replied" value={`${rt.respondedConversations}/${rt.totalConversations}`} note={rt.replyRate !== null ? `${rt.replyRate}% responded` : 'no data'} /></StaggerItem>
-        <StaggerItem><StatCard icon="eye" label="Open rate" value={tracking.openRate !== null ? `${tracking.openRate}%` : '—'} note="of tracked emails" /></StaggerItem>
-        <StaggerItem><StatCard icon="click" label="Click rate" value={tracking.clickRate !== null ? `${tracking.clickRate}%` : '—'} note="of tracked emails" /></StaggerItem>
-        <StaggerItem><StatCard icon="unsub" label="Unsubscribes" value={n(tracking.unsubscribes)} tone={tracking.unsubscribes > 0 ? 'warn' : undefined} note={`last ${days} days`} href="/suppressions" /></StaggerItem>
+        <StaggerItem><StatCard icon="alert" label="Failed emails" value={n(t.emailsFailed)} tone={t.emailsFailed > 0 ? 'warn' : undefined} note={`last ${days} days`} href="/batches" drill={drill('emails-failed', 'Failed emails')} /></StaggerItem>
+        <StaggerItem><StatCard icon="hourglass" label="Pending sends" value={n(t.emailsPending)} note="queued or sending" drill={drill('emails-pending', 'Pending sends', {}, false)} /></StaggerItem>
+        <StaggerItem><StatCard icon="inbox" label="Unread" value={n(t.unread)} tone={t.unread > 0 ? 'warn' : undefined} note="conversations" href="/inbox?filter=unread" drill={drill('conversations', 'Unread conversations', { view: 'unread' }, false)} /></StaggerItem>
+        <StaggerItem><StatCard icon="mail" label="Open conversations" value={n(t.openConversations)} note="open or waiting" href="/inbox" drill={drill('conversations', 'Open conversations', { view: 'open' }, false)} /></StaggerItem>
+        <StaggerItem><StatCard icon="check" label="Resolution rate" value={resolutionRate !== null ? `${resolutionRate}%` : '—'} tone="good" note="resolved of all" drill={drill('conversations', 'Resolved conversations', { view: 'resolved' }, false)} /></StaggerItem>
+        <StaggerItem><StatCard icon="bell" label="Follow-ups due" value={n(t.followUpsDue)} tone={t.followUpsDue > 0 ? 'warn' : undefined} note="due now" drill={drill('follow-ups', 'Follow-ups due', {}, false)} /></StaggerItem>
+        <StaggerItem><StatCard icon="timer" label="First response" value={fmtDuration(rt.frtMinutes)} note="avg time to first reply" drill={drill('conversations', 'Conversations behind the first-response time', { view: 'responded' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="clock" label="Avg response" value={fmtDuration(rt.artMinutes)} note="avg across all replies" drill={drill('conversations', 'Conversations behind the response time', { view: 'responded' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="reply" label="Conversations replied" value={`${rt.respondedConversations}/${rt.totalConversations}`} note={rt.replyRate !== null ? `${rt.replyRate}% responded` : 'no data'} drill={drill('conversations', 'Conversations replied', { view: 'responded' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="eye" label="Open rate" value={tracking.openRate !== null ? `${tracking.openRate}%` : '—'} note="of tracked emails" drill={drill('unique-opens', 'People who opened')} /></StaggerItem>
+        <StaggerItem><StatCard icon="click" label="Click rate" value={tracking.clickRate !== null ? `${tracking.clickRate}%` : '—'} note="of tracked emails" drill={drill('unique-clicks', 'People who clicked')} /></StaggerItem>
+        <StaggerItem><StatCard icon="unsub" label="Unsubscribes" value={n(tracking.unsubscribes)} tone={tracking.unsubscribes > 0 ? 'warn' : undefined} note={`last ${days} days`} href="/suppressions" drill={drill('suppressions', 'Unsubscribes and blocked addresses')} /></StaggerItem>
       </Stagger>
 
       {/* Approvals */}
@@ -219,9 +229,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <div className="font-heading text-sm font-semibold text-foreground">Campaign approvals · last {days} days</div>
             <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-              <span><span className="font-semibold text-warning">{approvals.pending}</span> pending{approvals.oldestPendingHours !== null ? ` (oldest ${approvals.oldestPendingHours} h)` : ''}</span>
-              <span><span className="font-semibold text-success">{approvals.approved}</span> approved</span>
-              <span><span className="font-semibold text-destructive">{approvals.rejected}</span> rejected</span>
+              <span><Drill spec={drill('approvals', 'Campaigns waiting for approval', { view: 'pending' }, false, '/approvals')} className="font-semibold text-warning">{approvals.pending}</Drill> pending{approvals.oldestPendingHours !== null ? ` (oldest ${approvals.oldestPendingHours} h)` : ''}</span>
+              <span><Drill spec={drill('approvals', 'Approved campaigns', { view: 'approved' })} className="font-semibold text-success">{approvals.approved}</Drill> approved</span>
+              <span><Drill spec={drill('approvals', 'Rejected campaigns', { view: 'rejected' })} className="font-semibold text-destructive">{approvals.rejected}</Drill> rejected</span>
               {approvals.medianWaitHours !== null && <span>median wait {approvals.medianWaitHours} h</span>}
               {(session.role === 'ADMIN' || session.role === 'SUPER_ADMIN') && <Link href="/approvals" className="font-medium text-foreground hover:underline">Open approvals</Link>}
             </div>
@@ -259,15 +269,15 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
                         <div className="text-xs text-faint">{c.workspaceName}</div>
                       </td>
                       <td className="px-4 py-2.5"><span className={`badge rounded-full ${STATUS_BADGE[c.status] ?? 'badge-neutral'}`}>{c.status.replace(/_/g, ' ').toLowerCase()}</span></td>
-                      <td className="px-4 py-2.5 text-right">{n(c.sent)}</td>
+                      <td className="px-4 py-2.5 text-right">{c.sent > 0 ? <Drill spec={drill('emails-sent', `${c.name} · emails sent`, { campaignId: c.id }, false, `/campaigns/${c.id}`)}>{n(c.sent)}</Drill> : n(c.sent)}</td>
                       <td className="px-4 py-2.5 text-right text-muted-foreground">
-                        {c.opens > 0 ? <span title={`${c.openRate ?? 0}% open rate`}>{n(c.opens)}{c.openRate !== null && <span className="ml-1 text-xs text-faint">{c.openRate}%</span>}</span> : '—'}
+                        {c.opens > 0 ? <span title={`${c.openRate ?? 0}% open rate`}><Drill spec={drill('opens', `${c.name} · opens`, { campaignId: c.id }, false, `/campaigns/${c.id}`)}>{n(c.opens)}</Drill>{c.openRate !== null && <span className="ml-1 text-xs text-faint">{c.openRate}%</span>}</span> : '—'}
                       </td>
                       <td className="px-4 py-2.5 text-right text-muted-foreground">
-                        {c.clicks > 0 ? <span title={`${c.clickRate ?? 0}% click rate`}>{n(c.clicks)}{c.clickRate !== null && <span className="ml-1 text-xs text-faint">{c.clickRate}%</span>}</span> : '—'}
+                        {c.clicks > 0 ? <span title={`${c.clickRate ?? 0}% click rate`}><Drill spec={drill('clicks', `${c.name} · link clicks`, { campaignId: c.id }, false, `/campaigns/${c.id}`)}>{n(c.clicks)}</Drill>{c.clickRate !== null && <span className="ml-1 text-xs text-faint">{c.clickRate}%</span>}</span> : '—'}
                       </td>
-                      <td className={`px-4 py-2.5 text-right ${c.failed > 0 ? 'text-warning' : ''}`}>{c.failed}</td>
-                      <td className={`px-5 py-2.5 text-right ${c.failurePct !== null && c.failurePct > 5 ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>{c.failurePct !== null ? `${c.failurePct}%` : '—'}</td>
+                      <td className={`px-4 py-2.5 text-right ${c.failed > 0 ? 'text-warning' : ''}`}>{c.failed > 0 ? <Drill spec={drill('emails-failed', `${c.name} · failed emails`, { campaignId: c.id }, false, `/campaigns/${c.id}`)}>{c.failed}</Drill> : c.failed}</td>
+                      <td className={`px-5 py-2.5 text-right ${c.failurePct !== null && c.failurePct > 5 ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>{c.failurePct !== null && c.failed > 0 ? <Drill spec={drill('emails-failed', `${c.name} · failed emails`, { campaignId: c.id }, false, `/campaigns/${c.id}`)}>{c.failurePct}%</Drill> : c.failurePct !== null ? `${c.failurePct}%` : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -289,7 +299,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
                   <li key={b.id} className="flex items-center justify-between gap-3 px-5 py-2.5 text-sm">
                     <div className="min-w-0">
                       <Link href={`/campaigns/${b.campaign.id}`} className="block truncate font-medium text-foreground hover:underline">{b.campaign.name}</Link>
-                      <div className="text-xs text-faint">{b.label} · {b.sentCount}/{b.total} sent{b.failedCount ? ` · ${b.failedCount} failed` : ''}</div>
+                      <div className="text-xs text-faint">{b.label} · <Drill spec={drill('emails-sent', `${b.campaign.name} · ${b.label} · sent`, { batchId: b.id }, false, `/campaigns/${b.campaign.id}`)}>{b.sentCount}</Drill>/{b.total} sent{b.failedCount ? <> · <Drill spec={drill('emails-failed', `${b.campaign.name} · ${b.label} · failed`, { batchId: b.id }, false, `/campaigns/${b.campaign.id}`)}>{b.failedCount}</Drill> failed</> : ''}</div>
                     </div>
                     <span className={`badge rounded-full ${STATUS_BADGE[b.status] ?? 'badge-neutral'}`}>{b.status.replace(/_/g, ' ').toLowerCase()}</span>
                   </li>

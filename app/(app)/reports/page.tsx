@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { DateInput } from '@/components/ui/DateInput';
 import { istYmd } from '@/lib/dates/istRange';
 import { LoadGate } from '@/components/loading/LoadingScreen';
+import { Drill, type DrillSpec } from '@/components/drill/Drill';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -45,18 +46,21 @@ function KpiTile({
   title,
   value,
   subtitle,
+  drill,
 }: {
   title: string;
   value: string | number;
-  subtitle?: string;
+  subtitle?: React.ReactNode;
+  drill?: DrillSpec;
 }) {
-  return (
-    <div className="rounded-lg border border-border bg-card p-4">
+  const tile = (
+    <div className={`rounded-lg border border-border bg-card p-4 ${drill ? 'transition hover:border-foreground/30 hover:shadow-card' : ''}`}>
       <div className="font-heading text-2xl font-bold text-foreground">{value}</div>
       <div className="mt-0.5 text-sm font-medium text-foreground">{title}</div>
       {subtitle && <div className="mt-0.5 text-xs text-muted-foreground">{subtitle}</div>}
     </div>
   );
+  return drill ? <Drill spec={drill} block>{tile}</Drill> : tile;
 }
 
 function SkeletonTile() {
@@ -251,6 +255,8 @@ export default function ReportsPage() {
   }
 
   const exportUrl = `/api/reports/export?from=${from}&to=${to}`;
+  // Every number opens the rows it counted (components/drill/Drill.tsx → /api/drill), over the dates picked above.
+  const rd = (kind: string, title: string, params: Record<string, string> = {}): DrillSpec => ({ kind, title: `${title} · ${from} to ${to}`, params: { from, to, ...params } });
 
   return (
     <LoadGate loading={!settled} context={[`Looking at ${from} to ${to}…`]}>
@@ -322,13 +328,14 @@ export default function ReportsPage() {
             Array.from({ length: 4 }).map((_, i) => <SkeletonTile key={i} />)
           ) : data ? (
             <>
-              <KpiTile title="Documents Sent" value={data.signing.sent} />
-              <KpiTile title="Signed" value={data.signing.signed} subtitle={`${data.signing.pendingCount} pending · ${data.signing.expiredCount} expired`} />
-              <KpiTile title="Sign Rate" value={`${data.signing.signRate}%`} />
+              <KpiTile title="Documents Sent" value={data.signing.sent} drill={rd('signing', 'Documents sent for signing')} />
+              <KpiTile title="Signed" value={data.signing.signed} drill={rd('signing', 'Signed documents', { view: 'signed' })} subtitle={<><Drill spec={rd('signing', 'Documents waiting to be signed', { view: 'pending' })}>{data.signing.pendingCount} pending</Drill> · <Drill spec={rd('signing', 'Expired documents', { view: 'expired' })}>{data.signing.expiredCount} expired</Drill></>} />
+              <KpiTile title="Sign Rate" value={`${data.signing.signRate}%`} drill={rd('signing', 'Signed documents', { view: 'signed' })} />
               <KpiTile
                 title="Avg Time to Sign"
                 value={data.signing.avgTimeToSignHours > 0 ? `${data.signing.avgTimeToSignHours}h` : '—'}
                 subtitle="hours from sent to signed"
+                drill={rd('signing', 'Signed documents', { view: 'signed' })}
               />
             </>
           ) : null}
@@ -354,9 +361,9 @@ export default function ReportsPage() {
             Array.from({ length: 3 }).map((_, i) => <SkeletonTile key={i} />)
           ) : data ? (
             <>
-              <KpiTile title="Emails Sent" value={data.campaigns.emailsSent.toLocaleString('en-IN')} subtitle={`${data.campaigns.total} campaign${data.campaigns.total === 1 ? '' : 's'}`} />
-              <KpiTile title="Open Rate" value={`${data.campaigns.openRate}%`} />
-              <KpiTile title="Click Rate" value={`${data.campaigns.clickRate}%`} subtitle={data.campaigns.failureRate > 0 ? `${data.campaigns.failureRate}% failure rate` : undefined} />
+              <KpiTile title="Emails Sent" value={data.campaigns.emailsSent.toLocaleString('en-IN')} drill={rd('emails-sent', 'Campaign emails sent')} subtitle={<Drill spec={rd('campaigns', 'Campaigns created')}>{`${data.campaigns.total} campaign${data.campaigns.total === 1 ? '' : 's'}`}</Drill>} />
+              <KpiTile title="Open Rate" value={`${data.campaigns.openRate}%`} drill={rd('opens', 'Email opens')} />
+              <KpiTile title="Click Rate" value={`${data.campaigns.clickRate}%`} drill={rd('clicks', 'Link clicks')} subtitle={data.campaigns.failureRate > 0 ? <Drill spec={rd('emails-failed', 'Failed emails')}>{`${data.campaigns.failureRate}% failure rate`}</Drill> : undefined} />
             </>
           ) : null}
         </div>
@@ -373,9 +380,9 @@ export default function ReportsPage() {
             Array.from({ length: 3 }).map((_, i) => <SkeletonTile key={i} />)
           ) : data ? (
             <>
-              <KpiTile title="Total Conversations" value={data.inbox.totalConversations} />
-              <KpiTile title="Open" value={data.inbox.openCount} />
-              <KpiTile title="Resolution Rate" value={`${data.inbox.resolutionRate}%`} subtitle={`${data.inbox.resolvedCount} resolved`} />
+              <KpiTile title="Total Conversations" value={data.inbox.totalConversations} drill={rd('conversations', 'Conversations started')} />
+              <KpiTile title="Open" value={data.inbox.openCount} drill={rd('conversations', 'Open conversations', { view: 'open' })} />
+              <KpiTile title="Resolution Rate" value={`${data.inbox.resolutionRate}%`} drill={rd('conversations', 'Resolved conversations', { view: 'resolved' })} subtitle={`${data.inbox.resolvedCount} resolved`} />
             </>
           ) : null}
         </div>

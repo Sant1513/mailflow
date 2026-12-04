@@ -13,6 +13,7 @@ import { defaultRsvpConfig, type RsvpConfig } from '@/lib/rsvp/config';
 import { looksLikeHtml, normalizePastedList } from '@/lib/quickSend/paste';
 import { ExportMenu } from '@/components/ui/ExportMenu';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
+import { Drill, type DrillSpec } from '@/components/drill/Drill';
 
 type Source = 'paste' | 'file' | 'dataset' | 'segment';
 
@@ -1071,13 +1072,18 @@ function TrackingCard({
 }) {
   const done = stats ? stats.sent + stats.failed : 0;
   const total = stats ? Math.max(stats.total - stats.skipped, 0) : 0;
-  const tile = (label: string, value: number, sub?: string) => (
-    <div className="rounded-md border p-2">
-      <div className="text-[11px] uppercase text-muted-foreground">{label}</div>
-      <div className="text-xl font-bold">{value}</div>
-      {sub && <div className="text-[11px] text-muted-foreground">{sub}</div>}
-    </div>
-  );
+  // Every number opens the people / emails it counted (components/drill/Drill.tsx → /api/drill).
+  const qd = (kind: string, title: string, extra: Record<string, string> = {}): DrillSpec => ({ kind, title: `${stats?.name ?? 'Quick Send'} · ${title}`, params: { campaignId: current.id, ...extra } });
+  const tile = (label: string, value: number, sub?: string, drill?: DrillSpec) => {
+    const box = (
+      <div className={`rounded-md border p-2 ${drill && value > 0 ? 'h-full transition hover:border-foreground/30' : ''}`}>
+        <div className="text-[11px] uppercase text-muted-foreground">{label}</div>
+        <div className="text-xl font-bold">{value}</div>
+        {sub && <div className="text-[11px] text-muted-foreground">{sub}</div>}
+      </div>
+    );
+    return drill && value > 0 ? <Drill spec={drill} block>{box}</Drill> : box;
+  };
   return (
     <section className="rounded-lg border bg-card p-4">
       <div className="mb-1 flex items-center justify-between gap-2">
@@ -1089,7 +1095,7 @@ function TrackingCard({
         <>
           <div className="mb-1 flex justify-between text-xs text-muted-foreground">
             <span>
-              {stats.sent} of {total} sent
+              {stats.sent > 0 ? <Drill spec={qd('emails-sent', 'Emails sent')}>{stats.sent}</Drill> : stats.sent} of {total} sent
             </span>
             <span>{pct(done, total)}%</span>
           </div>
@@ -1097,12 +1103,12 @@ function TrackingCard({
             <div className="h-full bg-primary transition-all" style={{ width: `${pct(done, total)}%` }} />
           </div>
           <div className="grid grid-cols-3 gap-2">
-            {tile('Opened', stats.opened, `${pct(stats.opened, stats.sent)}%`)}
-            {tile('Clicked', stats.clicked, `${pct(stats.clicked, stats.sent)}%`)}
-            {tile('Replied', stats.replied, `${pct(stats.replied, stats.sent)}%`)}
-            {tile('Failed', stats.failed)}
-            {tile('Unsubscribed', stats.unsubscribed)}
-            {tile('Bounced', stats.bounced)}
+            {tile('Opened', stats.opened, `${pct(stats.opened, stats.sent)}%`, qd('unique-opens', 'People who opened'))}
+            {tile('Clicked', stats.clicked, `${pct(stats.clicked, stats.sent)}%`, qd('unique-clicks', 'People who clicked'))}
+            {tile('Replied', stats.replied, `${pct(stats.replied, stats.sent)}%`, qd('conversations', 'People who replied', { engagement: 'replied' }))}
+            {tile('Failed', stats.failed, undefined, qd('emails-failed', 'Emails that failed'))}
+            {tile('Unsubscribed', stats.unsubscribed, undefined, qd('suppressions', 'People who unsubscribed', { view: 'unsubscribed' }))}
+            {tile('Bounced', stats.bounced, undefined, qd('suppressions', 'Bounced addresses', { view: 'bounced' }))}
           </div>
           <p className="mt-2 text-[11px] text-muted-foreground">Updates every few seconds. Opens are approximate: some email apps block tracking images.</p>
         </>

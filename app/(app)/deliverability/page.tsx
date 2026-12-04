@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { LoadGate } from '@/components/loading/LoadingScreen';
+import { Drill, type DrillSpec } from '@/components/drill/Drill';
 
 type Status = 'ok' | 'warn' | 'bad';
 interface Check { status: Status; label: string; detail: string; rate?: number }
@@ -41,6 +42,14 @@ export default function DeliverabilityPage() {
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settled, setSettled] = useState(false);
+  // Every number opens the emails / addresses it counted (components/drill/Drill.tsx → /api/drill), over the same period.
+  const since = useMemo(() => new Date(Date.now() - days * 86_400_000).toISOString(), [report, days]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dd = (kind: string, title: string, params: Record<string, string> = {}): DrillSpec => ({
+    kind,
+    title: `${title} · last ${days} days`,
+    params: { since, ...(report?.scope === 'organisation' ? { scope: 'org' } : {}), ...params },
+  });
+  const md = (id: string, address: string): DrillSpec => ({ kind: 'mailbox-sends', title: `${address} · last 24 hours`, params: { accountId: id, view: 'all', ...(report?.scope === 'organisation' ? { scope: 'org' } : {}) } });
 
   useEffect(() => {
     setReport(null);
@@ -79,21 +88,23 @@ export default function DeliverabilityPage() {
           <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-lg border bg-card p-4">
               <div className="text-xs text-muted-foreground">Emails sent</div>
-              <div className="mt-1 text-2xl font-semibold">{report.sent.toLocaleString()}</div>
+              <div className="mt-1 text-2xl font-semibold">{report.sent > 0 ? <Drill spec={dd('emails-sent', 'Campaign emails sent')}>{report.sent.toLocaleString()}</Drill> : report.sent.toLocaleString()}</div>
             </div>
             {[report.rates.bounce, report.rates.unsubscribe].map((c) => (
-              <div key={c.label} className="rounded-lg border bg-card p-4">
+              <Drill key={c.label} spec={c === report.rates.bounce ? dd('suppressions', 'Bounced addresses', { view: 'bounced' }) : dd('suppressions', 'Unsubscribed addresses', { view: 'unsubscribed' })} block>
+              <div className="h-full rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   {c.label} <StatusBadge status={c.status} />
                 </div>
                 <div className="mt-1 text-2xl font-semibold">{((c.rate ?? 0) * 100).toFixed((c.rate ?? 0) < 0.01 ? 2 : 1)}%</div>
                 <p className="mt-1 text-xs text-muted-foreground">{c.detail}</p>
               </div>
+              </Drill>
             ))}
             <div className="rounded-lg border bg-card p-4">
               <div className="text-xs text-muted-foreground">Opened · clicked (people only)</div>
               <div className="mt-1 text-2xl font-semibold">
-                {pct(report.engagement.opened, report.sent)} · {pct(report.engagement.clicked, report.sent)}
+                {report.engagement.opened > 0 ? <Drill spec={dd('emails-all', 'Emails a person opened', { engagement: 'opened' })}>{pct(report.engagement.opened, report.sent)}</Drill> : pct(report.engagement.opened, report.sent)} · {report.engagement.clicked > 0 ? <Drill spec={dd('emails-all', 'Emails a person clicked', { engagement: 'clicked' })}>{pct(report.engagement.clicked, report.sent)}</Drill> : pct(report.engagement.clicked, report.sent)}
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
                 {report.engagement.automatedHitsFiltered.toLocaleString()} automated opens/clicks (link scanners, previews) left out.
@@ -151,7 +162,7 @@ export default function DeliverabilityPage() {
                         )}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        {m.sentLast24h.toLocaleString()} / {m.dailyLimit.toLocaleString()} emails · {m.uniqueRecipientsLast24h.toLocaleString()} /{' '}
+                        {m.sentLast24h > 0 ? <Drill spec={md(m.id, m.emailAddress)}>{m.sentLast24h.toLocaleString()}</Drill> : m.sentLast24h.toLocaleString()} / {m.dailyLimit.toLocaleString()} emails · {m.uniqueRecipientsLast24h > 0 ? <Drill spec={md(m.id, m.emailAddress)}>{m.uniqueRecipientsLast24h.toLocaleString()}</Drill> : m.uniqueRecipientsLast24h.toLocaleString()} /{' '}
                         {m.uniqueLimit.toLocaleString()} people
                       </span>
                     </div>

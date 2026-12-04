@@ -23,13 +23,13 @@ import {
 
 export type Scope = { organizationId: string } | { workspaceId: string };
 
-function jobScope(scope: Scope) {
+export function jobScope(scope: Scope) {
   return 'workspaceId' in scope
     ? { campaign: { workspaceId: scope.workspaceId } }
     : { campaign: { organizationId: scope.organizationId } };
 }
 
-function conversationScope(scope: Scope) {
+export function conversationScope(scope: Scope) {
   return 'workspaceId' in scope
     ? { workspaceId: scope.workspaceId }
     : { organizationId: scope.organizationId };

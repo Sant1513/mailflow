@@ -1,0 +1,407 @@
+/**
+ * "Click a number, see everything behind it" — HTTP smoke test of GET /api/drill and the pages that use it.
+ *
+ * Runs against a live `next dev` / `next start` with real NextAuth database sessions for throwaway
+ * fixture users (same approach as smoke-test-admin-http.ts). It creates its OWN organization (never
+ * the real one), so no real data is read or changed, and deletes everything at the end.
+ *
+ * Usage: BASE_URL=http://localhost:3000 npx tsx scripts/smoke-test-drill-http.ts
+ */
+import 'dotenv/config';
+import { prisma } from '../lib/db/client';
+import { Role } from '@prisma/client';
+import crypto from 'node:crypto';
+
+const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3000';
+const SESSION_COOKIE = BASE_URL.startsWith('https://') ? '__Secure-next-auth.session-token' : 'next-auth.session-token';
+
+let pass = 0;
+let fail = 0;
+function check(name: string, cond: boolean, extra?: unknown) {
+  if (cond) {
+    pass++;
+    console.log(`  ✓ ${name}`);
+  } else {
+    fail++;
+    console.log(`  ✗ ${name}`, extra !== undefined ? JSON.stringify(extra).slice(0, 500) : '');
+  }
+}
+
+async function createSessionFor(userId: string) {
+  const sessionToken = crypto.randomBytes(32).toString('hex');
+  await prisma.session.create({ data: { sessionToken, userId, expires: new Date(Date.now() + 3600_000) } });
+  return `${SESSION_COOKIE}=${sessionToken}`;
+}
+
+async function call(path: string, cookie: string | null) {
+  const res = await fetch(`${BASE_URL}${path}`, { redirect: 'manual', headers: cookie ? { Cookie: cookie } : {} });
+  const text = await res.text();
+  let body: any = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    /* HTML / CSV */
+  }
+  return { status: res.status, body, text, type: res.headers.get('content-type') ?? '' };
+}
+const drill = (cookie: string, qs: string) => call(`/api/drill?${qs}`, cookie);
+const titles = (r: { body: any }): string[] => (r.body?.rows ?? []).map((x: any) => String(x.title));
+const hasField = (r: { body: any }, label: string, re: RegExp) => (r.body?.rows ?? []).some((x: any) => x.fields?.some((f: any) => f.label === label && re.test(f.value)));
+
+/**
+ * DRILL_UI=1: also click the numbers in a real (headless) Chrome, as a person would, and save screenshots to
+ * SHOTS_DIR. Needs Chrome (CHROME_PATH, default the usual Windows path) and puppeteer-core from node_modules.
+ */
+async function uiChecks(cookie: string, ids: { campaignId: string; blastId: string }) {
+  const puppeteer = (await import('puppeteer-core')).default;
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--no-sandbox'] });
+  const shots = process.env.SHOTS_DIR ?? '.';
+  const errors: string[] = [];
+  const [name, ...rest] = cookie.split('=');
+  const value = rest.join('=');
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  try {
+    for (const view of [{ label: 'desktop', width: 1280, height: 900 }, { label: 'mobile', width: 390, height: 844 }]) {
+      const page = await browser.newPage();
+      await page.setViewport({ width: view.width, height: view.height, deviceScaleFactor: 1, isMobile: view.label === 'mobile', hasTouch: view.label === 'mobile' });
+      await page.setCookie({ name: name!, value, domain: new URL(BASE_URL).hostname, path: '/' });
+      const apiCalls: string[] = [];
+      page.on('response', (r) => { if (/\/api\/(campaigns|drill)/.test(r.url())) apiCalls.push(`${r.status()} ${r.url().replace(BASE_URL, '').slice(0, 90)}`); });
+      page.on('pageerror', (e) => errors.push(`${view.label} pageerror: ${String(e).slice(0, 200)}`));
+      page.on('console', (m) => {
+        if (m.type() === 'error' && !/favicon|Failed to load resource/i.test(m.text())) errors.push(`${view.label} console: ${m.text().slice(0, 200)}`);
+      });
+
+      /** Click the first number (a "click to see the details" element) whose text matches, expect the panel to show `expect`. */
+      const openAndCheck = async (url: string, label: string, text: string, expect: RegExp, shot: string, extra?: (p: typeof page) => Promise<void>) => {
+        await page.goto(`${BASE_URL}${url}`, { waitUntil: 'networkidle2', timeout: 60000 });
+        if (extra) await extra(page);
+        // The number itself, or a number inside a small tile (a few levels up) whose text mentions the label.
+        // Pages load their numbers after opening, so wait for it to appear.
+        const find = `((t) => [...document.querySelectorAll('[aria-haspopup="dialog"]')].find((e) => { let n = e; for (let i = 0; i < 4 && n; i++, n = n.parentElement) { const tx = n.textContent || ''; if (tx.includes(t) && tx.length < 250) return true; } return false; }) || null)(${JSON.stringify(text)})`;
+        await page.waitForFunction(`!!${find}`, { timeout: 45000 }).catch(() => undefined);
+        const clicked = (await page.evaluate(`(() => { const el = ${find}; if (!el) return false; el.scrollIntoView({ block: 'center' }); el.click(); return true; })()`)) as boolean;
+        if (!clicked) {
+          const available = await page.evaluate(() => [...document.querySelectorAll('[aria-haspopup="dialog"]')].slice(0, 25).map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').slice(0, 50)));
+          const seen = await page.evaluate(() => ({ analytics: document.querySelector('[data-campaign-analytics]') !== null, text: ((document.querySelector('main') as HTMLElement | null)?.innerText || document.body.innerText || '').replace(/\s+/g, ' ').slice(0, 400) }));
+          check(`[${view.label}] ${label}: a clickable "${text}" is on the page`, false, { calls: apiCalls.slice(-6), available, seen, url: page.url() });
+          return;
+        }
+        let shown = false;
+        try {
+          await page.waitForFunction((re) => new RegExp(re).test(document.querySelector('[role="dialog"]')?.textContent ?? ''), { timeout: 20000 }, expect.source);
+          shown = true;
+        } catch {
+          /* reported below */
+        }
+        check(`[${view.label}] ${label}: clicking "${text}" opens the details (${expect})`, shown, await page.evaluate(() => document.querySelector('[role="dialog"]')?.textContent?.slice(0, 300) ?? 'no dialog'));
+        if (shown) {
+          // Expand every row: the full details and the email text appear.
+          await page.evaluate(() => { const b = [...document.querySelectorAll('[role="dialog"] button')].find((x) => /Expand all/.test(x.textContent ?? '')) as HTMLElement | undefined; b?.click(); });
+          await sleep(400);
+          await page.screenshot({ path: `${shots}/${shot}-${view.label}.png` });
+          const box = await page.evaluate(() => { const p = document.querySelector('[role="dialog"] > div:last-child, [role="dialog"] aside') as HTMLElement | null; const r = p?.getBoundingClientRect(); return r ? { w: Math.round(r.width), l: Math.round(r.left) } : null; });
+          if (view.label === 'mobile' && box) check(`[mobile] ${label}: the panel fits the screen`, box.w <= view.width && box.l >= 0, box);
+          await page.keyboard.press('Escape');
+          await sleep(300);
+          const closed = await page.evaluate(() => !document.querySelector('[role="dialog"]'));
+          check(`[${view.label}] ${label}: Escape closes it`, closed);
+        }
+      };
+
+      await openAndCheck('/dashboard', 'workspace dashboard', '', /alice@|bob@/, 'dashboard-first-number');
+      await openAndCheck('/admin/organization?days=30', 'organization', 'Users', /Drill Operator|Drill Admin/, 'org-users');
+      await openAndCheck(`/campaigns/${ids.campaignId}`, 'campaign analytics', 'Unique opens', /alice@/, 'campaign-unique-opens', async (p) => {
+        // The page loads its data after opening: wait for the Analytics switch to exist, then press it.
+        await p.waitForFunction(() => [...document.querySelectorAll('button')].some((x) => /^\s*Analytics\s*$/.test(x.textContent ?? '')), { timeout: 20000 }).catch(() => undefined);
+        await p.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => /^\s*Analytics\s*$/.test(x.textContent ?? '')) as HTMLElement | undefined; b?.click(); });
+        await p.waitForFunction(() => document.querySelector('[data-campaign-analytics]') !== null, { timeout: 20000 }).catch(() => undefined);
+      });
+      await openAndCheck(`/recruiter-send/${ids.blastId}`, 'Recruiter Send', 'Replied', /Rita/, 'recruiter-replied');
+      await openAndCheck('/deliverability', 'deliverability', 'Emails sent', /alice@|bob@/, 'deliverability-sent');
+      await openAndCheck('/mailbox-usage', 'mailbox usage', '', /alice@|bob@|zed@/, 'mailbox-usage');
+      await page.close();
+    }
+    check('no page errors or console errors while clicking around', errors.length === 0, errors.slice(0, 5));
+  } finally {
+    await browser.close();
+  }
+}
+
+/** Everything the fixture made, children first (some tables do not cascade from the workspace). */
+async function cleanupOrg(orgId: string) {
+  const users = (await prisma.user.findMany({ where: { organizationId: orgId }, select: { id: true } })).map((u) => u.id);
+  const workspaces = (await prisma.workspace.findMany({ where: { organizationId: orgId }, select: { id: true } })).map((w) => w.id);
+  await prisma.session.deleteMany({ where: { userId: { in: users } } });
+  await prisma.auditLog.deleteMany({ where: { actorId: { in: users } } });
+  await prisma.conversationMessage.deleteMany({ where: { conversation: { organizationId: orgId } } });
+  await prisma.conversation.deleteMany({ where: { organizationId: orgId } });
+  await prisma.contact.deleteMany({ where: { organizationId: orgId } });
+  const inWs = { in: workspaces };
+  await prisma.recruiterBlastRecipient.deleteMany({ where: { blast: { workspaceId: inWs } } });
+  await prisma.recruiterBlastGroup.deleteMany({ where: { blast: { workspaceId: inWs } } });
+  await prisma.recruiterBlast.deleteMany({ where: { workspaceId: inWs } });
+  await prisma.emailSuppression.deleteMany({ where: { workspaceId: inWs } });
+  await prisma.emailTrackingEvent.deleteMany({ where: { campaign: { workspaceId: inWs } } });
+  await prisma.emailJob.deleteMany({ where: { campaign: { workspaceId: inWs } } });
+  await prisma.batch.deleteMany({ where: { campaign: { workspaceId: inWs } } });
+  await prisma.campaign.deleteMany({ where: { workspaceId: inWs } });
+  await prisma.record.deleteMany({ where: { dataset: { workspaceId: inWs } } });
+  await prisma.dataset.deleteMany({ where: { workspaceId: inWs } });
+  await prisma.templateVersion.deleteMany({ where: { template: { workspaceId: inWs } } });
+  await prisma.template.deleteMany({ where: { workspaceId: inWs } });
+  await prisma.emailProviderAccount.deleteMany({ where: { workspaceId: inWs } });
+  await prisma.workspace.deleteMany({ where: { id: inWs } });
+  await prisma.user.deleteMany({ where: { id: { in: users } } });
+  await prisma.orgUnit.deleteMany({ where: { organizationId: orgId } });
+  await prisma.organization.deleteMany({ where: { id: orgId } });
+  const left =
+    (await prisma.workspace.count({ where: { organizationId: orgId } })) + (await prisma.user.count({ where: { organizationId: orgId } })) + (await prisma.organization.count({ where: { id: orgId } }));
+  console.log(`  leftover rows (workspaces + users + organization): ${left}`);
+}
+
+async function main() {
+  if (process.argv.includes('--cleanup-stale')) {
+    // Removes what a failed run left behind: only organizations this script makes (drill-<number>.example).
+    const stale = await prisma.organization.findMany({ where: { allowedDomain: { startsWith: 'drill-', endsWith: '.example' } }, select: { id: true, allowedDomain: true } });
+    for (const o of stale.filter((x) => /^drill-\d+\.example$/.test(x.allowedDomain))) {
+      console.log(`cleaning ${o.allowedDomain}`);
+      await cleanupOrg(o.id);
+    }
+    await prisma.$disconnect();
+    return;
+  }
+  console.log(`=== MailFlow drill-down HTTP smoke test against ${BASE_URL} ===\n`);
+  const stamp = Date.now();
+  const domain = `drill-${stamp}.example`;
+  const now = Date.now();
+  const hoursAgo = (h: number) => new Date(now - h * 3_600_000);
+
+  const org = await prisma.organization.create({ data: { name: `Drill smoke ${stamp}`, allowedDomain: domain } });
+  // Recruiter Bulk Send is made as an organisation (a unit of the organization); both fixture users belong to one.
+  const unit = await prisma.orgUnit.create({ data: { organizationId: org.id, name: `Drill unit ${stamp}`, domains: [domain] } });
+  const admin = await prisma.user.create({ data: { organizationId: org.id, googleId: `dr-admin-${stamp}`, email: `admin@${domain}`, name: 'Drill Admin', role: Role.SUPER_ADMIN, orgUnitId: unit.id } });
+  const wsA = await prisma.workspace.create({ data: { organizationId: org.id, ownerId: admin.id, name: 'Drill WS A' } });
+  const op = await prisma.user.create({ data: { organizationId: org.id, googleId: `dr-op-${stamp}`, email: `op@${domain}`, name: 'Drill Operator', role: Role.OPERATOR, orgUnitId: unit.id } });
+  const wsB = await prisma.workspace.create({ data: { organizationId: org.id, ownerId: op.id, name: 'Drill WS B' } });
+
+  let A: Awaited<ReturnType<typeof seed>>;
+  let B: Awaited<ReturnType<typeof seed>>;
+  let blast: { id: string };
+  let adminCookie = '';
+  let opCookie = '';
+  async function seed(ws: { id: string }, owner: { id: string }, tag: string, sentTo: string[], extra: { failed?: boolean; skipped?: boolean } = {}) {
+    const account = await prisma.emailProviderAccount.create({ data: { organizationId: org.id, workspaceId: ws.id, userId: owner.id, emailAddress: `box-${tag}@${domain}` } });
+    const dataset = await prisma.dataset.create({ data: { organizationId: org.id, workspaceId: ws.id, ownerId: owner.id, name: `DS ${tag}` } });
+    const template = await prisma.template.create({ data: { organizationId: org.id, workspaceId: ws.id, ownerId: owner.id, name: `T ${tag}` } });
+    const version = await prisma.templateVersion.create({ data: { templateId: template.id, version: 1, subject: 'Hello {{name}}', html: '<p>Hi</p>', variables: [], createdById: owner.id } });
+    const campaign = await prisma.campaign.create({
+      // COMPLETED from the start: the page shows its Analytics switch only for a campaign that has gone out, and a
+      // DRAFT fixture made that page check pass or fail depending on timing.
+      data: { organizationId: org.id, workspaceId: ws.id, name: `Campaign ${tag}`, datasetId: dataset.id, templateId: template.id, templateVersionId: version.id, createdById: owner.id, status: 'COMPLETED' },
+    });
+    const batch = await prisma.batch.create({ data: { campaignId: campaign.id, label: `B-${tag}`, total: sentTo.length + 2 } });
+    const mk = async (to: string, status: 'SENT' | 'FAILED' | 'SKIPPED', n: number) => {
+      const record = await prisma.record.create({ data: { datasetId: dataset.id, data: { Email: to } } });
+      return prisma.emailJob.create({
+        data: {
+          batchId: batch.id, campaignId: campaign.id, recordId: record.id, templateVersionId: version.id, emailProviderAccountId: account.id, status,
+          toEmail: to, fromName: 'Drill', fromEmail: account.emailAddress, subject: `Hello ${to.split('@')[0]!}`, html: `<p>Hi ${to.split('@')[0]!}, this is the body.</p>`,
+          sentAt: status === 'SENT' ? hoursAgo(1 + n) : null, lastAttemptAt: hoursAgo(1 + n), errorMessage: status === 'FAILED' ? 'Mailbox boom' : null, skipReason: status === 'SKIPPED' ? 'Unsubscribed earlier' : null,
+          gmailThreadId: status === 'SENT' ? `thread-${tag}-${n}` : null,
+        },
+      });
+    };
+    const sent = [];
+    for (let i = 0; i < sentTo.length; i++) sent.push(await mk(sentTo[i]!, 'SENT', i));
+    const failed = extra.failed ? await mk(`carol-${tag}@${domain}`, 'FAILED', 5) : null;
+    const skipped = extra.skipped ? await mk(`dave-${tag}@${domain}`, 'SKIPPED', 6) : null;
+    return { account, dataset, campaign, batch, sent, failed, skipped };
+  }
+
+  try {
+  A = await seed(wsA, admin, 'a', [`alice@${domain}`, `bob@${domain}`], { failed: true, skipped: true });
+  B = await seed(wsB, op, 'b', [`zed@${domain}`]);
+  void B;
+
+  // Alice opened twice and clicked; Bob only triggered a scanner (not a person).
+  const alice = A.sent[0]!;
+  const bob = A.sent[1]!;
+  const ev = (job: typeof alice, email: string, type: 'OPEN' | 'CLICK', automated: boolean, url?: string) =>
+    prisma.emailTrackingEvent.create({ data: { campaignId: A.campaign.id, emailJobId: job.id, email, type, automated, url: url ?? null, userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0 Safari/537.36', createdAt: hoursAgo(0.5) } });
+  await ev(alice, alice.toEmail, 'OPEN', false);
+  await ev(alice, alice.toEmail, 'OPEN', false);
+  await ev(alice, alice.toEmail, 'CLICK', false, 'https://example.com/apply');
+  await ev(bob, bob.toEmail, 'OPEN', true);
+  await prisma.emailSuppression.create({ data: { workspaceId: wsA.id, email: `dave-a@${domain}`, reason: 'BOUNCED', source: 'BOUNCE', campaignId: A.campaign.id, remark: "Address doesn't exist", category: 'USER_UNKNOWN' } });
+
+  // Alice replied in her thread.
+  const contact = await prisma.contact.create({ data: { organizationId: org.id, workspaceId: wsA.id, primaryEmail: alice.toEmail } });
+  const conv = await prisma.conversation.create({
+    data: { organizationId: org.id, workspaceId: wsA.id, ownerId: admin.id, contactId: contact.id, recipientEmail: alice.toEmail, subject: 'Re: Hello alice', emailProviderAccountId: A.account.id, gmailThreadId: alice.gmailThreadId },
+  });
+  await prisma.conversationMessage.create({
+    data: { conversationId: conv.id, direction: 'INBOUND', classification: 'HUMAN_REPLY', senderEmail: alice.toEmail, recipientEmail: A.account.emailAddress, subject: 'Re: Hello alice', plainTextBody: 'Yes, I am interested. Please call me.', receivedAt: hoursAgo(0.25), gmailThreadId: alice.gmailThreadId },
+  });
+
+  // A Recruiter Bulk Send in workspace A: two sent (one replied), one skipped.
+  blast = await prisma.recruiterBlast.create({
+    data: { organizationId: org.id, workspaceId: wsA.id, createdById: admin.id, orgUnitId: unit.id, name: 'Drill recruiters', subject: 'Open roles', html: '<p>Hi {{Name}}</p>', plainText: 'Hi {{Name}}', body: 'Hi {{Name}}', mode: 'INDIVIDUAL', status: 'COMPLETED', startedAt: hoursAgo(2), completedAt: hoursAgo(1.9) },
+  });
+  const group = await prisma.recruiterBlastGroup.create({ data: { blastId: blast.id, seq: 1, recipientCount: 2, status: 'SENT', fromEmail: A.account.emailAddress, sentAt: hoursAgo(2) } });
+  await prisma.recruiterBlastRecipient.createMany({
+    data: [
+      { blastId: blast.id, email: `r1@${domain}`, name: 'Rita', status: 'SENT', sentAt: hoursAgo(2), repliedAt: hoursAgo(1), groupId: group.id, openCount: 2, openedAt: hoursAgo(1.5) },
+      { blastId: blast.id, email: `r2@${domain}`, name: 'Ravi', status: 'SENT', sentAt: hoursAgo(2), groupId: group.id },
+      { blastId: blast.id, email: `r3@${domain}`, status: 'SKIPPED', skipReason: 'Emailed 3 days ago', skipKind: 'RECENTLY_EMAILED' },
+    ],
+  });
+
+  adminCookie = await createSessionFor(admin.id);
+  opCookie = await createSessionFor(op.id);
+
+    console.log('-- who may call it --');
+    let r = await drill('', 'kind=emails-sent');
+    check('no session: 401', r.status === 401, r.status);
+    r = await call('/api/drill?kind=emails-sent', null);
+    check('anonymous: 401', r.status === 401, r.status);
+    r = await drill(adminCookie, 'kind=nope');
+    check('unknown list: 400', r.status === 400, r.body);
+    r = await drill(adminCookie, "kind=emails-sent&campaignId=x'y");
+    check('a malformed id: 400', r.status === 400, r.body);
+
+    console.log('-- emails (workspace A, admin) --');
+    r = await drill(adminCookie, 'kind=emails-sent');
+    check('emails sent: 2, A only', r.status === 200 && r.body.total === 2 && titles(r).every((t) => t.includes('@') && !t.includes('zed@')), r.body?.rows && titles(r));
+    check('each row has the details (subject, mailbox, campaign, when)', ['Subject', 'Campaign', 'Sent from mailbox', 'Sent'].every((l) => hasField(r, l, /./)), r.body?.rows?.[0]?.fields);
+    check('…and the email text when asked', r.body.rows.some((x: any) => /this is the body/.test(x.body?.text ?? '')), r.body.rows[0]?.body);
+    r = await drill(adminCookie, 'kind=emails-failed');
+    check('emails failed: 1 with the error', r.body.total === 1 && hasField(r, 'What went wrong', /boom/i), r.body?.rows?.[0]?.fields);
+    r = await drill(adminCookie, 'kind=emails-skipped');
+    check('emails skipped: 1 with the reason', r.body.total === 1 && hasField(r, 'Skipped because', /Unsubscribed earlier/), r.body?.rows?.[0]?.fields);
+    r = await drill(adminCookie, 'kind=emails-pending');
+    check('emails pending: 0 (nothing is waiting)', r.body.total === 0, r.body);
+    r = await drill(adminCookie, `kind=emails-all&campaignId=${A.campaign.id}`);
+    check('all emails of the campaign: 4', r.body.total === 4, r.body);
+    r = await drill(adminCookie, `kind=emails-sent&campaignId=${A.campaign.id}&batchId=${A.batch.id}`);
+    check('…of one send (batch): 2', r.body.total === 2, r.body);
+    r = await drill(adminCookie, `kind=emails-sent&campaignId=${A.campaign.id}&engagement=unopened`);
+    check('sent but not opened by a person: only Bob (scanner hit does not count)', r.body.total === 1 && titles(r)[0]!.includes('bob@'), titles(r));
+    r = await drill(adminCookie, `kind=emails-all&engagement=opened`);
+    check('opened emails: 1 (Alice)', r.body.total === 1 && titles(r)[0]!.includes('alice@'), titles(r));
+    r = await drill(adminCookie, `kind=emails-all&engagement=clicked`);
+    check('clicked emails: 1 (Alice)', r.body.total === 1, r.body);
+    r = await drill(adminCookie, `kind=emails-sent&since=${encodeURIComponent(hoursAgo(1.5).toISOString())}`);
+    check('a window cuts by the send time (only Alice, sent 1 h ago)', r.body.total === 1 && titles(r)[0]!.includes('alice@'), titles(r));
+    r = await drill(adminCookie, 'kind=emails-sent&q=bob');
+    check('search narrows (bob)', r.body.total === 1, r.body);
+    r = await drill(adminCookie, 'kind=emails-sent&pageSize=1&page=2');
+    check('paging: page 2 of 1 per page has 1 row and total 2', r.body.rows.length === 1 && r.body.total === 2 && r.body.page === 2, { rows: r.body?.rows?.length, total: r.body?.total });
+
+    console.log('-- opens, clicks, bounces, replies --');
+    r = await drill(adminCookie, `kind=unique-opens&campaignId=${A.campaign.id}`);
+    check('people who opened: 1 (Alice, twice)', r.body.total === 1 && hasField(r, 'Times opened', /^2$/), r.body?.rows?.[0]?.fields);
+    r = await drill(adminCookie, `kind=unique-opens&campaignId=${A.campaign.id}&min=2`);
+    check('opened more than once: 1', r.body.total === 1, r.body);
+    r = await drill(adminCookie, `kind=unique-opens&campaignId=${A.campaign.id}&min=3`);
+    check('opened 3+ times: 0', r.body.total === 0, r.body);
+    // Windows in hand-written SQL must be exact whatever time zone the database runs in (the laptop's is IST:
+    // a bare Date shifted every window by 5½ hours). The open was 30 minutes ago, so a window that began an hour ago holds it.
+    r = await drill(adminCookie, `kind=unique-opens&campaignId=${A.campaign.id}&since=${encodeURIComponent(hoursAgo(1).toISOString())}`);
+    check('people who opened, window starting 1 h ago: 1 (no time-zone shift)', r.body.total === 1, r.body);
+    r = await drill(adminCookie, `kind=unique-opens&campaignId=${A.campaign.id}&since=${encodeURIComponent(hoursAgo(0.2).toISOString())}`);
+    check('…and a window starting 12 minutes ago: 0', r.body.total === 0, r.body);
+    r = await drill(adminCookie, `kind=ledger&scope=org&only=sent&since=${encodeURIComponent(hoursAgo(2.5).toISOString())}`);
+    check('ledger, window starting 2.5 h ago: all 4 sent (no time-zone shift)', r.body.total === 4, r.body?.total);
+    r = await drill(adminCookie, `kind=ledger-replies&scope=org&since=${encodeURIComponent(hoursAgo(1).toISOString())}`);
+    check('ledger replies, window starting 1 h ago: 1 (no time-zone shift)', r.body.total === 1, r.body?.total);
+    r = await drill(adminCookie, `kind=opens&campaignId=${A.campaign.id}`);
+    check('every open: 2 (scanner left out)', r.body.total === 2, r.body);
+    r = await drill(adminCookie, `kind=unique-clicks&campaignId=${A.campaign.id}`);
+    check('people who clicked: 1 with the link', r.body.total === 1 && hasField(r, 'Links clicked', /example\.com\/apply/), r.body?.rows?.[0]?.fields);
+    r = await drill(adminCookie, `kind=suppressions&view=bounced&campaignId=${A.campaign.id}`);
+    check('bounced: 1 with the reason', r.body.total === 1 && hasField(r, 'Plain-English reason', /exist/i), r.body?.rows?.[0]?.fields);
+    r = await drill(adminCookie, `kind=replies&campaignId=${A.campaign.id}`);
+    check('replies to the campaign: 1 with the text', r.body.total === 1 && /interested/.test(r.body.rows[0]?.body?.text ?? ''), r.body?.rows?.[0]);
+    r = await drill(adminCookie, `kind=conversations&campaignId=${A.campaign.id}`);
+    check('conversations of the campaign: 1', r.body.total === 1, r.body);
+    r = await drill(adminCookie, `kind=conversations&campaignId=${A.campaign.id}&engagement=replied`);
+    check('…with a person’s reply: 1', r.body.total === 1, r.body);
+
+    console.log('-- Recruiter Bulk Send --');
+    r = await drill(adminCookie, `kind=recruiter-recipients&blastId=${blast.id}&view=sent`);
+    check('recruiters sent: 2', r.body.total === 2, r.body);
+    r = await drill(adminCookie, `kind=recruiter-recipients&blastId=${blast.id}&view=replied`);
+    check('recruiters who replied: 1 (Rita)', r.body.total === 1 && titles(r)[0]!.includes('Rita'), titles(r));
+    r = await drill(adminCookie, `kind=recruiter-recipients&blastId=${blast.id}&view=opened`);
+    check('recruiters who opened: 1', r.body.total === 1, r.body);
+    r = await drill(adminCookie, `kind=recruiter-recipients&blastId=${blast.id}&view=problems`);
+    check('skipped/failed/bounced: 1 with the reason', r.body.total === 1 && hasField(r, 'Skipped / failed because', /3 days ago/), r.body?.rows?.[0]?.fields);
+    r = await drill(adminCookie, `kind=recruiter-messages&blastId=${blast.id}`);
+    check('messages sent: 1 with the recruiters in it', r.body.total === 1 && hasField(r, 'Recruiters', /Rita/), r.body?.rows?.[0]?.fields);
+
+    console.log('-- mailbox sends --');
+    r = await drill(adminCookie, `kind=mailbox-sends&accountId=${A.account.id}`);
+    check('mailbox, last 24 h: 2 emails (admin)', r.status === 200 && r.body.total === 2, r.body);
+    r = await drill(opCookie, `kind=mailbox-sends&accountId=${A.account.id}`);
+    check('another workspace’s mailbox: refused for an operator', r.status === 403, r.body);
+
+    console.log('-- isolation --');
+    r = await drill(opCookie, 'kind=emails-sent');
+    check('operator B sees only workspace B (1: zed)', r.status === 200 && r.body.total === 1 && titles(r)[0]!.includes('zed@'), titles(r));
+    r = await drill(opCookie, `kind=emails-sent&campaignId=${A.campaign.id}`);
+    check('…and not workspace A’s campaign even by id (0)', r.body.total === 0, r.body);
+    r = await drill(opCookie, `kind=recruiter-recipients&blastId=${blast.id}`);
+    check('…nor A’s Recruiter send (404)', r.status === 404, r.body);
+    r = await drill(opCookie, 'kind=emails-sent&scope=org');
+    check('operator cannot ask for the whole organization (403)', r.status === 403, r.body);
+    for (const kind of ['users', 'workspaces', 'audit-actions', 'ledger']) {
+      r = await drill(opCookie, `kind=${kind}`);
+      check(`operator cannot open the organization list "${kind}" (403)`, r.status === 403, r.body);
+    }
+    r = await drill(adminCookie, 'kind=emails-sent&scope=org');
+    check('super admin, whole organization: 3 emails sent (A 2 + B 1)', r.status === 200 && r.body.total === 3, r.body);
+    r = await drill(adminCookie, 'kind=ledger&scope=org&only=sent');
+    // 2 campaign emails (A) + 1 (B) + the Recruiter send's 1 message
+    check('ledger (org): 4 sent (3 campaign emails + 1 Recruiter message)', r.status === 200 && r.body.total === 4, r.body?.total);
+    r = await drill(adminCookie, 'kind=users&scope=org');
+    check('users (org): 2', r.status === 200 && r.body.total === 2, r.body);
+    r = await drill(adminCookie, 'kind=workspaces&scope=org');
+    check('workspaces (org): 2', r.status === 200 && r.body.total === 2, r.body);
+
+    console.log('-- csv --');
+    r = await call('/api/drill?kind=emails-sent&format=csv', adminCookie);
+    check('csv: text/csv with a header row, one line per email', r.status === 200 && r.type.includes('text/csv') && r.text.split('\n').length >= 3 && /Item,Details,Status,When/.test(r.text), r.text.slice(0, 200));
+
+    console.log('-- pages --');
+    for (const p of ['/dashboard', '/admin/organization?days=30', '/performance', '/reports', '/deliverability', '/documents/analytics', '/mailbox-usage', '/quick-send', `/campaigns/${A.campaign.id}`, `/recruiter-send/${blast.id}`, '/admin/organization']) {
+      const page = await call(p, adminCookie);
+      check(`${p} renders (200)`, page.status === 200, page.status);
+    }
+    for (const p of [`/api/recruiter-blasts/${blast.id}`, `/api/campaigns/${A.campaign.id}/analytics`]) {
+      const apiRes = await call(p, adminCookie);
+      check(`${p} answers (200)`, apiRes.status === 200, apiRes.body ?? apiRes.text.slice(0, 200));
+    }
+    const dash = await call('/dashboard', adminCookie);
+    check('dashboard numbers are clickable (role=button with a hint)', (dash.text.match(/role="button"/g) ?? []).length >= 8 && dash.text.includes('Click to see the details'), (dash.text.match(/role="button"/g) ?? []).length);
+    const orgPage = await call('/admin/organization?days=30', adminCookie);
+    check('organization page numbers are clickable', (orgPage.text.match(/role="button"/g) ?? []).length >= 12, (orgPage.text.match(/role="button"/g) ?? []).length);
+
+    if (process.env.DRILL_UI) {
+      console.log('-- in a real browser (headless Chrome) --');
+      await uiChecks(adminCookie, { campaignId: A.campaign.id, blastId: blast.id });
+    }
+  } finally {
+    console.log('\n-- cleanup --');
+    await cleanupOrg(org.id);
+    await prisma.$disconnect();
+  }
+
+  console.log(`\n=== ${pass} passed, ${fail} failed ===`);
+  process.exit(fail ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

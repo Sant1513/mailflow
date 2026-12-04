@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
+import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/stats';
 
 /**
@@ -26,6 +27,12 @@ export interface LedgerFilter {
   sources?: LedgerSource[];
   status?: 'SENT' | 'FAILED' | 'ALL';
   borrowedOnly?: boolean;
+  /** Only emails sent from the launcher's own mailbox (the opposite of borrowedOnly). */
+  ownOnly?: boolean;
+  /** Only emails sent from these people's mailboxes ("their mailbox was used"). */
+  ownerIds?: string[];
+  /** Only one campaign / Quick Send / Recruiter send / conversation. */
+  refId?: string;
 }
 
 const QUICK = [QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL];
@@ -40,6 +47,12 @@ function ledgerSql(f: LedgerFilter): Prisma.Sql {
   if (f.status === 'SENT') conds.push(Prisma.sql`l.sent = 1`);
   if (f.status === 'FAILED') conds.push(Prisma.sql`l.failed = 1`);
   if (f.borrowedOnly) conds.push(Prisma.sql`l.borrowed`);
+  if (f.ownOnly) conds.push(Prisma.sql`NOT l.borrowed`);
+  if (f.ownerIds?.length) conds.push(Prisma.sql`l.owner_id = ANY(${f.ownerIds}::text[])`);
+  if (f.refId) conds.push(Prisma.sql`l.ref_id = ${f.refId}`);
+  // The window, as the UTC wall-clock our columns hold (see utcTimestamp: a bare Date shifts by the database's zone).
+  const from = utcTimestamp(f.from);
+  const to = utcTimestamp(f.to);
   return Prisma.sql`
     WITH raw AS (
       SELECT CASE WHEN c."description" = ANY(${QUICK}::text[]) THEN 'QUICK_SEND' ELSE 'CAMPAIGN' END AS source,
@@ -47,27 +60,28 @@ function ledgerSql(f: LedgerFilter): Prisma.Sql {
              j."emailProviderAccountId" AS account_id,
              1 + COALESCE(array_length(j."ccEmails", 1), 0) + COALESCE(array_length(j."bccEmails", 1), 0) AS people,
              CASE WHEN j."status" = 'SENT' THEN 1 ELSE 0 END AS sent, CASE WHEN j."status" = 'FAILED' THEN 1 ELSE 0 END AS failed,
-             c."id" AS ref_id, c."name" AS ref_name
+             c."id" AS ref_id, c."name" AS ref_name,
+             j."id" AS item_id, j."subject" AS subject, j."toEmail" AS to_email
       FROM "EmailJob" j JOIN "Campaign" c ON c."id" = j."campaignId"
       WHERE c."organizationId" = ${f.organizationId} AND j."status" IN ('SENT', 'FAILED')
-        AND COALESCE(j."sentAt", j."lastAttemptAt") >= ${f.from} AND COALESCE(j."sentAt", j."lastAttemptAt") < ${f.to}
+        AND COALESCE(j."sentAt", j."lastAttemptAt") >= ${from} AND COALESCE(j."sentAt", j."lastAttemptAt") < ${to}
       UNION ALL
       SELECT 'RECRUITER', g."sentAt", b."workspaceId", b."createdById", g."accountId",
              g."recipientCount" + CASE WHEN b."mode" = 'BCC' THEN 1 ELSE 0 END + COALESCE(array_length(b."ccAddresses", 1), 0),
              CASE WHEN g."status" = 'SENT' THEN 1 ELSE 0 END, CASE WHEN g."status" = 'FAILED' THEN 1 ELSE 0 END,
-             b."id", b."name"
+             b."id", b."name", g."id", b."subject", b."toAddress"
       FROM "RecruiterBlastGroup" g JOIN "RecruiterBlast" b ON b."id" = g."blastId"
       WHERE b."organizationId" = ${f.organizationId} AND g."status" IN ('SENT', 'FAILED') AND g."recipientCount" > 0
-        AND g."sentAt" >= ${f.from} AND g."sentAt" < ${f.to}
+        AND g."sentAt" >= ${from} AND g."sentAt" < ${to}
       UNION ALL
       SELECT 'INBOX_REPLY', m."sentAt", cv."workspaceId", a."userId", a."id",
              1 + COALESCE(array_length(m."cc", 1), 0) + COALESCE(array_length(m."bcc", 1), 0),
-             1, 0, cv."id", cv."subject"
+             1, 0, cv."id", cv."subject", m."id", m."subject", m."recipientEmail"
       FROM "ConversationMessage" m
       JOIN "Conversation" cv ON cv."id" = m."conversationId"
       LEFT JOIN "EmailProviderAccount" a ON a."id" = cv."emailProviderAccountId"
       WHERE cv."organizationId" = ${f.organizationId} AND m."direction" = 'OUTBOUND' AND m."status" = 'SENT'
-        AND m."sentAt" >= ${f.from} AND m."sentAt" < ${f.to}
+        AND m."sentAt" >= ${from} AND m."sentAt" < ${to}
         -- campaign emails are also stored in their conversation; count them once, as campaign emails
         AND NOT EXISTS (SELECT 1 FROM "EmailJob" ej WHERE ej."gmailMessageId" = m."gmailMessageId")
     ),
@@ -81,6 +95,120 @@ function ledgerSql(f: LedgerFilter): Prisma.Sql {
 
 const n = (v: unknown) => Number(v ?? 0);
 
+/** The conditions that pick the human replies the ledger counts (also used to list them). */
+function replyCondsSql(f: LedgerFilter): Prisma.Sql[] {
+  const replyConds: Prisma.Sql[] = [Prisma.sql`cv."organizationId" = ${f.organizationId}`, Prisma.sql`m."direction" = 'INBOUND'`, Prisma.sql`m."classification" = 'HUMAN_REPLY'`, Prisma.sql`m."receivedAt" >= ${utcTimestamp(f.from)}`, Prisma.sql`m."receivedAt" < ${utcTimestamp(f.to)}`];
+  if (f.workspaceIds?.length) replyConds.push(Prisma.sql`cv."workspaceId" = ANY(${f.workspaceIds}::text[])`);
+  if (f.userIds?.length) replyConds.push(Prisma.sql`cv."ownerId" = ANY(${f.userIds}::text[])`);
+  if (f.accountIds?.length) replyConds.push(Prisma.sql`cv."emailProviderAccountId" = ANY(${f.accountIds}::text[])`);
+  // Replies follow the type and "someone else's mailbox" filters too: recruiter replies live in
+  // conversations tied to a recruiter send; "borrowed" means the mailbox isn't the owner's own.
+  if (f.sources?.length) {
+    const recruiter = f.sources.includes('RECRUITER');
+    const other = f.sources.some((s) => s !== 'RECRUITER');
+    if (recruiter && !other) replyConds.push(Prisma.sql`cv."recruiterBlastId" IS NOT NULL`);
+    if (other && !recruiter) replyConds.push(Prisma.sql`cv."recruiterBlastId" IS NULL`);
+  }
+  if (f.borrowedOnly) {
+    replyConds.push(Prisma.sql`EXISTS (SELECT 1 FROM "EmailProviderAccount" ra WHERE ra."id" = cv."emailProviderAccountId" AND ra."userId" IS DISTINCT FROM cv."ownerId")`);
+  }
+  if (f.status === 'FAILED') replyConds.push(Prisma.sql`FALSE`);
+  return replyConds;
+}
+
+/** Ids of the human replies behind the ledger's "Replies received" number, newest first. */
+export async function ledgerReplyIds(f: LedgerFilter, skip: number, take: number): Promise<{ total: number; ids: string[] }> {
+  const where = Prisma.join(replyCondsSql(f), ' AND ');
+  const [count, rows] = await Promise.all([
+    prisma.$queryRaw<any[]>`SELECT COUNT(*) n FROM "ConversationMessage" m JOIN "Conversation" cv ON cv."id" = m."conversationId" WHERE ${where}`,
+    prisma.$queryRaw<any[]>`SELECT m."id" FROM "ConversationMessage" m JOIN "Conversation" cv ON cv."id" = m."conversationId" WHERE ${where} ORDER BY m."receivedAt" DESC LIMIT ${take} OFFSET ${skip}`,
+  ]);
+  return { total: n(count[0]?.n), ids: rows.map((r) => r.id as string) };
+}
+
+export interface LedgerRow {
+  source: LedgerSource;
+  at: Date | null;
+  workspaceId: string | null;
+  launchedBy: string | null;
+  accountId: string | null;
+  ownerId: string | null;
+  people: number;
+  sent: boolean;
+  failed: boolean;
+  borrowed: boolean;
+  refId: string;
+  refName: string | null;
+  itemId: string;
+  subject: string | null;
+  toEmail: string | null;
+}
+
+/** The individual emails behind the ledger's numbers (one row per email / Recruiter message), newest first. */
+export async function ledgerRows(f: LedgerFilter, skip: number, take: number, q?: string): Promise<{ total: number; rows: LedgerRow[] }> {
+  const L = ledgerSql(f);
+  const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
+  const search = like ? Prisma.sql`WHERE (f.to_email ILIKE ${like} OR f.subject ILIKE ${like} OR f.ref_name ILIKE ${like})` : Prisma.empty;
+  const [count, rows] = await Promise.all([
+    prisma.$queryRaw<any[]>`${L} SELECT COUNT(*) n FROM f ${search}`,
+    prisma.$queryRaw<any[]>`${L} SELECT f.* FROM f ${search} ORDER BY f.at DESC NULLS LAST, f.item_id LIMIT ${take} OFFSET ${skip}`,
+  ]);
+  return {
+    total: n(count[0]?.n),
+    rows: rows.map((r) => ({
+      source: r.source as LedgerSource,
+      at: r.at ? new Date(r.at) : null,
+      workspaceId: r.ws ?? null,
+      launchedBy: r.launched_by ?? null,
+      accountId: r.account_id ?? null,
+      ownerId: r.owner_id ?? null,
+      people: n(r.people),
+      sent: n(r.sent) === 1,
+      failed: n(r.failed) === 1,
+      borrowed: !!r.borrowed,
+      refId: r.ref_id as string,
+      refName: r.ref_name ?? null,
+      itemId: r.item_id as string,
+      subject: r.subject ?? null,
+      toEmail: r.to_email ?? null,
+    })),
+  };
+}
+
+/** Reads the ledger's filters from a query string (days or from/to IST dates; workspace, user, mailbox, type, status, borrowed, own…). */
+export function parseLedgerFilters(q: URLSearchParams, organizationId: string, now = new Date()): LedgerFilter {
+  const list = (v: string | null) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 50) : undefined);
+  const istDay = (d: string) => new Date(`${d}T00:00:00+05:30`);
+  const fromQ = q.get('from');
+  const toQ = q.get('to');
+  let from: Date;
+  let to: Date;
+  if (fromQ && toQ && /^\d{4}-\d{2}-\d{2}$/.test(fromQ) && /^\d{4}-\d{2}-\d{2}$/.test(toQ)) {
+    from = istDay(fromQ);
+    to = new Date(istDay(toQ).getTime() + 864e5);
+  } else {
+    const days = [7, 30, 90, 365].includes(Number(q.get('days'))) ? Number(q.get('days')) : 30;
+    to = now;
+    from = new Date(to.getTime() - days * 864e5);
+  }
+  const types = list(q.get('type'))?.filter((t): t is LedgerSource => (LEDGER_SOURCES as string[]).includes(t));
+  const status = q.get('status') === 'SENT' || q.get('status') === 'FAILED' ? (q.get('status') as 'SENT' | 'FAILED') : 'ALL';
+  return {
+    organizationId,
+    from,
+    to,
+    workspaceIds: list(q.get('workspace')),
+    userIds: list(q.get('user')),
+    accountIds: list(q.get('mailbox')),
+    sources: types,
+    status,
+    borrowedOnly: q.get('borrowed') === '1',
+    ownOnly: q.get('own') === '1',
+    ownerIds: list(q.get('owner')),
+    refId: q.get('ref') || undefined,
+  };
+}
+
 export interface LedgerReport {
   totals: { emails: number; people: number; failed: number; borrowed: number; senders: number; mailboxes: number; replies: number; replyRate: number | null };
   bySource: { source: LedgerSource; emails: number; people: number; failed: number; borrowed: number }[];
@@ -91,7 +219,7 @@ export interface LedgerReport {
     fromOwnMailbox: number; fromOthersMailboxes: number; othersUsedTheirMailbox: number; replies: number; lastAt: string | null;
   }[];
   byMailbox: { accountId: string; emailAddress: string; ownerName: string | null; emails: number; people: number; byOwner: number; byOthers: number; senders: { userId: string; name: string; emails: number }[] }[];
-  borrowedPairs: { launchedBy: string; launchedByName: string; owner: string; ownerName: string; mailbox: string; emails: number; people: number }[];
+  borrowedPairs: { launchedBy: string; launchedByName: string; owner: string; ownerName: string; mailbox: string; accountId: string; emails: number; people: number }[];
   sends: { source: LedgerSource; refId: string; name: string; launchedBy: string; launchedByName: string; workspace: string | null; mailboxes: string[]; emails: number; people: number; failed: number; replies: number; firstAt: string; lastAt: string; borrowed: boolean }[];
 }
 
@@ -135,22 +263,7 @@ export async function ledgerReport(f: LedgerFilter): Promise<LedgerReport> {
   const nameOf = (id: string | null) => (id ? userById.get(id)?.name || userById.get(id)?.email || 'Unknown user' : 'Unknown');
 
   // Replies (human) in the window: per conversation owner, per recruiter send, per campaign.
-  const replyConds: Prisma.Sql[] = [Prisma.sql`cv."organizationId" = ${f.organizationId}`, Prisma.sql`m."direction" = 'INBOUND'`, Prisma.sql`m."classification" = 'HUMAN_REPLY'`, Prisma.sql`m."receivedAt" >= ${f.from}`, Prisma.sql`m."receivedAt" < ${f.to}`];
-  if (f.workspaceIds?.length) replyConds.push(Prisma.sql`cv."workspaceId" = ANY(${f.workspaceIds}::text[])`);
-  if (f.userIds?.length) replyConds.push(Prisma.sql`cv."ownerId" = ANY(${f.userIds}::text[])`);
-  if (f.accountIds?.length) replyConds.push(Prisma.sql`cv."emailProviderAccountId" = ANY(${f.accountIds}::text[])`);
-  // Replies follow the type and "someone else's mailbox" filters too: recruiter replies live in
-  // conversations tied to a recruiter send; "borrowed" means the mailbox isn't the owner's own.
-  if (f.sources?.length) {
-    const recruiter = f.sources.includes('RECRUITER');
-    const other = f.sources.some((s) => s !== 'RECRUITER');
-    if (recruiter && !other) replyConds.push(Prisma.sql`cv."recruiterBlastId" IS NOT NULL`);
-    if (other && !recruiter) replyConds.push(Prisma.sql`cv."recruiterBlastId" IS NULL`);
-  }
-  if (f.borrowedOnly) {
-    replyConds.push(Prisma.sql`EXISTS (SELECT 1 FROM "EmailProviderAccount" ra WHERE ra."id" = cv."emailProviderAccountId" AND ra."userId" IS DISTINCT FROM cv."ownerId")`);
-  }
-  if (f.status === 'FAILED') replyConds.push(Prisma.sql`FALSE`);
+  const replyConds = replyCondsSql(f);
   const repliesByOwner = await prisma.$queryRaw<any[]>`
     SELECT cv."ownerId" owner, COUNT(*) replies FROM "ConversationMessage" m JOIN "Conversation" cv ON cv."id" = m."conversationId"
     WHERE ${Prisma.join(replyConds, ' AND ')} GROUP BY 1`;
@@ -219,7 +332,7 @@ export async function ledgerReport(f: LedgerFilter): Promise<LedgerReport> {
     byDay: byDay.map((r) => ({ day: r.day as string, source: r.source as LedgerSource, emails: n(r.emails) })),
     byUser: [...perUser.values()].sort((a, b) => b.emails - a.emails || b.othersUsedTheirMailbox - a.othersUsedTheirMailbox),
     byMailbox: [...perMailbox.values()].map((m) => ({ ...m, senders: m.senders.sort((a, b) => b.emails - a.emails) })).sort((a, b) => b.emails - a.emails),
-    borrowedPairs: pairs.map((r) => ({ launchedBy: r.launched_by, launchedByName: nameOf(r.launched_by), owner: r.owner_id, ownerName: nameOf(r.owner_id), mailbox: accountById.get(r.account_id)?.emailAddress ?? '', emails: n(r.emails), people: n(r.people) })),
+    borrowedPairs: pairs.map((r) => ({ launchedBy: r.launched_by, launchedByName: nameOf(r.launched_by), owner: r.owner_id, ownerName: nameOf(r.owner_id), mailbox: accountById.get(r.account_id)?.emailAddress ?? '', accountId: r.account_id, emails: n(r.emails), people: n(r.people) })),
     sends: sends.map((r) => ({
       source: r.source as LedgerSource, refId: r.ref_id, name: r.ref_name ?? '(untitled)', launchedBy: r.launched_by, launchedByName: nameOf(r.launched_by),
       workspace: wsById.get(r.ws) ?? null, mailboxes: ((r.accounts ?? []) as string[]).map((a) => accountById.get(a)?.emailAddress ?? '').filter(Boolean),

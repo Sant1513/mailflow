@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { LoadGate } from '@/components/loading/LoadingScreen';
+import { Drill, type DrillSpec } from '@/components/drill/Drill';
 
 interface AnalyticsData {
   totals: {
@@ -39,14 +40,15 @@ function fmt(iso: string | null): string {
   return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-function KpiTile({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="bg-card border border-border rounded-lg p-5 flex flex-col gap-1">
+function KpiTile({ label, value, sub, drill }: { label: string; value: string; sub?: string; drill?: DrillSpec }) {
+  const tile = (
+    <div className={`bg-card border border-border rounded-lg p-5 flex flex-col gap-1 ${drill ? 'h-full transition hover:border-foreground/30 hover:shadow-card' : ''}`}>
       <span className="text-xs text-muted-foreground uppercase tracking-wide">{label}</span>
       <span className="text-3xl font-bold text-foreground">{value}</span>
       {sub && <span className="text-xs text-muted-foreground">{sub}</span>}
     </div>
   );
+  return drill ? <Drill spec={drill} block>{tile}</Drill> : tile;
 }
 
 function TrendChart({ trend }: { trend: AnalyticsData['trend'] }) {
@@ -145,13 +147,14 @@ export default function SigningAnalyticsPage() {
         <>
           {/* KPI row */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-            <KpiTile label="Total Sent" value={String(data.totals.sent)} />
-            <KpiTile label="Viewed" value={String(data.totals.viewed)} />
-            <KpiTile label="Signed" value={String(data.totals.signed)} />
-            <KpiTile label="Sign Rate" value={`${data.signRate}%`} sub="of sent" />
+            <KpiTile label="Total Sent" value={String(data.totals.sent)} drill={{ kind: 'signing', title: 'Documents sent for signing', params: { view: 'all' } }} />
+            <KpiTile label="Viewed" value={String(data.totals.viewed)} drill={{ kind: 'signing', title: 'Documents opened but not signed yet', params: { view: 'viewed' } }} />
+            <KpiTile label="Signed" value={String(data.totals.signed)} drill={{ kind: 'signing', title: 'Signed documents', params: { view: 'signed' } }} />
+            <KpiTile label="Sign Rate" value={`${data.signRate}%`} sub="of sent" drill={{ kind: 'signing', title: 'Signed documents', params: { view: 'signed' } }} />
             <KpiTile
               label="Avg Time to Sign"
               value={avgDays !== null ? `${avgDays} days` : '—'}
+              drill={{ kind: 'signing', title: 'Signed documents', params: { view: 'signed' } }}
             />
           </div>
 

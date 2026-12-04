@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Avatar } from '@/components/ui/Avatar';
+import { Drill, type DrillSpec } from '@/components/drill/Drill';
 
 interface Row {
   id: string;
@@ -21,7 +22,7 @@ interface Data {
   mailboxes: Row[];
 }
 
-function Bar({ value, max, label }: { value: number; max: number; label: string }) {
+function Bar({ value, max, label, drill }: { value: number; max: number; label: string; drill?: DrillSpec }) {
   const share = Math.min(1, max ? value / max : 0);
   const tone = share >= 0.9 ? 'bg-red-500' : share >= 0.7 ? 'bg-amber-500' : 'bg-primary';
   return (
@@ -29,7 +30,7 @@ function Bar({ value, max, label }: { value: number; max: number; label: string 
       <div className="mb-0.5 flex justify-between text-[11px] text-muted-foreground">
         <span>{label}</span>
         <span>
-          {value.toLocaleString()} / {max.toLocaleString()}
+          {drill && value > 0 ? <Drill spec={drill}>{value.toLocaleString()}</Drill> : value.toLocaleString()} / {max.toLocaleString()}
         </span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={value} aria-valuemax={max} aria-label={label}>
@@ -74,6 +75,9 @@ export function MailboxUsage() {
   if (!data) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>;
   if (!data.mailboxes.length) return <p className="p-4 text-sm text-muted-foreground">No mailboxes connected yet.</p>;
 
+  // Every number opens the emails behind it (components/drill/Drill.tsx → /api/drill): the last 24 hours of this mailbox.
+  const md = (m: Row, view: string, title: string): DrillSpec => ({ kind: 'mailbox-sends', title: `${m.emailAddress} · ${title} · last 24 hours`, params: { accountId: m.id, view } });
+
   return (
     <div className="overflow-x-auto">
       {error && <p className="px-4 pt-3 text-xs text-muted-foreground">Couldn&apos;t refresh just now; showing the last numbers.</p>}
@@ -104,14 +108,14 @@ export function MailboxUsage() {
                 </div>
                 </div>
               </td>
-              <td className="px-4 py-3 text-right tabular-nums">{m.campaignEmails.toLocaleString('en-IN')}</td>
+              <td className="px-4 py-3 text-right tabular-nums">{m.campaignEmails > 0 ? <Drill spec={md(m, 'campaign', 'Campaign and Quick Send emails')}>{m.campaignEmails.toLocaleString('en-IN')}</Drill> : m.campaignEmails.toLocaleString('en-IN')}</td>
               <td className="px-4 py-3 text-right tabular-nums">
-                {m.recruiterMessages.toLocaleString('en-IN')} email{m.recruiterMessages === 1 ? '' : 's'}
-                <div className="text-xs text-muted-foreground">{m.recruiterRecipients.toLocaleString('en-IN')} recruiters</div>
+                {m.recruiterMessages > 0 ? <Drill spec={md(m, 'recruiter', 'Recruiter Bulk Send emails')}>{m.recruiterMessages.toLocaleString('en-IN')} email{m.recruiterMessages === 1 ? '' : 's'}</Drill> : <>{m.recruiterMessages.toLocaleString('en-IN')} emails</>}
+                <div className="text-xs text-muted-foreground">{m.recruiterRecipients > 0 ? <Drill spec={md(m, 'recruiter', 'Recruiter Bulk Send emails')}>{m.recruiterRecipients.toLocaleString('en-IN')} recruiters</Drill> : <>{m.recruiterRecipients.toLocaleString('en-IN')} recruiters</>}</div>
               </td>
               <td className="space-y-1.5 px-4 py-3">
-                <Bar label="Emails" value={m.messages} max={data.limits.messages} />
-                <Bar label="Different people" value={m.uniqueRecipients} max={data.limits.uniqueRecipients} />
+                <Bar label="Emails" value={m.messages} max={data.limits.messages} drill={md(m, 'all', 'All emails')} />
+                <Bar label="Different people" value={m.uniqueRecipients} max={data.limits.uniqueRecipients} drill={md(m, 'all', 'All emails')} />
               </td>
             </tr>
           ))}

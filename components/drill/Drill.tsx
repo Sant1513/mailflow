@@ -1,0 +1,273 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { motion } from 'framer-motion';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, Download, ExternalLink, Search, X } from 'lucide-react';
+import type { DrillResult, DrillRow } from '@/lib/analytics/drill';
+
+/**
+ * Click a number, see everything behind it. Wrap any number (or card) in <Drill spec={…}>: a click opens
+ * a panel that lists the rows the number counted — who, which campaign, what was sent, when, from which
+ * mailbox, what went wrong, the content — fetched from GET /api/drill with the same filters the number
+ * used (lib/analytics/drill.ts). Search, page through, expand a row for every detail, download as CSV.
+ */
+export interface DrillSpec {
+  /** Which list (see lib/analytics/drill.ts). */
+  kind: string;
+  /** Shown at the top of the panel, e.g. "Replies received · last 30 days". */
+  title: string;
+  /** Filters: since/until, campaignId, userId, view, scope=org, … (empty values are left out). */
+  params?: Record<string, string | number | boolean | null | undefined>;
+  /** A page that shows the same thing in full, linked from the panel. */
+  openHref?: string;
+}
+
+const TONE: Record<string, string> = { good: 'badge-success', warn: 'badge-warning', bad: 'badge-danger', info: 'badge-info', neutral: 'badge-neutral' };
+const fmt = (n: number) => n.toLocaleString('en-IN');
+
+function paramsString(spec: DrillSpec, extra: Record<string, string>): URLSearchParams {
+  const u = new URLSearchParams();
+  u.set('kind', spec.kind);
+  for (const [k, v] of Object.entries(spec.params ?? {})) if (v !== null && v !== undefined && v !== '' && v !== false) u.set(k, v === true ? '1' : String(v));
+  for (const [k, v] of Object.entries(extra)) if (v) u.set(k, v);
+  return u;
+}
+
+export function Drill({ spec, children, className = '', block = false }: { spec: DrillSpec; children: ReactNode; className?: string; block?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLElement | null>(null);
+  const Tag = block ? 'div' : 'span';
+  const show = (e?: { stopPropagation: () => void }) => {
+    e?.stopPropagation();
+    setOpen(true);
+  };
+  return (
+    <>
+      <Tag
+        ref={opener as never}
+        role="button"
+        tabIndex={0}
+        aria-haspopup="dialog"
+        title="Click to see the details"
+        onClick={show}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            show(e);
+          }
+        }}
+        className={`cursor-pointer ${block ? 'block h-full' : 'underline decoration-dotted decoration-1 underline-offset-[3px] hover:text-primary'} ${className}`}
+      >
+        {children}
+      </Tag>
+      {open && (
+        <DrillPanel
+          spec={spec}
+          onClose={() => {
+            setOpen(false);
+            opener.current?.focus();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => void }) {
+  const [page, setPage] = useState(1);
+  const [typed, setTyped] = useState('');
+  const [q, setQ] = useState('');
+  const [data, setData] = useState<DrillResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [openRows, setOpenRows] = useState<Set<string>>(new Set());
+  const [tries, setTries] = useState(0);
+  const closeBtn = useRef<HTMLButtonElement | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const specKey = JSON.stringify([spec.kind, spec.params]);
+
+  // Search waits for a pause in typing, then starts again from page 1.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQ(typed.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [typed]);
+
+  const query = useMemo(() => paramsString(spec, { q, page: String(page) }).toString(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [specKey, q, page]);
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    setLoading(true);
+    fetch(`/api/drill?${query}`, { cache: 'no-store', signal: ctl.signal })
+      .then(async (r) => {
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j?.error ?? `Could not load (${r.status})`);
+        return j as DrillResult;
+      })
+      .then((j) => {
+        setData(j);
+        setError(null);
+        setOpenRows(new Set());
+      })
+      .catch((e) => {
+        if (e?.name !== 'AbortError') setError(String(e?.message ?? e));
+      })
+      .finally(() => {
+        if (!ctl.signal.aborted) setLoading(false);
+      });
+    return () => ctl.abort();
+  }, [query, tries]);
+
+  // Esc closes; the page behind does not scroll while the panel is open.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current();
+    document.addEventListener('keydown', key);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeBtn.current?.focus();
+    return () => {
+      document.removeEventListener('keydown', key);
+      document.body.style.overflow = prev;
+    };
+  }, []);
+
+  const toggle = useCallback((id: string) => setOpenRows((s) => {
+    const n = new Set(s);
+    if (n.has(id)) n.delete(id);
+    else n.add(id);
+    return n;
+  }), []);
+
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  const from = data && data.total ? (page - 1) * data.pageSize + 1 : 0;
+  const to = data ? Math.min(data.total, page * data.pageSize) : 0;
+  const allOpen = !!data?.rows.length && data.rows.every((r) => openRows.has(r.id));
+  const csv = `/api/drill?${paramsString(spec, { q, format: 'csv' }).toString()}`;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[100]" role="dialog" aria-modal="true" aria-label={spec.title}>
+      <motion.div className="absolute inset-0 bg-black/45 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={onClose} />
+      <motion.aside
+        className="absolute inset-y-0 right-0 flex w-full max-w-[46rem] flex-col border-l border-border-subtle bg-card shadow-2xl"
+        initial={{ x: 48, opacity: 0 }}
+        animate={{ x: 0, opacity: 1 }}
+        transition={{ duration: 0.22, ease: 'easeOut' }}
+      >
+        <header className="border-b border-border-subtle px-5 py-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="font-heading text-lg font-bold leading-tight text-foreground">{spec.title}</h2>
+              <p className="mt-1 text-xs text-faint">{data ? data.description : 'Loading the details…'}</p>
+            </div>
+            <button ref={closeBtn} type="button" onClick={onClose} aria-label="Close" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-elevated hover:text-foreground">
+              <X size={16} />
+            </button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <label className="relative min-w-[12rem] flex-1">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+              <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search name, email, subject…" aria-label="Search" className="h-9 w-full rounded-full border border-border-subtle bg-muted pl-8 pr-3 text-sm" />
+            </label>
+            <button type="button" onClick={() => setOpenRows(allOpen ? new Set() : new Set(data?.rows.map((r) => r.id)))} disabled={!data?.rows.length} className="flex h-9 items-center gap-1.5 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40">
+              <ChevronsUpDown size={13} /> {allOpen ? 'Collapse all' : 'Expand all'}
+            </button>
+            <a href={csv} className={`flex h-9 items-center gap-1.5 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground hover:text-foreground ${data?.total ? '' : 'pointer-events-none opacity-40'}`}>
+              <Download size={13} /> CSV
+            </a>
+            {spec.openHref && (
+              <Link href={spec.openHref} onClick={onClose} className="flex h-9 items-center gap-1.5 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground hover:text-foreground">
+                <ExternalLink size={13} /> Open page
+              </Link>
+            )}
+          </div>
+        </header>
+
+        <div className={`min-h-0 flex-1 overflow-y-auto transition-opacity ${loading && data ? 'opacity-60' : ''}`}>
+          {error && (
+            <div className="p-5 text-sm">
+              <p className="text-destructive">{error}</p>
+              <button type="button" className="btn-secondary mt-3 !py-1 text-xs" onClick={() => setTries((t) => t + 1)}>Try again</button>
+            </div>
+          )}
+          {!error && !data && (
+            <ul className="divide-y divide-border-subtle" aria-busy="true">
+              {Array.from({ length: 6 }, (_, i) => (
+                <li key={i} className="space-y-2 px-5 py-4"><div className="h-4 w-1/2 animate-pulse rounded bg-muted" /><div className="h-3 w-3/4 animate-pulse rounded bg-muted" /></li>
+              ))}
+            </ul>
+          )}
+          {!error && data && data.rows.length === 0 && (
+            <p className="px-5 py-10 text-center text-sm text-muted-foreground">{q ? 'Nothing matches your search.' : 'Nothing was counted here.'}</p>
+          )}
+          {!error && data && data.rows.length > 0 && (
+            <ul className="divide-y divide-border-subtle">
+              {data.rows.map((r) => (
+                <Row key={r.id} row={r} open={openRows.has(r.id)} onToggle={() => toggle(r.id)} onNavigate={onClose} />
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <footer className="flex items-center justify-between gap-3 border-t border-border-subtle px-5 py-3 text-xs text-muted-foreground">
+          <span>{data ? (data.total ? `${fmt(from)}–${fmt(to)} of ${fmt(data.total)}` : '0 results') : ' '}</span>
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1 || loading} aria-label="Previous page" className="flex h-8 w-8 items-center justify-center rounded-full border border-border-subtle hover:bg-elevated disabled:opacity-40"><ChevronLeft size={15} /></button>
+            <span className="px-2">Page {fmt(page)} of {fmt(pages)}</span>
+            <button type="button" onClick={() => setPage((p) => Math.min(pages, p + 1))} disabled={page >= pages || loading} aria-label="Next page" className="flex h-8 w-8 items-center justify-center rounded-full border border-border-subtle hover:bg-elevated disabled:opacity-40"><ChevronRight size={15} /></button>
+          </div>
+        </footer>
+      </motion.aside>
+    </div>,
+    document.body,
+  );
+}
+
+function Row({ row, open, onToggle, onNavigate }: { row: DrillRow; open: boolean; onToggle: () => void; onNavigate: () => void }) {
+  return (
+    <li>
+      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-start gap-3 px-5 py-3 text-left hover:bg-elevated/60">
+        <ChevronDown size={15} className={`mt-1 shrink-0 text-faint transition-transform ${open ? '' : '-rotate-90'}`} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium text-foreground">{row.title}</span>
+          {row.subtitle && <span className="block truncate text-xs text-faint">{row.subtitle}</span>}
+        </span>
+        <span className="flex shrink-0 flex-col items-end gap-1">
+          {row.badge && <span className={`badge rounded-full ${TONE[row.badge.tone] ?? 'badge-neutral'}`}>{row.badge.text}</span>}
+          {row.at && <span className="whitespace-nowrap text-[11px] text-faint">{row.at}</span>}
+        </span>
+      </button>
+      {open && (
+        <div className="space-y-3 px-5 pb-4 pl-11">
+          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+            {row.fields.map((fl) => (
+              <div key={fl.label} className={fl.long ? 'sm:col-span-2' : ''}>
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-faint">{fl.label}</dt>
+                <dd className={`break-words text-foreground ${fl.long ? 'whitespace-pre-wrap' : ''}`}>
+                  {fl.href ? <Link href={fl.href} onClick={onNavigate} className="underline hover:text-primary">{fl.value}</Link> : fl.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {row.body && (
+            <div>
+              <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-faint">{row.body.label}</div>
+              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-muted p-3 font-sans text-sm text-foreground">{row.body.text}</pre>
+            </div>
+          )}
+          {row.href && (
+            <Link href={row.href} onClick={onNavigate} className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+              Open in MailFlow <ExternalLink size={12} />
+            </Link>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}

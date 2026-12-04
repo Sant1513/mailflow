@@ -30,6 +30,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { CountUp, EASE } from '@/components/motion/Motion';
+import { Drill, DrillPanel, type DrillSpec } from '@/components/drill/Drill';
 
 /** Icons by name, so server components can choose them (functions can't cross to the client). */
 const ICONS: Record<string, LucideIcon> = {
@@ -82,7 +83,7 @@ export function ChangePill({ pct, invert = false }: { pct: number | null; invert
 }
 
 /** The highlighted card: gradient, the period's sent count, its change and two shortcuts. */
-export function HeroCard({ label, value, pct, rows, actions }: { label: string; value: string; pct: number | null; rows: { label: string; value: string }[]; actions: { href: string; label: string; icon: IconName }[] }) {
+export function HeroCard({ label, value, valueDrill, pct, rows, actions }: { label: string; value: string; valueDrill?: DrillSpec; pct: number | null; rows: { label: string; value: string; drill?: DrillSpec }[]; actions: { href: string; label: string; icon: IconName }[] }) {
   return (
     <div className="relative h-full overflow-hidden rounded-[var(--radius-card)] bg-gradient-to-br from-accent-from to-accent-to p-5 text-white shadow-lift">
       {/* Soft light blobs, like the reference's glossy highlight card. */}
@@ -94,7 +95,7 @@ export function HeroCard({ label, value, pct, rows, actions }: { label: string; 
           <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/20 backdrop-blur"><Send size={15} /></span>
         </div>
         <div className="mt-2 font-heading text-4xl font-bold tracking-tight">
-          <CountUp value={value} />
+          {valueDrill ? <Drill spec={valueDrill} className="decoration-white/60 hover:text-white"><CountUp value={value} /></Drill> : <CountUp value={value} />}
         </div>
         <div className="mt-1 flex min-h-[20px] items-center gap-1.5 text-xs text-white/85">
           {pct === null ? <span>Nothing to compare with yet</span> : (
@@ -109,7 +110,7 @@ export function HeroCard({ label, value, pct, rows, actions }: { label: string; 
           {rows.map((r) => (
             <div key={r.label} className="rounded-xl bg-white/15 px-3 py-2 backdrop-blur">
               <div className="text-[11px] text-white/80">{r.label}</div>
-              <div className="font-heading text-lg font-semibold"><CountUp value={r.value} /></div>
+              <div className="font-heading text-lg font-semibold">{r.drill ? <Drill spec={r.drill} className="decoration-white/60 hover:text-white"><CountUp value={r.value} /></Drill> : <CountUp value={r.value} />}</div>
             </div>
           ))}
         </div>
@@ -129,7 +130,7 @@ export function HeroCard({ label, value, pct, rows, actions }: { label: string; 
 }
 
 /** KPI card: icon chip, counted-up number, label, a short note and an optional change pill. */
-export function StatCard({ icon, label, value, note, pct, tone, href, invert }: { icon: IconName; label: string; value: string; note?: string; pct?: number | null; tone?: 'warn' | 'good'; href?: string; invert?: boolean }) {
+export function StatCard({ icon, label, value, note, pct, tone, href, invert, drill }: { icon: IconName; label: string; value: string; note?: string; pct?: number | null; tone?: 'warn' | 'good'; href?: string; invert?: boolean; drill?: DrillSpec }) {
   const Icon = ICONS[icon] ?? Mail;
   const body = (
     <div className="panel lift flex h-full flex-col p-4">
@@ -146,20 +147,23 @@ export function StatCard({ icon, label, value, note, pct, tone, href, invert }: 
       {note && <div className="mt-0.5 text-xs text-faint">{note}</div>}
     </div>
   );
+  // A number that can be opened shows everything behind it; the page it used to link to is offered inside the panel.
+  if (drill) return <Drill spec={{ ...drill, openHref: drill.openHref ?? href }} block>{body}</Drill>;
   return href ? <Link href={href} className="block h-full">{body}</Link> : body;
 }
 
 const fmtDay = (day: string) => new Date(`${day}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
 /** Rounded bars that grow from the baseline; the latest bar is highlighted. Weeks when the window is long. */
-export function BarTrend({ points, height = 220 }: { points: { day: string; value: number }[]; height?: number }) {
+export function BarTrend({ points, height = 220, drill }: { points: { day: string; value: number }[]; height?: number; drill?: DrillSpec }) {
+  const [picked, setPicked] = useState<DrillSpec | null>(null);
   const weekly = points.length > 14;
   const data = weekly
     ? Array.from({ length: Math.ceil(points.length / 7) }, (_, i) => {
         const chunk = points.slice(i * 7, i * 7 + 7);
-        return { label: `${fmtDay(chunk[0]!.day)}`, value: chunk.reduce((n, p) => n + p.value, 0) };
+        return { label: `${fmtDay(chunk[0]!.day)}`, value: chunk.reduce((n, p) => n + p.value, 0), from: chunk[0]!.day, to: chunk[chunk.length - 1]!.day };
       })
-    : points.map((p) => ({ label: new Date(`${p.day}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short' }), value: p.value }));
+    : points.map((p) => ({ label: new Date(`${p.day}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short' }), value: p.value, from: p.day, to: p.day }));
   const last = data.length - 1;
   const empty = data.every((d) => !d.value);
   return (
@@ -178,7 +182,19 @@ export function BarTrend({ points, height = 220 }: { points: { day: string; valu
             contentStyle={{ background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: 12, fontSize: 12, color: 'hsl(var(--foreground))', boxShadow: 'var(--shadow-card)' }}
             formatter={(v: number) => [v.toLocaleString('en-IN'), weekly ? 'Sent that week' : 'Sent']}
           />
-          <Bar dataKey="value" radius={[10, 10, 10, 10]} animationDuration={900} animationEasing="ease-out">
+          <Bar
+            dataKey="value"
+            radius={[10, 10, 10, 10]}
+            animationDuration={900}
+            animationEasing="ease-out"
+            cursor={drill ? 'pointer' : undefined}
+            onClick={drill ? (bar: { payload?: { from: string; to: string; label: string; value: number } }) => {
+              const p = bar?.payload;
+              if (!p || !p.value) return;
+              const when = p.from === p.to ? fmtDay(p.from) : `${fmtDay(p.from)} to ${fmtDay(p.to)}`;
+              setPicked({ ...drill, title: `${drill.title} · ${when}`, params: { ...drill.params, since: p.from, until: p.to } });
+            } : undefined}
+          >
             {data.map((_, i) => (
               <Cell key={i} fill={i === last ? 'url(#bar-hot)' : 'hsl(var(--primary) / 0.22)'} />
             ))}
@@ -191,12 +207,13 @@ export function BarTrend({ points, height = 220 }: { points: { day: string; valu
           </defs>
         </BarChart>
       </ResponsiveContainer>
+      {picked && <DrillPanel spec={picked} onClose={() => setPicked(null)} />}
     </div>
   );
 }
 
 /** Donut with the total counted up in the middle and a legend underneath. */
-export function Donut({ slices, centerLabel }: { slices: { label: string; value: number; color: string }[]; centerLabel: string }) {
+export function Donut({ slices, centerLabel }: { slices: { label: string; value: number; color: string; drill?: DrillSpec }[]; centerLabel: string }) {
   const total = slices.reduce((n, s) => n + s.value, 0);
   const data = total ? slices : [{ label: 'Nothing yet', value: 1, color: 'hsl(var(--muted))' }];
   return (
@@ -218,7 +235,7 @@ export function Donut({ slices, centerLabel }: { slices: { label: string; value:
         {slices.map((s) => (
           <li key={s.label} className="flex items-center justify-between gap-2">
             <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground"><span className="h-2 w-2 shrink-0 rounded-full" style={{ background: s.color }} /><span className="truncate">{s.label}</span></span>
-            <span className="font-semibold text-foreground">{s.value.toLocaleString('en-IN')}</span>
+            <span className="font-semibold text-foreground">{s.drill ? <Drill spec={s.drill}>{s.value.toLocaleString('en-IN')}</Drill> : s.value.toLocaleString('en-IN')}</span>
           </li>
         ))}
       </ul>

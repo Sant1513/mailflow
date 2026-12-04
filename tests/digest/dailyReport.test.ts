@@ -92,7 +92,7 @@ describe('daily report', () => {
         { userId: 'u1', name: 'Sender One', email: 's@x.com', workspace: 'WS', emails: 46, people: 6365, failed: 0, bySource: { ...zero, RECRUITER: 46 }, fromOwnMailbox: 0, fromOthersMailboxes: 46, othersUsedTheirMailbox: 0, replies: 2, lastAt: null, image: null },
         { userId: 'u2', name: 'Lender Two', email: 'l@x.com', workspace: 'WS2', emails: 0, people: 0, failed: 0, bySource: zero, fromOwnMailbox: 0, fromOthersMailboxes: 0, othersUsedTheirMailbox: 4, replies: 0, lastAt: null, image: null },
       ],
-      pairs: [{ launchedBy: 'u1', launchedByName: 'Sender One', owner: 'u2', ownerName: 'Lender Two', mailbox: 'l@x.com', emails: 4, people: 608 }],
+      pairs: [{ launchedBy: 'u1', launchedByName: 'Sender One', owner: 'u2', ownerName: 'Lender Two', mailbox: 'l@x.com', accountId: 'a2', emails: 4, people: 608 }],
       inbox: [{ userId: 'u1', name: 'Sender One', email: 's@x.com', image: null, received: 2, pending: 1, closed: 1, frtDay: 30, artDay: 45, frt30: 120, art30: 90 }],
       inboxTotal: { received: 2, pending: 1, closed: 1, frtDay: 30, artDay: 45, frt30: 120, art30: 90 },
     };

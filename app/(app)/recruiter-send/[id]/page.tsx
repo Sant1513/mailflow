@@ -16,6 +16,7 @@ import { RecruiterListPreview } from '@/components/recruiter-send/RecruiterListP
 import { RecentNotice, RecentReview, RecentWindow, type RecentSummary } from '@/components/recruiter-send/RecentReview';
 import { ExportMenu } from '@/components/ui/ExportMenu';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
+import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { estimateRemaining, formatCountdown, formatDuration, formatIst, formatIstSeconds, type EtaBasis } from '@/lib/recruiterSend/eta';
 
 type Mode = 'BCC' | 'INDIVIDUAL';
@@ -1103,15 +1104,20 @@ function Progress({ detail, page, onPage, eta }: { detail: Detail; page: number;
   // Open counts only where they name a recruiter: a BCC email is one message for many people.
   const showOpens = b.mode === 'INDIVIDUAL';
   const share = totalMessages ? sentMessages / totalMessages : 0;
+  // Every number opens the recruiters / emails it counted (components/drill/Drill.tsx → /api/drill).
+  const rd = (kind: string, title: string, view?: string): DrillSpec => ({ kind, title: `${b.name} · ${title}`, params: { blastId: b.id, view } });
+  const num = (n: number, spec: DrillSpec, text?: string) => (n > 0 ? <Drill spec={spec}>{text ?? n.toLocaleString()}</Drill> : (text ?? n.toLocaleString()));
+  const sentRecruiters = detail.counts.SENT ?? 0;
+  const problems = (detail.counts.SKIPPED ?? 0) + (detail.counts.FAILED ?? 0) + (detail.counts.BOUNCED ?? 0);
   return (
     <div className="space-y-4">
       <section className="rounded-lg border bg-card p-4">
         <div className={`grid grid-cols-2 gap-3 ${showOpens ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
-          <div><div className="text-xs text-muted-foreground">Recruiters sent</div><div className="text-xl font-semibold">{(detail.counts.SENT ?? 0).toLocaleString()} / {((detail.counts.total ?? 0) - (detail.counts.SKIPPED ?? 0)).toLocaleString()}</div></div>
-          <div><div className="text-xs text-muted-foreground">Emails sent</div><div className="text-xl font-semibold">{sentMessages} / {totalMessages}</div></div>
-          {showOpens && <div><div className="text-xs text-muted-foreground">Recruiters who opened</div><div className="text-xl font-semibold">{openedRecruiters}</div></div>}
-          <div><div className="text-xs text-muted-foreground">Replied</div><div className="text-xl font-semibold"><a className="hover:underline" href={`/inbox?filter=all&q=${encodeURIComponent(b.subject.trim())}`}>{detail.counts.REPLIED ?? 0}</a></div></div>
-          <div><div className="text-xs text-muted-foreground">Skipped / failed / bounced</div><div className="text-xl font-semibold">{(detail.counts.SKIPPED ?? 0) + (detail.counts.FAILED ?? 0) + (detail.counts.BOUNCED ?? 0)}{(detail.counts.BOUNCED ?? 0) > 0 && <span className="ml-1 text-xs font-normal text-muted-foreground">({detail.counts.BOUNCED} bounced)</span>}</div></div>
+          <div><div className="text-xs text-muted-foreground">Recruiters sent</div><div className="text-xl font-semibold">{num(sentRecruiters, rd('recruiter-recipients', 'Recruiters who were sent the email', 'sent'))} / {((detail.counts.total ?? 0) - (detail.counts.SKIPPED ?? 0)).toLocaleString()}</div></div>
+          <div><div className="text-xs text-muted-foreground">Emails sent</div><div className="text-xl font-semibold">{num(sentMessages, rd('recruiter-messages', 'Emails sent', 'sent'), String(sentMessages))} / {totalMessages}</div></div>
+          {showOpens && <div><div className="text-xs text-muted-foreground">Recruiters who opened</div><div className="text-xl font-semibold">{num(openedRecruiters, rd('recruiter-recipients', 'Recruiters who opened', 'opened'), String(openedRecruiters))}</div></div>}
+          <div><div className="text-xs text-muted-foreground">Replied</div><div className="text-xl font-semibold">{num(detail.counts.REPLIED ?? 0, { ...rd('recruiter-recipients', 'Recruiters who replied', 'replied'), openHref: `/inbox?filter=all&q=${encodeURIComponent(b.subject.trim())}` })}</div></div>
+          <div><div className="text-xs text-muted-foreground">Skipped / failed / bounced</div><div className="text-xl font-semibold">{num(problems, rd('recruiter-recipients', 'Skipped, failed or bounced', 'problems'), String(problems))}{(detail.counts.BOUNCED ?? 0) > 0 && <span className="ml-1 text-xs font-normal text-muted-foreground">(<Drill spec={rd('recruiter-recipients', 'Bounced recruiters', 'bounced')}>{detail.counts.BOUNCED} bounced</Drill>)</span>}</div></div>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={sentMessages} aria-valuemax={totalMessages} aria-label="Emails sent">
           <div className="h-full bg-primary" style={{ width: `${share * 100}%` }} />

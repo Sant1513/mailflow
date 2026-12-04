@@ -5,6 +5,7 @@ import { DateInput } from '@/components/ui/DateInput';
 import { istYmd } from '@/lib/dates/istRange';
 import Link from 'next/link';
 import { LoadGate } from '@/components/loading/LoadingScreen';
+import { Drill, type DrillSpec } from '@/components/drill/Drill';
 
 interface Kpis {
   total: number;
@@ -39,15 +40,16 @@ interface TrendPoint {
 interface Member { id: string; name: string; email: string; }
 interface Tag { id: string; name: string; }
 
-function KpiCard({ label, value, sub, tone }: { label: string; value: string | number; sub?: string; tone?: 'good' | 'warn' | 'neutral' }) {
+function KpiCard({ label, value, sub, tone, drill }: { label: string; value: string | number; sub?: string; tone?: 'good' | 'warn' | 'neutral'; drill?: DrillSpec }) {
   const color = tone === 'good' ? 'text-success' : tone === 'warn' ? 'text-warning' : 'text-foreground';
-  return (
-    <div className="rounded-lg border bg-card p-4">
+  const card = (
+    <div className={`rounded-lg border bg-card p-4 ${drill ? 'transition hover:border-foreground/30 hover:shadow-card' : ''}`}>
       <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{label}</div>
       <div className={`text-2xl font-bold tabular-nums ${color}`}>{value}</div>
       {sub && <div className="mt-0.5 text-xs text-faint">{sub}</div>}
     </div>
   );
+  return drill ? <Drill spec={drill} block>{card}</Drill> : card;
 }
 
 // Tiny sparkline bar chart
@@ -124,6 +126,13 @@ export default function PerformancePage() {
     setTrend(j.trend);
   }
 
+  // Every number opens the conversations it counted (components/drill/Drill.tsx → /api/drill), with the filters now on screen.
+  const pd = (view: string, title: string, extra: Record<string, string> = {}): DrillSpec => ({
+    kind: 'performance',
+    title: `${title} · ${from} to ${to}`,
+    params: { from, to, view, assigneeId, status, tag, ...extra },
+  });
+
   function setPreset(days: number) {
     const t = istYmd();
     const f = istYmd(new Date(Date.now() - days * 86_400_000));
@@ -199,19 +208,19 @@ export default function PerformancePage() {
       {/* KPI tiles */}
       {kpis && (
         <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          <KpiCard label="Total conversations" value={kpis.total} />
-          <KpiCard label="Open" value={kpis.openCount} tone={kpis.openCount > 0 ? 'warn' : 'good'} />
-          <KpiCard label="Resolved" value={kpis.resolvedCount} tone="good" sub={`${kpis.resolutionRate}% rate`} />
-          <KpiCard label="Unread" value={kpis.unreadCount} tone={kpis.unreadCount > 0 ? 'warn' : 'neutral'} />
-          <KpiCard label="Reply rate" value={`${kpis.replyRate}%`} tone={kpis.replyRate >= 80 ? 'good' : 'warn'} />
+          <KpiCard label="Total conversations" value={kpis.total} drill={pd('total', 'Total conversations')} />
+          <KpiCard label="Open" value={kpis.openCount} tone={kpis.openCount > 0 ? 'warn' : 'good'} drill={pd('open', 'Open conversations')} />
+          <KpiCard label="Resolved" value={kpis.resolvedCount} tone="good" sub={`${kpis.resolutionRate}% rate`} drill={pd('resolved', 'Resolved conversations')} />
+          <KpiCard label="Unread" value={kpis.unreadCount} tone={kpis.unreadCount > 0 ? 'warn' : 'neutral'} drill={pd('unread', 'Unread conversations')} />
+          <KpiCard label="Reply rate" value={`${kpis.replyRate}%`} tone={kpis.replyRate >= 80 ? 'good' : 'warn'} drill={pd('responded', 'Conversations that were replied to')} />
         </div>
       )}
 
       {kpis && (
         <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <KpiCard label="Avg first response (FRT)" value={kpis.frtFormatted} sub="Inbound → first reply" tone="neutral" />
-          <KpiCard label="Avg reply time (ART)" value={kpis.artFormatted} sub="Across all reply pairs" tone="neutral" />
-          <KpiCard label="Avg resolution time" value={kpis.resolutionFormatted} sub="Created → resolved" tone="neutral" />
+          <KpiCard label="Avg first response (FRT)" value={kpis.frtFormatted} sub="Inbound → first reply" tone="neutral" drill={pd('responded', 'Conversations behind the first-response time')} />
+          <KpiCard label="Avg reply time (ART)" value={kpis.artFormatted} sub="Across all reply pairs" tone="neutral" drill={pd('responded', 'Conversations behind the reply time')} />
+          <KpiCard label="Avg resolution time" value={kpis.resolutionFormatted} sub="Created → resolved" tone="neutral" drill={pd('resolved', 'Conversations behind the resolution time')} />
         </div>
       )}
 
@@ -244,16 +253,16 @@ export default function PerformancePage() {
                       <div className="font-medium">{a.name}</div>
                       <div className="text-xs text-muted-foreground">{a.email}</div>
                     </td>
-                    <td className="px-4 py-2 text-right tabular-nums">{a.total}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{a.responded}</td>
-                    <td className="px-4 py-2 text-right tabular-nums text-success">{a.resolvedCount}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{a.total ? <Drill spec={pd('total', `${a.name} · assigned`, { assigneeId: a.userId })}>{a.total}</Drill> : a.total}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{a.responded ? <Drill spec={pd('responded', `${a.name} · replied to`, { assigneeId: a.userId })}>{a.responded}</Drill> : a.responded}</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-success">{a.resolvedCount ? <Drill spec={pd('resolved', `${a.name} · resolved`, { assigneeId: a.userId })}>{a.resolvedCount}</Drill> : a.resolvedCount}</td>
                     <td className="px-4 py-2 text-right tabular-nums">
                       <span className={a.resolutionRate >= 70 ? 'text-success' : a.resolutionRate >= 40 ? 'text-warning' : 'text-destructive'}>
-                        {a.resolutionRate}%
+                        {a.resolvedCount ? <Drill spec={pd('resolved', `${a.name} · resolved`, { assigneeId: a.userId })}>{a.resolutionRate}%</Drill> : `${a.resolutionRate}%`}
                       </span>
                     </td>
-                    <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">{a.frtFormatted}</td>
-                    <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">{a.artFormatted}</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">{a.responded ? <Drill spec={pd('responded', `${a.name} · replied to`, { assigneeId: a.userId })}>{a.frtFormatted}</Drill> : a.frtFormatted}</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">{a.responded ? <Drill spec={pd('responded', `${a.name} · replied to`, { assigneeId: a.userId })}>{a.artFormatted}</Drill> : a.artFormatted}</td>
                   </tr>
                 ))}
               </tbody>

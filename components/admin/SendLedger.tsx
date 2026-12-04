@@ -8,6 +8,7 @@ import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Legend } fro
 import { ArrowDownUp, Check, ChevronDown, Download, Filter, Megaphone, MessageSquareReply, RotateCcw, Send, Shuffle, Users, Zap } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
 import { CountUp, Skeleton, Stagger, StaggerItem } from '@/components/motion/Motion';
+import { Drill, type DrillSpec } from '@/components/drill/Drill';
 
 /**
  * Super Admin → Organization → "Everything sent": every email from every workspace — campaigns,
@@ -35,7 +36,7 @@ interface Data {
     byDay: { day: string; source: Source; emails: number }[];
     byUser: { userId: string; name: string; email: string; workspace: string | null; emails: number; people: number; failed: number; bySource: Record<Source, number>; fromOwnMailbox: number; fromOthersMailboxes: number; othersUsedTheirMailbox: number; replies: number; lastAt: string | null }[];
     byMailbox: { accountId: string; emailAddress: string; ownerName: string | null; emails: number; people: number; byOwner: number; byOthers: number; senders: { userId: string; name: string; emails: number }[]; last24h: number | null; dailyLimit: number }[];
-    borrowedPairs: { launchedBy: string; launchedByName: string; owner: string; ownerName: string; mailbox: string; emails: number; people: number }[];
+    borrowedPairs: { launchedBy: string; launchedByName: string; owner: string; ownerName: string; mailbox: string; accountId: string; emails: number; people: number }[];
     sends: { source: Source; refId: string; name: string; launchedBy: string; launchedByName: string; workspace: string | null; mailboxes: string[]; emails: number; people: number; failed: number; replies: number; firstAt: string; lastAt: string; borrowed: boolean }[];
   };
 }
@@ -184,6 +185,10 @@ export function SendLedger() {
 
   const t = data?.report.totals;
   const periodLabel = filters.from && filters.to ? `${filters.from} → ${filters.to}` : `last ${filters.days || 30} days`;
+  // Every number opens the individual emails behind it (components/drill/Drill.tsx → /api/drill), with the filters now on screen.
+  const base = Object.fromEntries(new URLSearchParams(query)) as Record<string, string>;
+  const ld = (kind: string, title: string, over: Record<string, string | undefined> = {}): DrillSpec => ({ kind, title: `${title} · ${periodLabel}`, params: { ...base, scope: 'org', ...over } });
+  const num = (v: number, spec: DrillSpec) => (v > 0 ? <Drill spec={spec}>{fmt(v)}</Drill> : fmt(v));
 
   return (
     <section className="space-y-4">
@@ -239,19 +244,21 @@ export function SendLedger() {
           {/* Totals */}
           <Stagger key={query} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[
-              { label: 'Emails sent', value: fmt(t.emails), note: `${t.mailboxes} mailbox${t.mailboxes === 1 ? '' : 'es'}` },
-              { label: 'People reached', value: fmt(t.people), note: 'To + Cc + Bcc' },
-              { label: 'Failed', value: fmt(t.failed), warn: t.failed > 0 },
-              { label: "From others' mailboxes", value: fmt(t.borrowed), note: 'backup / teammates' },
-              { label: 'Replies received', value: fmt(t.replies), note: t.replyRate !== null ? `${t.replyRate}% of emails` : '' },
-              { label: 'People who sent', value: fmt(t.senders), note: 'launched something' },
+              { label: 'Emails sent', value: fmt(t.emails), note: `${t.mailboxes} mailbox${t.mailboxes === 1 ? '' : 'es'}`, noteDrill: ld('ledger-mailboxes', 'Mailboxes used'), drill: ld('ledger', 'Emails sent', { only: 'sent' }) },
+              { label: 'People reached', value: fmt(t.people), note: 'To + Cc + Bcc', drill: ld('ledger', 'People reached (one row per email)', { only: 'sent' }) },
+              { label: 'Failed', value: fmt(t.failed), warn: t.failed > 0, drill: ld('ledger', 'Failed emails', { only: 'failed' }) },
+              { label: "From others' mailboxes", value: fmt(t.borrowed), note: 'backup / teammates', drill: ld('ledger', "Emails from others' mailboxes", { only: 'sent', borrowed: '1' }) },
+              { label: 'Replies received', value: fmt(t.replies), note: t.replyRate !== null ? `${t.replyRate}% of emails` : '', drill: ld('ledger-replies', 'Replies received') },
+              { label: 'People who sent', value: fmt(t.senders), note: 'launched something', drill: ld('ledger-senders', 'People who sent') },
             ].map((s) => (
               <StaggerItem key={s.label}>
-                <div className="panel lift h-full p-4">
-                  <div className={`font-heading text-2xl font-bold ${s.warn ? 'text-warning' : 'text-foreground'}`}><CountUp value={s.value} /></div>
-                  <div className="mt-0.5 text-sm font-medium text-foreground">{s.label}</div>
-                  {s.note && <div className="text-xs text-faint">{s.note}</div>}
-                </div>
+                <Drill spec={s.drill} block>
+                  <div className="panel lift h-full p-4">
+                    <div className={`font-heading text-2xl font-bold ${s.warn ? 'text-warning' : 'text-foreground'}`}><CountUp value={s.value} /></div>
+                    <div className="mt-0.5 text-sm font-medium text-foreground">{s.label}</div>
+                    {s.note && <div className="text-xs text-faint">{s.noteDrill ? <Drill spec={s.noteDrill}>{s.note}</Drill> : s.note}</div>}
+                  </div>
+                </Drill>
               </StaggerItem>
             ))}
           </Stagger>
@@ -262,15 +269,16 @@ export function SendLedger() {
               const r = data.report.bySource.find((x) => x.source === s.key);
               const on = filters.type.includes(s.key);
               const Icon = s.icon;
+              const toggleType = () => set({ ltype: on ? filters.type.filter((x) => x !== s.key) : [...filters.type, s.key] });
               return (
-                <button key={s.key} type="button" onClick={() => set({ ltype: on ? filters.type.filter((x) => x !== s.key) : [...filters.type, s.key] })} className={`panel lift flex items-start gap-3 p-4 text-left ${on ? 'ring-2 ring-ink' : ''}`} title="Click to filter by this type">
+                <div key={s.key} role="button" tabIndex={0} onClick={toggleType} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleType(); } }} className={`panel lift flex cursor-pointer items-start gap-3 p-4 text-left ${on ? 'ring-2 ring-ink' : ''}`} title="Click the card to filter by this type; click a number to see the emails">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white" style={{ background: s.color }}><Icon size={18} /></span>
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold text-foreground">{s.label}</span>
-                    <span className="block text-xs text-muted-foreground">{fmt(r?.emails ?? 0)} emails · {fmt(r?.people ?? 0)} people</span>
-                    <span className="block text-[11px] text-faint">{fmt(r?.borrowed ?? 0)} from others&apos; mailboxes{r?.failed ? ` · ${fmt(r.failed)} failed` : ''}</span>
+                    <span className="block text-xs text-muted-foreground"><Drill spec={ld('ledger', `${s.label} sent`, { type: s.key, only: 'sent' })}>{fmt(r?.emails ?? 0)} emails</Drill> · <Drill spec={ld('ledger', `${s.label} · people reached`, { type: s.key, only: 'sent' })}>{fmt(r?.people ?? 0)} people</Drill></span>
+                    <span className="block text-[11px] text-faint"><Drill spec={ld('ledger', `${s.label} from others' mailboxes`, { type: s.key, only: 'sent', borrowed: '1' })}>{fmt(r?.borrowed ?? 0)} from others&apos; mailboxes</Drill>{r?.failed ? <> · <Drill spec={ld('ledger', `${s.label} failed`, { type: s.key, only: 'failed' })}>{fmt(r.failed)} failed</Drill></> : ''}</span>
                   </span>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -322,17 +330,17 @@ export function SendLedger() {
                           <span className="min-w-0"><span className="block font-medium text-foreground hover:underline">{u.name}</span><span className="block text-xs text-faint">{u.workspace ?? u.email}</span></span>
                         </button>
                       </td>
-                      <td className="px-3 py-2.5 text-right font-semibold text-foreground">{fmt(u.emails)}</td>
-                      <td className="px-3 py-2.5 text-right">{fmt(u.people)}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold text-foreground">{num(u.emails, ld('ledger', `${u.name} · emails sent`, { user: u.userId, only: 'sent' }))}</td>
+                      <td className="px-3 py-2.5 text-right">{num(u.people, ld('ledger', `${u.name} · people reached`, { user: u.userId, only: 'sent' }))}</td>
                       <td className="px-3 py-2.5">
                         <div className="flex h-2 w-36 overflow-hidden rounded-full bg-muted" title={SOURCES.map((s) => `${s.label}: ${u.bySource[s.key]}`).join(' · ')}>
                           {SOURCES.map((s) => (u.emails ? <span key={s.key} style={{ width: `${(u.bySource[s.key] / u.emails) * 100}%`, background: s.color }} /> : null))}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 text-right">{fmt(u.fromOwnMailbox)}</td>
-                      <td className={`px-3 py-2.5 text-right ${u.fromOthersMailboxes ? 'font-medium text-foreground' : 'text-faint'}`}>{fmt(u.fromOthersMailboxes)}</td>
-                      <td className={`px-3 py-2.5 text-right ${u.othersUsedTheirMailbox ? 'font-medium text-foreground' : 'text-faint'}`}>{fmt(u.othersUsedTheirMailbox)}</td>
-                      <td className="px-3 py-2.5 text-right">{fmt(u.replies)}</td>
+                      <td className="px-3 py-2.5 text-right">{num(u.fromOwnMailbox, ld('ledger', `${u.name} · sent from their own mailbox`, { user: u.userId, only: 'sent', own: '1' }))}</td>
+                      <td className={`px-3 py-2.5 text-right ${u.fromOthersMailboxes ? 'font-medium text-foreground' : 'text-faint'}`}>{num(u.fromOthersMailboxes, ld('ledger', `${u.name} · sent from others' mailboxes`, { user: u.userId, only: 'sent', borrowed: '1' }))}</td>
+                      <td className={`px-3 py-2.5 text-right ${u.othersUsedTheirMailbox ? 'font-medium text-foreground' : 'text-faint'}`}>{num(u.othersUsedTheirMailbox, ld('ledger', `${u.name}'s mailbox used by others`, { owner: u.userId, only: 'sent', borrowed: '1' }))}</td>
+                      <td className="px-3 py-2.5 text-right">{num(u.replies, ld('ledger-replies', `${u.name} · replies received`, { user: u.userId }))}</td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs text-faint">{when(u.lastAt)}</td>
                     </tr>
                   ))}
@@ -360,8 +368,8 @@ export function SendLedger() {
                       return (
                         <tr key={m.accountId} className="border-b border-border-subtle align-top last:border-0">
                           <td className="px-3 py-2.5"><button type="button" onClick={() => set({ lmb: [m.accountId] })} className="flex items-center gap-2 text-left" title="Show only this mailbox"><Avatar email={m.emailAddress} name={m.ownerName} size={26} /><span className="min-w-0"><span className="block max-w-[14rem] truncate text-xs font-medium text-foreground hover:underline">{m.emailAddress}</span><span className="block text-[11px] text-faint">{m.ownerName}</span></span></button></td>
-                          <td className="px-3 py-2.5 text-right font-semibold text-foreground">{fmt(m.emails)}<span className="block text-[11px] font-normal text-faint">{fmt(m.people)} people</span></td>
-                          <td className="px-3 py-2.5 text-xs">{m.senders.slice(0, 3).map((s) => <span key={s.userId} className="block">{s.name} <span className="text-faint">· {fmt(s.emails)}</span></span>)}{m.byOthers > 0 && <span className="mt-0.5 inline-block rounded-full bg-warning/15 px-1.5 text-[10px] text-warning">{fmt(m.byOthers)} by others</span>}</td>
+                          <td className="px-3 py-2.5 text-right font-semibold text-foreground">{num(m.emails, ld('ledger', `${m.emailAddress} · emails sent`, { mailbox: m.accountId, only: 'sent' }))}<span className="block text-[11px] font-normal text-faint">{num(m.people, ld('ledger', `${m.emailAddress} · people reached`, { mailbox: m.accountId, only: 'sent' }))} people</span></td>
+                          <td className="px-3 py-2.5 text-xs">{m.senders.slice(0, 3).map((s) => <span key={s.userId} className="block">{s.name} <span className="text-faint">· {num(s.emails, ld('ledger', `${s.name} · sent from ${m.emailAddress}`, { mailbox: m.accountId, user: s.userId, only: 'sent' }))}</span></span>)}{m.byOthers > 0 && <span className="mt-0.5 inline-block rounded-full bg-warning/15 px-1.5 text-[10px] text-warning"><Drill spec={ld('ledger', `${m.emailAddress} · sent by others`, { mailbox: m.accountId, only: 'sent', borrowed: '1' })}>{fmt(m.byOthers)} by others</Drill></span>}</td>
                           <td className="px-3 py-2.5 text-xs">{m.last24h !== null ? <><div className="h-1.5 w-20 overflow-hidden rounded-full bg-muted"><div className={`h-full ${pct > 85 ? 'bg-destructive' : 'bg-success'}`} style={{ width: `${pct}%` }} /></div><span className="text-[11px] text-faint">{fmt(m.last24h)} / {fmt(m.dailyLimit)}</span></> : '—'}</td>
                         </tr>
                       );
@@ -388,8 +396,8 @@ export function SendLedger() {
                       <tr key={i} className="border-b border-border-subtle last:border-0">
                         <td className="px-3 py-2.5 font-medium text-foreground">{p.launchedByName}</td>
                         <td className="px-3 py-2.5"><span className="block text-xs text-foreground">{p.mailbox}</span><span className="block text-[11px] text-faint">{p.ownerName}&apos;s mailbox</span></td>
-                        <td className="px-3 py-2.5 text-right font-semibold">{fmt(p.emails)}</td>
-                        <td className="px-3 py-2.5 text-right">{fmt(p.people)}</td>
+                        <td className="px-3 py-2.5 text-right font-semibold">{num(p.emails, ld('ledger', `${p.launchedByName} sending from ${p.ownerName}'s mailbox`, { user: p.launchedBy, mailbox: p.accountId, only: 'sent', borrowed: '1' }))}</td>
+                        <td className="px-3 py-2.5 text-right">{num(p.people, ld('ledger', `${p.launchedByName} sending from ${p.ownerName}'s mailbox`, { user: p.launchedBy, mailbox: p.accountId, only: 'sent', borrowed: '1' }))}</td>
                       </tr>
                     ))}
                     {!data.report.borrowedPairs.length && <tr><td colSpan={4} className="px-5 py-6 text-center text-sm text-faint">Everyone sent from their own mailbox in this period.</td></tr>}
@@ -422,10 +430,10 @@ export function SendLedger() {
                         </td>
                         <td className="px-3 py-2.5 text-xs text-foreground">{s.launchedByName}</td>
                         <td className="px-3 py-2.5 text-xs">{s.mailboxes.slice(0, 2).map((m) => <span key={m} className="block max-w-[14rem] truncate">{m}</span>)}{s.mailboxes.length > 2 && <span className="text-faint">+{s.mailboxes.length - 2} more</span>}{s.borrowed && <span className="mt-0.5 inline-block rounded-full bg-warning/15 px-1.5 text-[10px] text-warning">others&apos; mailboxes</span>}</td>
-                        <td className="px-3 py-2.5 text-right font-semibold">{fmt(s.emails)}</td>
-                        <td className="px-3 py-2.5 text-right">{fmt(s.people)}</td>
-                        <td className={`px-3 py-2.5 text-right ${s.failed ? 'text-warning' : 'text-faint'}`}>{fmt(s.failed)}</td>
-                        <td className="px-3 py-2.5 text-right">{fmt(s.replies)}</td>
+                        <td className="px-3 py-2.5 text-right font-semibold">{num(s.emails, ld('ledger', `${s.name} · emails sent`, { ref: s.refId, user: s.launchedBy, type: s.source, only: 'sent' }))}</td>
+                        <td className="px-3 py-2.5 text-right">{num(s.people, ld('ledger', `${s.name} · people reached`, { ref: s.refId, user: s.launchedBy, type: s.source, only: 'sent' }))}</td>
+                        <td className={`px-3 py-2.5 text-right ${s.failed ? 'text-warning' : 'text-faint'}`}>{num(s.failed, ld('ledger', `${s.name} · failed emails`, { ref: s.refId, user: s.launchedBy, type: s.source, only: 'failed' }))}</td>
+                        <td className="px-3 py-2.5 text-right">{num(s.replies, { kind: 'replies', title: `${s.name} · replies`, params: s.source === 'RECRUITER' ? { scope: 'org', blastId: s.refId } : { scope: 'org', campaignId: s.refId } })}</td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs text-faint">{when(s.lastAt)}</td>
                       </tr>
                     );

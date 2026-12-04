@@ -19,6 +19,7 @@ import { ExportMenu } from '@/components/ui/ExportMenu';
 import { Search, X } from 'lucide-react';
 import { ListPager } from '@/components/ui/ListPager';
 import { SortTh } from '@/components/ui/SortTh';
+import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { sortRows, nextSort, type SortDir } from '@/lib/ui/sort';
 
 interface Simulation {
@@ -817,10 +818,10 @@ export default function CampaignDetailPage() {
           </div>
 
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Stat label="Total" value={liveBatch.total} />
-            <Stat label="Sent" value={liveBatch.sentCount} tone="good" />
-            <Stat label="Failed" value={liveBatch.failedCount} tone={liveBatch.failedCount ? 'bad' : undefined} />
-            <Stat label="Skipped" value={liveBatch.skippedCount} />
+            <Stat label="Total" value={liveBatch.total} drill={{ kind: 'emails-all', title: 'All emails of this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
+            <Stat label="Sent" value={liveBatch.sentCount} tone="good" drill={{ kind: 'emails-sent', title: 'Emails sent in this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
+            <Stat label="Failed" value={liveBatch.failedCount} tone={liveBatch.failedCount ? 'bad' : undefined} drill={{ kind: 'emails-failed', title: 'Emails that failed in this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
+            <Stat label="Skipped" value={liveBatch.skippedCount} drill={{ kind: 'emails-skipped', title: 'Emails skipped in this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
           </div>
 
           <div className="mb-3 h-2 overflow-hidden rounded bg-muted">
@@ -1153,6 +1154,8 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
   const hours = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
   const bestHour = ins ? ins.opensByHour.indexOf(Math.max(...ins.opensByHour)) : -1;
   const sp = ins?.speed ?? { within1h: 0, within24h: 0, later: 0 };
+  // Every tile opens the people / emails it counted (components/drill/Drill.tsx → /api/drill).
+  const cd = (kind: string, title: string, extra: Record<string, string> = {}): DrillSpec => ({ kind, title, params: { campaignId, ...extra } });
 
   return (
     <div className="mb-6" data-campaign-analytics>
@@ -1185,58 +1188,66 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
         <>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: 'Audience', value: s.audience, sub: 'Total recipients' },
-              { label: 'Sent', value: s.sent, sub: `${pct(s.sent)} of audience` },
-              { label: 'Failed', value: s.failed, sub: `${s.failureRate}% failure rate`, warn: s.failed > 0 },
-              { label: 'Skipped', value: s.skipped, sub: 'Already sent / no email / condition' },
+              { label: 'Audience', value: s.audience, sub: 'Total recipients', drill: cd('emails-all', 'Everyone in this campaign') },
+              { label: 'Sent', value: s.sent, sub: `${pct(s.sent)} of audience`, drill: cd('emails-sent', 'Emails sent') },
+              { label: 'Failed', value: s.failed, sub: `${s.failureRate}% failure rate`, warn: s.failed > 0, drill: cd('emails-failed', 'Emails that failed') },
+              { label: 'Skipped', value: s.skipped, sub: 'Already sent / no email / condition', drill: cd('emails-skipped', 'Emails skipped') },
             ].map((k) => (
-              <div key={k.label} className="rounded-lg border bg-card p-4">
+              <Drill key={k.label} spec={k.drill} block>
+              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card">
                 <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{k.label}</div>
                 <div className={`text-2xl font-bold tabular-nums ${k.warn ? 'text-destructive' : 'text-foreground'}`}>{k.value}</div>
                 <div className="mt-0.5 text-xs text-faint">{k.sub}</div>
               </div>
+            </Drill>
             ))}
           </div>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: 'Unique opens', value: s.opens, sub: `${s.openRate}% open rate`, good: s.opens > 0 },
-              { label: 'Total opens', value: s.totalOpens, sub: `${s.avgOpensPerOpener || 0} per person who opened`, good: s.totalOpens > 0 },
-              { label: 'Clicked', value: s.clicks, sub: `${s.clickRate}% click rate · ${s.totalClicks} clicks in all`, good: s.clicks > 0 },
-              { label: 'Replied', value: s.replied, sub: `${s.replyRate}% reply rate`, good: s.replied > 0 },
+              { label: 'Unique opens', value: s.opens, sub: `${s.openRate}% open rate`, good: s.opens > 0, drill: cd('unique-opens', 'People who opened') },
+              { label: 'Total opens', value: s.totalOpens, sub: `${s.avgOpensPerOpener || 0} per person who opened`, good: s.totalOpens > 0, drill: cd('opens', 'Every open') },
+              { label: 'Clicked', value: s.clicks, sub: `${s.clickRate}% click rate · ${s.totalClicks} clicks in all`, good: s.clicks > 0, drill: cd('unique-clicks', 'People who clicked') },
+              { label: 'Replied', value: s.replied, sub: `${s.replyRate}% reply rate`, good: s.replied > 0, drill: cd('conversations', 'Conversations that started from this campaign') },
             ].map((k) => (
-              <div key={k.label} className="rounded-lg border bg-card p-4">
+              <Drill key={k.label} spec={k.drill} block>
+              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card">
                 <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{k.label}</div>
                 <div className={`text-2xl font-bold tabular-nums ${k.good ? 'text-success' : 'text-foreground'}`}>{k.value}</div>
                 <div className="mt-0.5 text-xs text-faint">{k.sub}</div>
               </div>
+            </Drill>
             ))}
           </div>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: 'Not opened', value: s.unopened, sub: 'Sent, no open recorded (images blocked also counts)' },
-              { label: 'Opened more than once', value: s.repeatOpeners, sub: 'Re-read or forwarded: a sign of interest', good: s.repeatOpeners > 0 },
-              { label: 'Click-to-open', value: `${s.clickToOpenRate}%`, sub: 'Of those who opened, who clicked' },
-              { label: 'Median time to open', value: fmtDuration(s.medianSecondsToOpen), sub: 'From sending to the first open' },
+              { label: 'Not opened', value: s.unopened, sub: 'Sent, no open recorded (images blocked also counts)', drill: cd('emails-sent', 'Sent, but no open recorded', { engagement: 'unopened' }) },
+              { label: 'Opened more than once', value: s.repeatOpeners, sub: 'Re-read or forwarded: a sign of interest', good: s.repeatOpeners > 0, drill: cd('unique-opens', 'People who opened more than once', { min: '2' }) },
+              { label: 'Click-to-open', value: `${s.clickToOpenRate}%`, sub: 'Of those who opened, who clicked', drill: cd('unique-clicks', 'People who clicked') },
+              { label: 'Median time to open', value: fmtDuration(s.medianSecondsToOpen), sub: 'From sending to the first open', drill: cd('unique-opens', 'People who opened') },
             ].map((k) => (
-              <div key={k.label} className="rounded-lg border bg-card p-4">
+              <Drill key={k.label} spec={k.drill} block>
+              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card">
                 <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{k.label}</div>
                 <div className={`text-2xl font-bold tabular-nums ${k.good ? 'text-success' : 'text-foreground'}`}>{k.value}</div>
                 <div className="mt-0.5 text-xs text-faint">{k.sub}</div>
               </div>
+            </Drill>
             ))}
           </div>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: 'Delivered', value: s.delivered, sub: 'Sent minus bounced' },
-              { label: 'Bounced', value: s.bounced, sub: `${s.bounceRate}% bounce rate · added to suppression`, warn: s.bounced > 0 },
-              { label: 'Opened within 1 hour', value: sp.within1h, sub: `${sp.within24h} within a day · ${sp.later} later` },
-              { label: 'Best hour to open', value: bestHour >= 0 && Math.max(...ins.opensByHour) > 0 ? hours[bestHour] : '—', sub: 'India time' },
+              { label: 'Delivered', value: s.delivered, sub: 'Sent minus bounced', drill: cd('emails-sent', 'Emails sent') },
+              { label: 'Bounced', value: s.bounced, sub: `${s.bounceRate}% bounce rate · added to suppression`, warn: s.bounced > 0, drill: cd('suppressions', 'Bounced addresses', { view: 'bounced' }) },
+              { label: 'Opened within 1 hour', value: sp.within1h, sub: `${sp.within24h} within a day · ${sp.later} later`, drill: cd('unique-opens', 'People who opened') },
+              { label: 'Best hour to open', value: bestHour >= 0 && Math.max(...ins.opensByHour) > 0 ? hours[bestHour] : '—', sub: 'India time', drill: cd('unique-opens', 'People who opened') },
             ].map((k) => (
-              <div key={k.label} className="rounded-lg border bg-card p-4">
+              <Drill key={k.label} spec={k.drill} block>
+              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card">
                 <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{k.label}</div>
                 <div className={`text-2xl font-bold tabular-nums ${k.warn ? 'text-destructive' : 'text-foreground'}`}>{k.value}</div>
                 <div className="mt-0.5 text-xs text-faint">{k.sub}</div>
               </div>
+            </Drill>
             ))}
           </div>
           {data?.trend?.length > 0 && <MiniChart trend={data.trend} />}
@@ -1262,12 +1273,13 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
   );
 }
 
-function Stat({ label, value, tone }: { label: string; value: number; tone?: 'good' | 'bad' }) {
+function Stat({ label, value, tone, drill }: { label: string; value: number; tone?: 'good' | 'bad'; drill?: DrillSpec }) {
   const color = tone === 'good' ? 'text-success' : tone === 'bad' ? 'text-primary' : '';
-  return (
-    <div className="rounded border p-2">
+  const tile = (
+    <div className={`rounded border p-2 ${drill && value > 0 ? 'transition hover:border-foreground/30' : ''}`}>
       <div className={`text-lg font-semibold ${color}`}>{value}</div>
       <div className="text-xs text-muted-foreground">{label}</div>
     </div>
   );
+  return drill && value > 0 ? <Drill spec={drill} block>{tile}</Drill> : tile;
 }

@@ -14,6 +14,8 @@ import { ApprovalsChart, DailyAreaChart, FailureRateChart } from '@/components/a
 import { ViewWorkspaceButton } from '@/components/admin/ViewWorkspaceButton';
 import { SendLedger } from '@/components/admin/SendLedger';
 import { Suspense } from 'react';
+import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { windowStart } from '@/lib/analytics/series';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,6 +33,13 @@ export default async function AdminOrganizationPage({
   // The period links keep every other filter on the page (the ledger's l… filters).
   const keep = new URLSearchParams(Object.entries(searchParams).flatMap(([k, v]) => (k === 'days' || v === undefined ? [] : (Array.isArray(v) ? v : [v]).map((x) => [k, x] as [string, string]))));
   const scope = { organizationId };
+  // Every number on this page opens the rows it counted (components/drill/Drill.tsx → /api/drill), organization-wide.
+  const sinceIso = windowStart(days).toISOString();
+  const drill = (kind: string, title: string, params: Record<string, string | number | undefined> = {}, windowed = true): DrillSpec => ({
+    kind,
+    title: windowed ? `${title} · last ${days} days` : title,
+    params: { scope: 'org', ...(windowed ? { since: sinceIso } : {}), ...params },
+  });
 
   const [org, counts, t, series, campaigns, users, approvals] = await Promise.all([
     prisma.organization.findUnique({ where: { id: organizationId }, select: { name: true } }),
@@ -42,19 +51,19 @@ export default async function AdminOrganizationPage({
     approvalStats(scope, days),
   ]);
 
-  const stats = [
-    { label: 'Users', value: counts.users },
-    { label: `Active (${days}d)`, value: counts.activeUsers },
-    { label: 'Workspaces', value: counts.workspaces },
-    { label: 'Contacts', value: counts.contacts },
-    { label: 'Datasets', value: counts.datasets },
-    { label: 'Campaigns', value: counts.campaigns },
-    { label: 'Open conversations', value: t.openConversations },
-    { label: 'Resolved', value: t.resolvedConversations },
-    { label: 'Unread', value: t.unread, warn: t.unread > 0 },
-    { label: 'Follow-ups due', value: t.followUpsDue, warn: t.followUpsDue > 0 },
-    { label: 'Pending sends', value: t.emailsPending },
-    { label: `AI calls (${days}d)`, value: counts.aiCalls },
+  const stats: { label: string; value: number; warn?: boolean; drill: DrillSpec }[] = [
+    { label: 'Users', value: counts.users, drill: drill('users', 'Users', {}, false) },
+    { label: `Active (${days}d)`, value: counts.activeUsers, drill: drill('users', 'Active users', { view: 'active' }) },
+    { label: 'Workspaces', value: counts.workspaces, drill: drill('workspaces', 'Workspaces', {}, false) },
+    { label: 'Contacts', value: counts.contacts, drill: drill('contacts', 'Contacts', {}, false) },
+    { label: 'Datasets', value: counts.datasets, drill: drill('datasets', 'Data lists', {}, false) },
+    { label: 'Campaigns', value: counts.campaigns, drill: drill('campaigns', 'Campaigns', {}, false) },
+    { label: 'Open conversations', value: t.openConversations, drill: drill('conversations', 'Open conversations', { view: 'open' }, false) },
+    { label: 'Resolved', value: t.resolvedConversations, drill: drill('conversations', 'Resolved conversations', { view: 'resolved' }, false) },
+    { label: 'Unread', value: t.unread, warn: t.unread > 0, drill: drill('conversations', 'Unread conversations', { view: 'unread' }, false) },
+    { label: 'Follow-ups due', value: t.followUpsDue, warn: t.followUpsDue > 0, drill: drill('follow-ups', 'Follow-ups due', {}, false) },
+    { label: 'Pending sends', value: t.emailsPending, drill: drill('emails-pending', 'Pending sends', {}, false) },
+    { label: `AI calls (${days}d)`, value: counts.aiCalls, drill: drill('ai-calls', 'AI calls') },
   ];
 
   return (
@@ -80,35 +89,44 @@ export default async function AdminOrganizationPage({
       <h2 className="mb-3 font-heading text-lg font-bold text-foreground">Organization at a glance</h2>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {stats.map((s) => (
-          <div key={s.label} className="panel p-4">
-            <div
-              className={`font-heading text-2xl font-bold ${
-                s.warn ? 'text-warning' : 'text-foreground'
-              }`}
-            >
-              {s.value.toLocaleString('en-IN')}
+          <Drill key={s.label} spec={s.drill} block>
+            <div className="panel lift h-full p-4">
+              <div
+                className={`font-heading text-2xl font-bold ${
+                  s.warn ? 'text-warning' : 'text-foreground'
+                }`}
+              >
+                {s.value.toLocaleString('en-IN')}
+              </div>
+              <div className="mt-0.5 text-xs text-muted-foreground">{s.label}</div>
             </div>
-            <div className="mt-0.5 text-xs text-muted-foreground">{s.label}</div>
-          </div>
+          </Drill>
         ))}
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
-        <ChartCard title="Campaign & Quick Send emails by day" hint={`${series.emailsByDay.reduce((a, p) => a + p.value, 0)} sent in ${days} days`}>
+        <ChartCard title="Campaign & Quick Send emails by day" hint={<Drill spec={drill('emails-sent', 'Emails sent')}>{`${series.emailsByDay.reduce((a, p) => a + p.value, 0)} sent in ${days} days`}</Drill>}>
           <DailyAreaChart series={series.emailsByDay} label="Sent" />
         </ChartCard>
-        <ChartCard title="Replies by day" hint={`${series.repliesByDay.reduce((a, p) => a + p.value, 0)} human replies in ${days} days`}>
+        <ChartCard title="Replies by day" hint={<Drill spec={drill('replies', 'Replies received')}>{`${series.repliesByDay.reduce((a, p) => a + p.value, 0)} human replies in ${days} days`}</Drill>}>
           <DailyAreaChart series={series.repliesByDay} label="Replies" color="info" />
         </ChartCard>
         <ChartCard
           title="Campaign approvals"
-          hint={`${approvals.pending} pending · ${approvals.approved} approved · ${approvals.rejected} rejected${approvals.medianWaitHours !== null ? ` · median wait ${approvals.medianWaitHours} h` : ''}`}
+          hint={
+            <>
+              <Drill spec={drill('approvals', 'Campaigns waiting for approval', { view: 'pending' }, false)}>{approvals.pending} pending</Drill> ·{' '}
+              <Drill spec={drill('approvals', 'Approved campaigns', { view: 'approved' })}>{approvals.approved} approved</Drill> ·{' '}
+              <Drill spec={drill('approvals', 'Rejected campaigns', { view: 'rejected' })}>{approvals.rejected} rejected</Drill>
+              {approvals.medianWaitHours !== null ? ` · median wait ${approvals.medianWaitHours} h` : ''}
+            </>
+          }
         >
           <ApprovalsChart series={approvals.byDay} />
         </ChartCard>
         <ChartCard
           title="Campaign failure rate"
-          hint={series.failurePct === null ? 'Nothing attempted in this window' : `${series.failurePct}% of attempts failed`}
+          hint={series.failurePct === null ? 'Nothing attempted in this window' : <Drill spec={drill('emails-failed', 'Failed emails')}>{`${series.failurePct}% of attempts failed`}</Drill>}
         >
           <FailureRateChart series={series.failureByDay} />
         </ChartCard>
@@ -142,10 +160,10 @@ export default async function AdminOrganizationPage({
                           {c.workspaceName} · {c.status}
                         </div>
                       </td>
-                      <td className="px-4 py-2 text-right tabular-nums">{c.sent}</td>
-                      <td className={`px-4 py-2 text-right tabular-nums ${c.failed ? 'text-warning' : ''}`}>{c.failed}</td>
-                      <td className="px-4 py-2 text-right tabular-nums">{c.skipped}</td>
-                      <td className="px-4 py-2 text-right tabular-nums">{c.failurePct === null ? '—' : `${c.failurePct}%`}</td>
+                      <td className="px-4 py-2 text-right tabular-nums">{c.sent ? <Drill spec={drill('emails-sent', `${c.name} · emails sent`, { campaignId: c.id }, false)}>{c.sent}</Drill> : c.sent}</td>
+                      <td className={`px-4 py-2 text-right tabular-nums ${c.failed ? 'text-warning' : ''}`}>{c.failed ? <Drill spec={drill('emails-failed', `${c.name} · failed emails`, { campaignId: c.id }, false)}>{c.failed}</Drill> : c.failed}</td>
+                      <td className="px-4 py-2 text-right tabular-nums">{c.skipped ? <Drill spec={drill('emails-skipped', `${c.name} · skipped emails`, { campaignId: c.id }, false)}>{c.skipped}</Drill> : c.skipped}</td>
+                      <td className="px-4 py-2 text-right tabular-nums">{c.failurePct === null ? '—' : c.failed ? <Drill spec={drill('emails-failed', `${c.name} · failed emails`, { campaignId: c.id }, false)}>{`${c.failurePct}%`}</Drill> : `${c.failurePct}%`}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -174,7 +192,7 @@ export default async function AdminOrganizationPage({
             </thead>
             <tbody>
               {users.map((u) => (
-                <UserRow key={u.id} user={u} />
+                <UserRow key={u.id} user={u} drill={drill} />
               ))}
             </tbody>
           </table>
@@ -202,7 +220,7 @@ function PeriodPicker({ days, keep }: { days: number; keep: string }) {
   );
 }
 
-function ChartCard({ title, hint, children }: { title: string; hint: string; children: React.ReactNode }) {
+function ChartCard({ title, hint, children }: { title: string; hint: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="panel p-4">
       <div className="mb-3 flex items-baseline justify-between">
@@ -216,8 +234,10 @@ function ChartCard({ title, hint, children }: { title: string; hint: string; chi
 
 async function UserRow({
   user,
+  drill,
 }: {
   user: { id: string; name: string; email: string; role: string; status: string; lastLoginAt: Date | null; actions: number; emailsSent: number };
+  drill: (kind: string, title: string, params?: Record<string, string | number | undefined>, windowed?: boolean) => DrillSpec;
 }) {
   const workspace = await prisma.workspace.findFirst({ where: { ownerId: user.id }, select: { id: true } });
   return (
@@ -232,8 +252,8 @@ async function UserRow({
       <td className="px-4 py-2 text-muted-foreground">
         {user.lastLoginAt ? user.lastLoginAt.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }) : 'never'}
       </td>
-      <td className="px-4 py-2 text-right tabular-nums">{user.actions}</td>
-      <td className="px-4 py-2 text-right tabular-nums">{user.emailsSent}</td>
+      <td className="px-4 py-2 text-right tabular-nums">{user.actions ? <Drill spec={drill('audit-actions', `${user.name} · actions`, { userId: user.id })}>{user.actions}</Drill> : user.actions}</td>
+      <td className="px-4 py-2 text-right tabular-nums">{user.emailsSent ? <Drill spec={drill('emails-sent', `${user.name} · emails sent`, { userId: user.id })}>{user.emailsSent}</Drill> : user.emailsSent}</td>
       <td className="px-4 py-2 text-right">{workspace && <ViewWorkspaceButton workspaceId={workspace.id} />}</td>
     </tr>
   );
