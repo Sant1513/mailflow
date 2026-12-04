@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { STATUS_STYLE, stripRe } from '@/lib/recruiterSend/ui';
+import { OPENS_EXPLAINED } from '@/lib/recruiterSend/opens';
 import { MessageEditor, type MessageEditorHandle } from '@/components/editor/MessageEditor';
 import { FollowUpAudience, FollowUpTypeChoice, MailboxDownChoice, OriginalEmail, type FollowUpContext } from '@/components/recruiter-send/FollowUpPanel';
 import { Avatar } from '@/components/ui/Avatar';
@@ -34,7 +35,8 @@ interface Blast {
 interface LaptopStatus { laptopOnline: boolean; activeServer: 'cloud' | 'laptop' }
 interface Mailbox { id: string; emailAddress: string; ownerName: string | null; status: string; own: boolean; sentLast24h: number; dailyLimit: number }
 interface Group { id: string; seq: number; status: string; recipientCount: number; fromEmail: string | null; sentAt: string | null; openCount: number; firstOpenedAt: string | null; lastOpenedAt: string | null; error: string | null }
-interface RecipientRow { email: string; name: string | null; status: string; skipReason: string | null; sentAt: string | null; openedAt: string | null; openCount: number; repliedAt: string | null }
+/** openCount / openedAt are the counted opens (lib/recruiterSend/opens.ts); opensIgnored are stored hits that do not count. */
+interface RecipientRow { email: string; name: string | null; status: string; skipReason: string | null; sentAt: string | null; openedAt: string | null; openCount: number; opensIgnored?: number; repliedAt: string | null }
 interface Detail { blast: Blast; counts: Record<string, number>; stats: { messagesSent: number; messagesTotal: number; opens: number; openedRecruiters: number }; recipients: RecipientRow[]; groups: Group[]; mailboxes: Mailbox[]; org?: { id: string; name: string; domains: string[] } | null; orgOptions?: { id: string; name: string }[]; hasSignature: boolean; previewHtml: string; previewSubject?: string; previewRecipient?: string | null; followUp?: FollowUpContext | null }
 interface Check {
   total: number; eligible: number; skipped: { email: string; reason: string }[]; skippedByReason: Record<string, number>; messages: number; perMessage: number;
@@ -1132,7 +1134,7 @@ function Progress({ detail, page, onPage, eta }: { detail: Detail; page: number;
                   <td className="py-1 pr-2">{g.recipientCount}</td>
                   <td className="py-1 pr-2 text-xs">{g.fromEmail ?? '—'}</td>
                   <td className="whitespace-nowrap py-1 pr-2 text-xs">{g.sentAt && g.status === 'SENT' ? formatIstSeconds(g.sentAt) : '—'}</td>
-                  {showOpens && <td className="py-1 pr-2">{g.openCount}{g.firstOpenedAt && <span className="block text-xs text-muted-foreground">first {formatIstSeconds(g.firstOpenedAt)}</span>}</td>}
+                  {showOpens && <td className="py-1 pr-2">{g.openCount}{g.firstOpenedAt && <span className="block text-xs text-muted-foreground">at {formatIstSeconds(g.firstOpenedAt)}</span>}</td>}
                   <td className="py-1 text-xs">{g.status.toLowerCase()}{g.error && g.status !== 'SENT' && <span className="block text-red-600">{g.error}</span>}</td>
                 </tr>
               ))}
@@ -1157,7 +1159,11 @@ function Progress({ detail, page, onPage, eta }: { detail: Detail; page: number;
                 <tr key={r.email} onClick={() => setOpen(r.email)} title="Show the email this recruiter got" className={`cursor-pointer border-t border-border-subtle align-top hover:bg-elevated ${open === r.email ? 'bg-primary/10' : ''}`}>
                   <td className="py-1 pr-2"><span className="flex items-center gap-2"><Avatar email={r.email} name={r.name} size={24} /><span className="min-w-0">{r.name ? <>{r.name} <span className="text-xs text-muted-foreground">{r.email}</span></> : r.email}</span></span></td>
                   <td className="py-1 pr-2 text-xs">{r.status.toLowerCase()}{r.skipReason && <span className="block text-muted-foreground">{r.skipReason}</span>}</td>
-                  {b.mode === 'INDIVIDUAL' && <td className="py-1 pr-2 text-xs">{r.openCount > 0 ? `✓ ${r.openCount}× · ${r.openedAt ? formatIstSeconds(r.openedAt) : ''}` : '—'}</td>}
+                  {b.mode === 'INDIVIDUAL' && (
+                    <td className="py-1 pr-2 text-xs" title={r.openCount === 0 && (r.opensIgnored ?? 0) > 0 ? `${r.opensIgnored} automatic ${r.opensIgnored === 1 ? 'hit' : 'hits'} ignored (${r.status === 'SENT' ? 'a mail-security scanner, not a reader' : 'the email did not reach this recruiter'})` : undefined}>
+                      {r.openCount > 0 ? `✓ ${r.openCount}× · ${r.openedAt ? formatIstSeconds(r.openedAt) : ''}` : '—'}
+                    </td>
+                  )}
                   <td className="py-1 text-xs">{r.repliedAt ? <a onClick={(ev) => ev.stopPropagation()} className="text-primary hover:underline" href={`/inbox?filter=all&q=${encodeURIComponent(r.email)}`}>✓ {new Date(r.repliedAt).toLocaleString()}</a> : '—'}</td>
                 </tr>
               ))}
@@ -1167,6 +1173,7 @@ function Progress({ detail, page, onPage, eta }: { detail: Detail; page: number;
         <div className="mt-2 space-y-1">
           <Pager page={page} pages={Math.max(1, Math.ceil((detail.counts.total ?? 0) / RECIPIENTS_PER_PAGE))} onPage={onPage} label="Recruiter pages" />
           <p className="text-center text-xs text-muted-foreground">{(detail.counts.total ?? 0).toLocaleString()} recruiters · replied first{detail.blast.mode === 'INDIVIDUAL' ? ', then most opened' : ''}. Click one to see the email they got.</p>
+          {showOpens && <p className="mx-auto max-w-3xl text-center text-xs text-muted-foreground">{OPENS_EXPLAINED}</p>}
         </div>
       </section>
       {open && (

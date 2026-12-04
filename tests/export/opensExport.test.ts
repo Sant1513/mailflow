@@ -42,22 +42,44 @@ vi.mock('@/lib/recruiterSend/access', () => access);
 const { GET } = await import('@/app/api/recruiter-blasts/[id]/export/route');
 const call = (filter: string) => GET(new Request(`http://x/api/recruiter-blasts/b1/export?filter=${filter}`), { params: { id: 'b1' } });
 
+const SENT_AT = new Date('2026-11-11T12:56:50Z');
+const at = (seconds: number) => new Date(SENT_AT.getTime() + seconds * 1000);
+
 beforeEach(() => {
   vi.clearAllMocks();
-  db.recruiterBlastGroup.findMany.mockResolvedValue([{ id: 'g1', fromEmail: 'placements@masaischool.com', openCount: 2, error: null }]);
+  // g1: a real reader (first hit 13 min after sending). g2: a bounced email a scanner looked at. g3: only a scanner, 8 s after sending.
+  db.recruiterBlastGroup.findMany.mockResolvedValue([
+    { id: 'g1', fromEmail: 'placements@masaischool.com', status: 'SENT', sentAt: SENT_AT, openCount: 2, firstOpenedAt: at(780), lastOpenedAt: at(1380), error: null },
+    { id: 'g2', fromEmail: 'placements@masaischool.com', status: 'SENT', sentAt: SENT_AT, openCount: 4, firstOpenedAt: at(8), lastOpenedAt: at(2000), error: null },
+    { id: 'g3', fromEmail: 'placements@masaischool.com', status: 'SENT', sentAt: SENT_AT, openCount: 3, firstOpenedAt: at(8), lastOpenedAt: at(20), error: null },
+  ]);
   db.recruiterBlastRecipient.findMany.mockResolvedValue([
-    { email: 'hr@acme.com', name: 'Asha', status: 'SENT', skipReason: null, groupId: 'g1', sentAt: new Date('2026-11-11T12:56:50Z'), openedAt: new Date('2026-11-11T13:10:00Z'), openCount: 2, repliedAt: null, data: { 'Email Id': 'hr@acme.com', Link: 'https://x/?utm_medium=1111_2a' } },
+    { email: 'hr@acme.com', name: 'Asha', status: 'SENT', skipReason: null, groupId: 'g1', sentAt: SENT_AT, openedAt: at(780), openCount: 2, repliedAt: null, data: { 'Email Id': 'hr@acme.com', Link: 'https://x/?utm_medium=1111_2a' } },
+    { email: 'gone@lionbridge.com', name: null, status: 'BOUNCED', skipReason: "Bounced: Address doesn't exist (5.1.10)", groupId: 'g2', sentAt: SENT_AT, openedAt: at(8), openCount: 4, repliedAt: null, data: {} },
+    { email: 'scan@corp.com', name: null, status: 'SENT', skipReason: null, groupId: 'g3', sentAt: SENT_AT, openedAt: at(8), openCount: 3, repliedAt: null, data: {} },
   ]);
 });
 
 describe('recruiter send export', () => {
-  it('asks the database only for openers when filter=opened', async () => {
-    await call('opened');
-    expect((db.recruiterBlastRecipient.findMany.mock.calls[0] as any[])[0].where).toEqual({ blastId: 'b1', openedAt: { not: null } });
+  it('opened = counted opens only: a bounced email and a scanner-only email are not openers', async () => {
+    const text = await (await call('opened')).text();
+    expect(text).toContain('"hr@acme.com"');
+    expect(text).not.toContain('gone@lionbridge.com');
+    expect(text).not.toContain('scan@corp.com');
   });
-  it('not opened = sent and no open yet', async () => {
-    await call('not_opened');
-    expect((db.recruiterBlastRecipient.findMany.mock.calls[0] as any[])[0].where).toEqual({ blastId: 'b1', status: 'SENT', openedAt: null });
+  it('not opened = delivered and no counted open (the scanner-only email is in, the bounced one is not)', async () => {
+    const text = await (await call('not_opened')).text();
+    expect(text).toContain('"scan@corp.com"');
+    expect(text).not.toContain('hr@acme.com');
+    expect(text).not.toContain('gone@lionbridge.com');
+  });
+  it('the bounced row exports no open, and the count is the counted one', async () => {
+    const lines = (await (await call('all')).text()).replace('﻿', '').split('\r\n');
+    const bounced = lines.find((l) => l.includes('gone@lionbridge.com'))!;
+    expect(bounced).toContain('"Bounced"');
+    expect(bounced).not.toContain('"Yes"');
+    expect(bounced).toContain('"0"');
+    expect(lines.find((l) => l.includes('hr@acme.com'))).toContain('"1"'); // two hits ten minutes apart = one reading
   });
   it('downloads a CSV with opened, the sending mailbox and the list’s own columns', async () => {
     const res = await call('all');

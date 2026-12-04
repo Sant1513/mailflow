@@ -3,6 +3,7 @@ import { suppressedKeys } from '@/lib/email/suppressedKeys';
 import { emailKey } from '@/lib/recruiterSend/emailKey';
 import { MAX_GROUP_SIZE, type BlastMode } from '@/lib/recruiterSend/core';
 import { stripRe } from '@/lib/recruiterSend/ui';
+import { lastOpenedByGroup, recipientOpens } from '@/lib/recruiterSend/openStats';
 
 export { stripRe };
 
@@ -91,8 +92,11 @@ export async function chainCandidates(rootId: string, workspaceId?: string | nul
   const rows = await prisma.recruiterBlastRecipient.findMany({
     where: { blast: { OR: [{ id: rootId }, { rootBlastId: rootId }] } },
     orderBy: [{ sentAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
-    select: { email: true, name: true, data: true, status: true, groupId: true, sentAt: true, repliedAt: true, openCount: true, blast: { select: { mode: true } } },
+    select: { email: true, name: true, data: true, status: true, groupId: true, sentAt: true, repliedAt: true, openCount: true, openedAt: true, blast: { select: { mode: true } } },
   });
+  // "Opened" is the same counted open as on the send's page (lib/recruiterSend/opens.ts): a scanner's hit or
+  // a bounced email's does not put a recruiter in "opened" (they would be followed up as an engaged reader).
+  const lastOpened = await lastOpenedByGroup(rows.filter((r) => r.status === 'SENT' && r.openCount > 0 && r.groupId).map((r) => r.groupId!));
   const by = new Map<string, Candidate & { sent: boolean }>();
   for (const r of rows) {
     const email = r.email.toLowerCase();
@@ -105,7 +109,7 @@ export async function chainCandidates(rootId: string, workspaceId?: string | nul
       c.data = r.data && typeof r.data === 'object' && !Array.isArray(r.data) ? (r.data as Record<string, string>) : c.data;
       c.sourceGroupId = r.groupId;
       c.lastSentAt = r.sentAt;
-      c.opened = r.blast.mode === 'INDIVIDUAL' ? r.openCount > 0 : null;
+      c.opened = r.blast.mode === 'INDIVIDUAL' ? recipientOpens({ ...r, group: { sentAt: null, lastOpenedAt: r.groupId ? lastOpened.get(r.groupId) ?? null : null } }).count > 0 : null;
     }
     by.set(email, c);
   }

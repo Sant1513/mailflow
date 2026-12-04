@@ -4,6 +4,7 @@ import { withErrorHandling } from '@/lib/api/respond';
 import { loadBlastStatus, requireBlastReader } from '@/lib/recruiterSend/access';
 import { waitUntil } from '@vercel/functions';
 import { nudgeStuckSends } from '@/lib/recruiterSend/worker';
+import { blastOpenTotals, withGroupOpens } from '@/lib/recruiterSend/openStats';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,11 +21,11 @@ export const GET = withErrorHandling(async (_req, { params }: { params: { id: st
   // Same watchdog as the full GET: a send that should be moving but isn't gets a fresh run.
   try { waitUntil(nudgeStuckSends('page').catch(() => 0)); } catch { void nudgeStuckSends('page').catch(() => 0); }
 
-  const [statusCounts, replied, groupTotals, openedRecruiters, groups, sentLast10Min] = await Promise.all([
+  const [statusCounts, replied, groupTotals, openTotals, rawGroups, sentLast10Min] = await Promise.all([
     prisma.recruiterBlastRecipient.groupBy({ by: ['status'], where: { blastId: blast.id }, _count: { _all: true } }),
     prisma.recruiterBlastRecipient.count({ where: { blastId: blast.id, repliedAt: { not: null } } }),
-    prisma.recruiterBlastGroup.groupBy({ by: ['status'], where: { blastId: blast.id }, _count: { _all: true }, _sum: { openCount: true } }),
-    prisma.recruiterBlastRecipient.count({ where: { blastId: blast.id, openCount: { gt: 0 } } }),
+    prisma.recruiterBlastGroup.groupBy({ by: ['status'], where: { blastId: blast.id }, _count: { _all: true } }),
+    blastOpenTotals(blast),
     prisma.recruiterBlastGroup.findMany({
       where: { blastId: blast.id },
       orderBy: { seq: 'asc' },
@@ -35,6 +36,8 @@ export const GET = withErrorHandling(async (_req, { params }: { params: { id: st
     prisma.recruiterBlastGroup.count({ where: { blastId: blast.id, status: 'SENT', sentAt: { gte: new Date(Date.now() - 10 * 60_000) } } }),
   ]);
   const counts = Object.fromEntries(statusCounts.map((c) => [c.status, c._count._all]));
+  // The same open rule as the full GET (lib/recruiterSend/opens.ts): bounced and scanner hits are not opens.
+  const groups = await withGroupOpens(rawGroups, blast.mode);
   const sentByMailbox: Record<string, number> = {};
   for (const g of groups) if (g.status === 'SENT' && g.fromEmail) sentByMailbox[g.fromEmail] = (sentByMailbox[g.fromEmail] ?? 0) + 1;
 
@@ -44,8 +47,8 @@ export const GET = withErrorHandling(async (_req, { params }: { params: { id: st
     stats: {
       messagesSent: groupTotals.find((g) => g.status === 'SENT')?._count._all ?? 0,
       messagesTotal: groupTotals.reduce((n, g) => n + g._count._all, 0),
-      opens: groupTotals.reduce((n, g) => n + (g._sum.openCount ?? 0), 0),
-      openedRecruiters,
+      opens: openTotals.opens,
+      openedRecruiters: openTotals.openedRecruiters,
     },
     // For the page's time left: pending emails and the last 10 minutes' pace.
     pace: { sentLast10Min, remaining: groupTotals.find((g) => g.status === 'PENDING')?._count._all ?? 0 },

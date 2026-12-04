@@ -7,8 +7,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const db = {
   recruiterBlast: { findUnique: vi.fn() },
-  recruiterBlastRecipient: { groupBy: vi.fn(), count: vi.fn() },
+  recruiterBlastRecipient: { groupBy: vi.fn(), count: vi.fn(), findMany: vi.fn() },
   recruiterBlastGroup: { groupBy: vi.fn(), findMany: vi.fn(), count: vi.fn() },
+  $queryRaw: vi.fn(),
 };
 vi.mock('@/lib/db/client', () => ({ prisma: db }));
 vi.mock('@vercel/functions', () => ({ waitUntil: vi.fn() }));
@@ -26,10 +27,17 @@ const get = (id = 'b1') => GET(new Request(`http://localhost/api/recruiter-blast
 
 beforeEach(() => {
   vi.clearAllMocks();
-  db.recruiterBlast.findUnique.mockResolvedValue({ id: 'b1', organizationId: 'o1', workspaceId: 'w1', status: 'SENDING', scheduledAt: null, startedAt: new Date('2026-11-10T10:00:00Z'), completedAt: null, updatedAt: new Date() });
+  db.recruiterBlast.findUnique.mockResolvedValue({ id: 'b1', mode: 'INDIVIDUAL', organizationId: 'o1', workspaceId: 'w1', status: 'SENDING', scheduledAt: null, startedAt: new Date('2026-11-10T10:00:00Z'), completedAt: null, updatedAt: new Date() });
   db.recruiterBlastRecipient.groupBy.mockResolvedValue([{ status: 'SENT', _count: { _all: 3 } }, { status: 'QUEUED', _count: { _all: 2 } }]);
-  db.recruiterBlastRecipient.count.mockResolvedValueOnce(1).mockResolvedValueOnce(2); // replied, opened
-  db.recruiterBlastGroup.groupBy.mockResolvedValue([{ status: 'SENT', _count: { _all: 3 }, _sum: { openCount: 4 } }, { status: 'QUEUED', _count: { _all: 2 }, _sum: { openCount: 0 } }]);
+  db.recruiterBlastRecipient.count.mockResolvedValue(1); // replied
+  // Two recruiters with stored hits (read through lib/recruiterSend/opens.ts): one reading of 1 hit, and 3 hits two hours apart.
+  const T = new Date('2026-11-10T10:00:00Z').getTime();
+  db.$queryRaw.mockResolvedValue([
+    { blastId: 'b1', status: 'SENT', sentAt: new Date(T), openCount: 1, openedAt: new Date(T + 300_000), groupSentAt: new Date(T), lastOpenedAt: new Date(T + 300_000) },
+    { blastId: 'b1', status: 'SENT', sentAt: new Date(T), openCount: 3, openedAt: new Date(T + 120_000), groupSentAt: new Date(T), lastOpenedAt: new Date(T + 7_000_000) },
+  ]);
+  db.recruiterBlastRecipient.findMany.mockResolvedValue([{ groupId: 'g1', status: 'SENT' }, { groupId: 'g3', status: 'SENT' }]);
+  db.recruiterBlastGroup.groupBy.mockResolvedValue([{ status: 'SENT', _count: { _all: 3 } }, { status: 'QUEUED', _count: { _all: 2 } }]);
   db.recruiterBlastGroup.count.mockResolvedValue(7); // emails sent in the last 10 minutes
   db.recruiterBlastGroup.findMany.mockResolvedValue([
     { id: 'g1', seq: 1, status: 'SENT', recipientCount: 1, fromEmail: 'a@masaischool.com', sentAt: null, openCount: 1, firstOpenedAt: null, lastOpenedAt: null, error: null },
@@ -41,7 +49,7 @@ beforeEach(() => {
 
 describe('time-left data', () => {
   it('counts the pending emails and asks only for sends in the last 10 minutes', async () => {
-    db.recruiterBlastGroup.groupBy.mockResolvedValue([{ status: 'SENT', _count: { _all: 1347 }, _sum: { openCount: 0 } }, { status: 'PENDING', _count: { _all: 1561 }, _sum: { openCount: 0 } }]);
+    db.recruiterBlastGroup.groupBy.mockResolvedValue([{ status: 'SENT', _count: { _all: 1347 } }, { status: 'PENDING', _count: { _all: 1561 } }]);
     db.recruiterBlastGroup.count.mockResolvedValue(127);
     const j = await (await get()).json();
     expect(j.pace).toEqual({ sentLast10Min: 127, remaining: 1561 });
@@ -70,6 +78,17 @@ describe('GET /api/recruiter-blasts/[id]/progress', () => {
     expect(j).not.toHaveProperty('previewHtml');
     // Only status columns are read from the send itself (not its HTML or body).
     expect(db.recruiterBlast.findUnique.mock.calls[0]![0]).toHaveProperty('select');
+  });
+
+  it('does not count the opens of a bounced email or of a scanner (the same rule as the full page)', async () => {
+    const T = new Date('2026-11-10T10:00:00Z').getTime();
+    db.$queryRaw.mockResolvedValue([
+      { blastId: 'b1', status: 'BOUNCED', sentAt: new Date(T), openCount: 4, openedAt: new Date(T + 8_000), groupSentAt: new Date(T), lastOpenedAt: new Date(T + 780_000) },
+      { blastId: 'b1', status: 'SENT', sentAt: new Date(T), openCount: 5, openedAt: new Date(T + 7_000), groupSentAt: new Date(T), lastOpenedAt: new Date(T + 12_000) },
+      { blastId: 'b1', status: 'SENT', sentAt: new Date(T), openCount: 1, openedAt: new Date(T + 900_000), groupSentAt: new Date(T), lastOpenedAt: new Date(T + 900_000) },
+    ]);
+    const j = await (await get()).json();
+    expect(j.stats).toMatchObject({ opens: 1, openedRecruiters: 1 });
   });
 
   it('404s for a send that does not exist', async () => {

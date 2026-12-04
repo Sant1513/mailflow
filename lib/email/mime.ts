@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { EmailAttachment } from './provider';
+import { stripTrackingPixels } from './stripPixels';
 
 /**
  * RFC 2822 message construction.
@@ -202,7 +203,8 @@ export function buildQuotedTrail(
   const dateStr = `${datePart} at ${timePart}`;
   const name = last.senderName ?? '';
   const email = last.senderEmail ?? '';
-  const body = last.htmlBody ?? '<p>(no content)</p>';
+  // Our own open pixel is not carried into the quote: the recruiter's mail client would load it again and count another open.
+  const body = stripTrackingPixels(last.htmlBody ?? '<p>(no content)</p>');
   return (
     `<br><br>` +
     `<div class="gmail_quote">` +

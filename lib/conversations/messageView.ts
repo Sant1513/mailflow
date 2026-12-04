@@ -1,4 +1,5 @@
 import { sanitizeEmailHtml } from '@/lib/templates/sanitize';
+import { stripTrackingPixels } from '@/lib/email/stripPixels';
 import { escapeHtml } from '@/lib/templates/variables';
 
 /**
@@ -117,7 +118,8 @@ export function tidyEmailHtml(html: string): string {
 
 export function splitMessageBody(input: { htmlBody?: string | null; plainTextBody?: string | null; snippet?: string | null }): SplitBody {
   if (input.htmlBody && input.htmlBody.trim()) {
-    const clean = tidyEmailHtml(sanitizeEmailHtml(input.htmlBody));
+    // Our own open pixel inside a quoted original is not loaded: reading mail here must not count as a recruiter opening it.
+    const clean = tidyEmailHtml(sanitizeEmailHtml(stripTrackingPixels(input.htmlBody)));
     const at = quotedHtmlStart(clean);
     if (at > 0) {
       const main = clean.slice(0, at);

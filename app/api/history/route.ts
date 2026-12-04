@@ -5,6 +5,7 @@ import { withErrorHandling } from '@/lib/api/respond';
 import { resolveWorkspaceId } from '@/lib/permissions/workspace';
 import { EmailJobStatus, MessageDirection, Prisma } from '@prisma/client';
 import { blastScope } from '@/lib/orgs/scope';
+import { recipientOpens } from '@/lib/recruiterSend/openStats';
 
 /**
  * §61/§126 workspace email history. Two views over immutable rows:
@@ -54,7 +55,7 @@ export const GET = withErrorHandling(async (req) => {
         select: {
           id: true, email: true, name: true, status: true, skipReason: true, sentAt: true, openedAt: true, openCount: true, repliedAt: true,
           blast: { select: { id: true, name: true, subject: true, round: true, parentBlastId: true, orgUnitId: true, createdById: true } },
-          group: { select: { fromEmail: true } },
+          group: { select: { fromEmail: true, sentAt: true, lastOpenedAt: true } },
         },
       }),
       prisma.recruiterBlastRecipient.count({ where }),
@@ -72,7 +73,11 @@ export const GET = withErrorHandling(async (req) => {
     return NextResponse.json({
       direction,
       canSee: !!scopeWhere,
-      items: rows.map((r) => ({ ...r, blast: { ...r.blast, sentBy: nameOf.get(r.blast.createdById) ?? null, orgName: r.blast.orgUnitId ? orgNames.get(r.blast.orgUnitId) ?? null : null } })),
+      // Opens are the counted ones (lib/recruiterSend/opens.ts), the same as on the send's own page.
+      items: rows.map(({ group, ...r }) => {
+        const opens = recipientOpens({ ...r, group });
+        return { ...r, group: group ? { fromEmail: group.fromEmail } : null, openCount: opens.count, openedAt: opens.at, blast: { ...r.blast, sentBy: nameOf.get(r.blast.createdById) ?? null, orgName: r.blast.orgUnitId ? orgNames.get(r.blast.orgUnitId) ?? null : null } };
+      }),
       filters: { senders, orgs },
       total,
       counts: Object.fromEntries(byStatus.map((s) => [s.status, s._count._all])),

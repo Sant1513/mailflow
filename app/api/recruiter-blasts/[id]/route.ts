@@ -15,6 +15,7 @@ import { readVideo, videoLinkCard, videoSchema } from '@/lib/recruiterSend/video
 import { Prisma } from '@prisma/client';
 import { waitUntil } from '@vercel/functions';
 import { nudgeStuckSends } from '@/lib/recruiterSend/worker';
+import { blastOpenTotals, recipientsPage, withGroupOpens } from '@/lib/recruiterSend/openStats';
 
 /** One recruiter send: everything the page shows (GET), edit a draft (PATCH), delete a draft (DELETE). */
 export const dynamic = 'force-dynamic';
@@ -29,26 +30,21 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
   try { waitUntil(nudgeStuckSends('page').catch(() => 0)); } catch { void nudgeStuckSends('page').catch(() => 0); }
 
   // Totals come from the whole send, not the capped lists below (groups 500, recruiters 200 a page).
-  const [groupTotals, openedRecruiters] = await Promise.all([
-    prisma.recruiterBlastGroup.groupBy({ by: ['status'], where: { blastId: blast.id }, _count: { _all: true }, _sum: { openCount: true } }),
-    prisma.recruiterBlastRecipient.count({ where: { blastId: blast.id, openCount: { gt: 0 } } }),
+  // Every open number goes through lib/recruiterSend/opens.ts (see openStats.ts): bounced and scanner hits do not count.
+  const [groupTotals, openTotals] = await Promise.all([
+    prisma.recruiterBlastGroup.groupBy({ by: ['status'], where: { blastId: blast.id }, _count: { _all: true } }),
+    blastOpenTotals(blast),
   ]);
   const stats = {
     messagesSent: groupTotals.find((g) => g.status === 'SENT')?._count._all ?? 0,
     messagesTotal: groupTotals.reduce((n, g) => n + g._count._all, 0),
-    opens: groupTotals.reduce((n, g) => n + (g._sum.openCount ?? 0), 0),
-    openedRecruiters,
+    opens: openTotals.opens,
+    openedRecruiters: openTotals.openedRecruiters,
   };
-  const [statusCounts, replied, recipients, groups, mailboxes, me] = await Promise.all([
+  const [statusCounts, replied, recipients, rawGroups, mailboxes, me] = await Promise.all([
     prisma.recruiterBlastRecipient.groupBy({ by: ['status'], where: { blastId: blast.id }, _count: { _all: true } }),
     prisma.recruiterBlastRecipient.count({ where: { blastId: blast.id, repliedAt: { not: null } } }),
-    prisma.recruiterBlastRecipient.findMany({
-      where: { blastId: blast.id },
-      orderBy: [{ repliedAt: { sort: 'desc', nulls: 'last' } }, { openCount: 'desc' }, { email: 'asc' }],
-      skip: (page - 1) * 200,
-      take: 200,
-      select: { email: true, name: true, status: true, skipReason: true, sentAt: true, openedAt: true, openCount: true, repliedAt: true },
-    }),
+    recipientsPage(blast, page),
     prisma.recruiterBlastGroup.findMany({
       where: { blastId: blast.id },
       orderBy: { seq: 'asc' },
@@ -58,6 +54,7 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
     sendableMailboxes(session, blastOrgId),
     prisma.user.findUnique({ where: { id: session.userId }, select: { emailSignature: true } }),
   ]);
+  const groups = await withGroupOpens(rawGroups, blast.mode);
   const [orgOptions, orgRow] = await Promise.all([sendableOrgs(session), blastOrgId ? prisma.orgUnit.findUnique({ where: { id: blastOrgId }, select: { id: true, name: true, domains: true } }) : null]);
   const usage = await Promise.all(mailboxes.map(async (m) => ({ id: m.id, sentLast24h: (await usageLast24h(m.id)).messages })));
   const counts = Object.fromEntries(statusCounts.map((c) => [c.status, c._count._all]));

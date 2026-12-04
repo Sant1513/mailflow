@@ -5,6 +5,7 @@ import { withErrorHandling } from '@/lib/api/respond';
 import { audit } from '@/lib/audit/log';
 import { allowedMailboxIds, loadBlast, requireBlastAdmin, requireBlastReader } from '@/lib/recruiterSend/access';
 import { orgOfSend } from '@/lib/orgs/units';
+import { blastsOpenTotals } from '@/lib/recruiterSend/openStats';
 import { applyAudience, FOLLOW_UP_SEGMENTS, followUpSubject, LEGACY_AUDIENCES, NOT_REPLIED_SEGMENTS, parseSegments } from '@/lib/recruiterSend/followUp';
 
 /**
@@ -34,17 +35,19 @@ export const GET = withErrorHandling(async () => {
   ]);
   const ids = [...new Set([...finished.map((b) => b.id), ...followUps.map((b) => b.id)])];
   const parentIds = [...new Set(followUps.map((f) => f.parentBlastId!))];
-  const [counts, replied, opened, children, parents] = ids.length
+  const modeOf = new Map([...finished, ...followUps].map((b) => [b.id, b.mode]));
+  const [counts, replied, openTotals, children, parents] = ids.length
     ? await Promise.all([
         prisma.recruiterBlastRecipient.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, status: 'SENT' }, _count: { _all: true } }),
         prisma.recruiterBlastRecipient.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, repliedAt: { not: null } }, _count: { _all: true } }),
-        prisma.recruiterBlastRecipient.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, openCount: { gt: 0 } }, _count: { _all: true } }),
+        // "Opened" is counted by lib/recruiterSend/opens.ts: bounced and scanner hits are not opens.
+        blastsOpenTotals(ids.map((id) => ({ id, mode: modeOf.get(id) ?? 'INDIVIDUAL' }))),
         prisma.recruiterBlast.groupBy({ by: ['parentBlastId'], where: { parentBlastId: { in: ids } }, _count: { _all: true } }),
         prisma.recruiterBlast.findMany({ where: { id: { in: parentIds } }, select: { id: true, name: true } }),
       ])
-    : [[], [], [], [], []];
+    : [[], [], new Map<string, { opens: number; openedRecruiters: number }>(), [], []];
   const n = (rows: { blastId: string; _count: { _all: number } }[], id: string) => rows.find((r) => r.blastId === id)?._count._all ?? 0;
-  const stats = (id: string) => ({ sent: n(counts, id), replied: n(replied, id), opened: n(opened, id) });
+  const stats = (id: string) => ({ sent: n(counts, id), replied: n(replied, id), opened: openTotals.get(id)?.openedRecruiters ?? 0 });
   return NextResponse.json({
     sources: finished
       .map((b) => ({ ...b, ...stats(b.id), followUps: children.find((c) => c.parentBlastId === b.id)?._count._all ?? 0 }))

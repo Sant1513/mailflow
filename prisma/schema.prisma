@@ -1737,10 +1737,34 @@ model RecruiterBlastGroup {
 
   blast      RecruiterBlast            @relation(fields: [blastId], references: [id], onDelete: Cascade)
   recipients RecruiterBlastRecipient[]
+  openEvents RecruiterBlastOpenEvent[]
 
   @@unique([blastId, seq])
   @@index([accountId, status, sentAt])
   @@index([messageIdHeader])
+}
+
+/// Every hit on the open pixel of a Recruiter send, kept whole (from 4 Dec 2026): when, from which
+/// address and browser, and whether it was counted. The counters on RecruiterBlastGroup and
+/// RecruiterBlastRecipient hold what was counted; this table is the evidence behind them, so the
+/// rule can be checked and tuned (lib/recruiterSend/opens.ts, lib/email/botDetect.ts).
+model RecruiterBlastOpenEvent {
+  id        String   @id @default(cuid())
+  blastId   String
+  groupId   String
+  at        DateTime @default(now())
+  ip        String?
+  userAgent String?
+  /// Counted as a reading of the email (it moved the counters).
+  counted   Boolean
+  /// Why it was not counted: a scanner, Apple Mail Privacy Protection, a hit within a minute of
+  /// sending, a repeat view within 30 minutes, an email that bounced or never went out.
+  reason    String?
+
+  group RecruiterBlastGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, at])
+  @@index([blastId, at])
 }
 
 /// Profile photos of people we email, from each connected mailbox's Google "Other contacts"
