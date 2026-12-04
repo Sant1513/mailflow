@@ -127,12 +127,14 @@ Used while the free Supabase project is over its limits: the laptop is the **onl
 
 - `MAILFLOW_DATA\supabase.env` is renamed to `supabase.env.paused`. With no `supabase.env`, `start.mjs` runs the laptop as always active, sets `MAILFLOW_STANDALONE=1` for the app, and writes the switch row (`SystemState`) in the laptop's own database every 30 s. Nothing is pushed to or pulled from the cloud, and the laptop never hands back by itself.
 - Vercel has `MAILFLOW_LAPTOP_URL` set to the laptop's public address (`LAPTOP_PUBLIC_URL`). The front door (`middleware.ts`) then forwards everything there without reading the cloud database, and never runs the cloud timers.
-- `BACKUP_COPY_DIR` in `app.env` (a OneDrive folder) gets a second copy of every nightly backup (last 3 kept) and of `files\`.
+- Nothing connects to Supabase at all (2026-12-04): its 7 pg_cron timers are switched off (their original definitions are saved in `MAILFLOW_DATA\supabase-cron-jobs.backup.json`), the Vercel build skips `prisma migrate deploy` when `MAILFLOW_LAPTOP_URL` is set, and Vercel's production `DATABASE_URL` / `DIRECT_URL` point at an unreachable placeholder. The real Supabase URLs are still in `supabase.env.paused`.
+- `BACKUP_COPY_DIR` in `app.env` is left unset on purpose: backups stay on the laptop only (`backups\`, 7 kept).
 
 **If the laptop is off:** the site shows "MailFlow is paused for now" (503). Nothing is lost, and nothing runs anywhere else. Links in emails already sent still work: click links redirect to their destination (the click isn't counted) and open pixels answer with an empty image; unsubscribe and RSVP links need the laptop and work again when it is back. When it returns, overdue jobs run, half-sent emails are checked against the Gmail Sent folder, and sign-ins carry on (sessions are in the laptop database).
 
 **Going back to Supabase** (when the project is restored or upgraded):
 
+0. Put Supabase's connection back first: in Vercel production set `DATABASE_URL` to `SUPABASE_DATABASE_URL` and `DIRECT_URL` to `SUPABASE_DIRECT_URL` from `supabase.env.paused`, and switch the timers on again with `select cron.alter_job(<id>, active := true)` for jobs 1-7 (`select jobid, jobname from cron.job`; the saved JSON lists each one). Don't redeploy until step 2, so the pinned front door keeps working.
 1. Rename `supabase.env.paused` back to `supabase.env`, then create `restart.request`. The laptop follows the cloud's switch row again, which says "laptop", so it stays active and the next push (within 30 minutes, once something has changed) rewrites the cloud copy from the laptop.
 2. In Vercel, remove `MAILFLOW_LAPTOP_URL` and redeploy. The front door follows the switch row again.
 3. When the cloud copy is current (Settings → Server → "Last copy between servers"), switch to the cloud there if you want it back as the main server. That is the normal handover, with a full copy.
