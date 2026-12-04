@@ -17,6 +17,7 @@ const LOCAL_BROWSERS = [
   '/usr/bin/google-chrome',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
+  '/snap/bin/chromium',
 ];
 
 function isServerless(): boolean {

@@ -27,6 +27,11 @@
  * ("standalone": README.md, "Standalone mode").
  * Postgres runs from ./node_modules (no installer), listens on 127.0.0.1 only, and is backed up
  * every night (7 days kept). If the app stops unexpectedly while active, it is restarted.
+ *
+ * The same script runs on Linux (an Oracle Cloud server, see install-linux.sh and README.md,
+ * "Moving to a Linux server"): platform differences live in platform.mjs, and systemd starts it
+ * again after restart.request. MAILFLOW_PASSIVE=1 (app.env) brings up only the database and the
+ * build, for filling a new server before it goes live; PG_TIMEZONE pins the database time zone.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -35,13 +40,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createGzip } from 'node:zlib';
-import { pipeline } from 'node:stream/promises';
 import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
-import copyStreams from 'pg-copy-streams';
+import { writeBackup } from './backup.mjs';
 import { copyDatabase } from './copy-db.mjs';
 import { NOW, stateUpdate } from './switch-sql.mjs';
+import { killTree, listenerPids, npmCliPath, pgBinDir, pgCtlName, tailscalePath } from './platform.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(HERE, '..');
@@ -51,8 +55,9 @@ const LOG_DIR = path.join(DATA, 'logs');
 const BACKUP_DIR = path.join(DATA, 'backups');
 const STATE_FILE = path.join(DATA, 'state.json');
 const LOCK_FILE = path.join(DATA, 'server.lock');
-const PG_PORT = 5433;
-const APP_PORT = 3100;
+// Fixed in normal use; MAILFLOW_PG_PORT / MAILFLOW_APP_PORT let a test run a second copy beside the first.
+const PG_PORT = Number(process.env.MAILFLOW_PG_PORT) || 5433;
+const APP_PORT = Number(process.env.MAILFLOW_APP_PORT) || 3100;
 const APP_LOCAL = `http://127.0.0.1:${APP_PORT}`;
 
 for (const dir of [DATA, LOG_DIR, BACKUP_DIR]) fs.mkdirSync(dir, { recursive: true });
@@ -157,9 +162,10 @@ function runStep(label, args) {
 // Postgres for Windows needs the Microsoft Visual C++ runtime. If Windows doesn't have it
 // installed, copies kept in MAILFLOW_DATA\runtime are placed next to the Postgres programs
 // (Microsoft's "app-local" deployment); reinstalling packages removes them, so check every start.
-const PG_BIN = path.join(HERE, 'node_modules', '@embedded-postgres', 'windows-x64', 'native', 'bin');
+const PG_BIN = pgBinDir(HERE); // windows-x64 on the laptop, linux-arm64 / linux-x64 on a Linux server
 const VC_DLLS = ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll'];
 function ensureVcRuntime() {
+  if (process.platform !== 'win32') return; // Windows only
   const system32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
   for (const dll of VC_DLLS) {
     if (fs.existsSync(path.join(system32, dll)) || fs.existsSync(path.join(PG_BIN, dll))) continue;
@@ -168,6 +174,7 @@ function ensureVcRuntime() {
   }
 }
 
+const PG_TIMEZONE = /^[A-Za-z0-9_\/+-]+$/.test(APP_ENV.PG_TIMEZONE || '') ? APP_ENV.PG_TIMEZONE : '';
 let pgServer;
 async function startDatabase() {
   ensureVcRuntime();
@@ -179,7 +186,9 @@ async function startDatabase() {
     authMethod: 'scram-sha-256',
     persistent: true,
     initdbFlags: ['--encoding=UTF8', '--no-locale'],
-    postgresFlags: ['-c', 'listen_addresses=127.0.0.1'],
+    // PG_TIMEZONE (app.env) pins the database's time zone. The Linux server sets UTC, which is what
+    // Prisma stores and what the cloud database always used; unset, Postgres follows the machine.
+    postgresFlags: ['-c', 'listen_addresses=127.0.0.1', ...(PG_TIMEZONE ? ['-c', `timezone=${PG_TIMEZONE}`, '-c', `log_timezone=${PG_TIMEZONE}`] : [])],
     onLog: () => {},
     onError: (e) => log('[postgres]', String(e).trim()),
   });
@@ -192,7 +201,7 @@ async function startDatabase() {
   } catch (err) {
     // A database left running by an earlier copy of this script (e.g. after a crash): stop it and retry.
     log('Database did not start, stopping any leftover copy and retrying:', String(err?.message ?? err));
-    const pgCtl = path.join(PG_BIN, 'pg_ctl.exe');
+    const pgCtl = path.join(PG_BIN, pgCtlName());
     spawnSync(pgCtl, ['stop', '-D', PG_DIR, '-m', 'fast'], { stdio: 'ignore', windowsHide: true });
     await sleep(2000);
     await pgServer.start();
@@ -214,15 +223,10 @@ let stopping = false;
 // An app left running by an earlier copy of this script (killed without a clean stop) still
 // holds the port, so the new one could never start. Stop whatever is listening there first.
 function freeAppPort() {
-  const r = spawnSync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'utf8', windowsHide: true });
-  const pids = new Set();
-  for (const line of (r.stdout ?? '').split(/\r?\n/)) {
-    const m = line.trim().split(/\s+/);
-    if (m[1] === `127.0.0.1:${APP_PORT}` && m[3] === 'LISTENING' && Number(m[4]) !== process.pid) pids.add(m[4]);
-  }
-  for (const pid of pids) {
+  for (const pid of listenerPids(APP_PORT)) {
+    if (pid === process.pid) continue;
     log(`Stopping a leftover app (pid ${pid}) on port ${APP_PORT}.`);
-    spawnSync('taskkill', ['/PID', pid, '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    killTree(pid);
   }
 }
 
@@ -328,7 +332,7 @@ async function stopRecruiterRunner(maxMs = 90_000) {
   for (let t = 0; t < maxMs && runner === child; t += 500) await sleep(500);
   if (runner === child) {
     log('The laptop recruiter sender did not stop in time; ending it.');
-    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    killTree(child.pid);
     runner = null;
   }
 }
@@ -369,7 +373,7 @@ async function stopScanRunner(maxMs = 90_000) {
   for (let t = 0; t < maxMs && scanRunner === child; t += 500) await sleep(500);
   if (scanRunner === child) {
     log('The laptop mailbox readers did not stop in time; ending them.');
-    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    killTree(child.pid);
     scanRunner = null;
   }
 }
@@ -542,24 +546,9 @@ async function backupBeforePull() {
 
 async function backupTo(name) {
   const dir = path.join(BACKUP_DIR, name);
-  const tmp = `${dir}.partial`;
-  fs.rmSync(tmp, { recursive: true, force: true });
-  fs.mkdirSync(tmp, { recursive: true });
-  const client = new pg.Client({ connectionString: DATABASE_URL.replace(/\?.*$/, '') });
-  await client.connect();
-  try {
-    const { rows } = await client.query(`select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1`);
-    for (const { table_name: t } of rows) {
-      const stream = client.query(copyStreams.to(`COPY "${t}" TO STDOUT WITH (FORMAT csv, HEADER)`));
-      await pipeline(stream, createGzip(), fs.createWriteStream(path.join(tmp, `${t}.csv.gz`)));
-    }
-    fs.writeFileSync(path.join(tmp, 'tables.json'), JSON.stringify(rows.map((r) => r.table_name)));
-  } finally {
-    await client.end();
-  }
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.renameSync(tmp, dir);
-  log(`Backup written to ${dir}.`);
+  // One snapshot of the whole database, with row counts (backup.mjs); restore-backup.mjs loads it back.
+  const r = await writeBackup(DATABASE_URL.replace(/\?.*$/, ''), dir);
+  log(`Backup written to ${dir} (${r.tables} tables, ${r.rows} rows).`);
 }
 
 let backingUp = false;
@@ -581,7 +570,7 @@ function tickBackup() {
 // the Funnel setting for the app is switched off and on again (at most every 10 minutes).
 // Only the app's own port (443 → 3100) is touched; other Funnel entries are left alone.
 const PUBLIC_URL = (APP_ENV.NEXTAUTH_URL || '').replace(/\/+$/, '');
-const TAILSCALE = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Tailscale', 'tailscale.exe');
+const TAILSCALE = tailscalePath();
 let publicUp = null;
 let publicFails = 0;
 let publicDownSince = 0;
@@ -1128,7 +1117,7 @@ const BUILT_FILE = path.join(DATA, 'built-commit.txt');
 // that adds a library fails to build here ("Module not found") while the cloud builds fine.
 const DEPS_FILE = path.join(DATA, 'deps-hash.txt');
 const PACKAGE_LOCK = path.join(APP_DIR, 'package-lock.json');
-const NPM_CLI = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+const NPM_CLI = npmCliPath();
 const depsHash = fs.existsSync(PACKAGE_LOCK) ? createHash('sha256').update(fs.readFileSync(PACKAGE_LOCK)).digest('hex') : '';
 if (depsHash && (!fs.existsSync(DEPS_FILE) || fs.readFileSync(DEPS_FILE, 'utf8').trim() !== depsHash)) {
   if (!fs.existsSync(NPM_CLI)) {
@@ -1145,6 +1134,19 @@ if (!fs.existsSync(path.join(APP_DIR, '.next', 'BUILD_ID')) || builtCommit !== c
   if (!runStep(`Building the app for ${commit.slice(0, 7)} (takes a few minutes)`, [PRISMA_BIN, 'generate'])) fail('prisma generate');
   if (!runStep('Building the app', [NEXT_BIN, 'build'])) fail('build');
   fs.writeFileSync(BUILT_FILE, commit);
+}
+if (APP_ENV.MAILFLOW_PASSIVE === '1') {
+  // Used while a new server is being filled (docs: README.md, "Moving to a Linux server"): the
+  // database, its tables and the build are ready, but the app, the jobs, the sender and the
+  // heartbeat are NOT running, so nothing can send or write while the data is copied in.
+  log('MAILFLOW_PASSIVE=1: database, migrations and build only; the app and every job are OFF. Remove it from app.env and create restart.request to go live.');
+  fs.rmSync(RESTART_FILE, { force: true });
+  setInterval(() => {
+    if (!fs.existsSync(RESTART_FILE)) return;
+    fs.rmSync(RESTART_FILE, { force: true });
+    shutdown('restart requested');
+  }, 5000);
+  await new Promise(() => {}); // stay up (the database keeps running)
 }
 if (control) {
   log(`Server switch: following the cloud database${LAPTOP_PUBLIC_URL ? `; public address ${LAPTOP_PUBLIC_URL}` : ' (LAPTOP_PUBLIC_URL not set in app.env!)'}.`);

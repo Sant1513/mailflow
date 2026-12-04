@@ -1,0 +1,50 @@
+name: Linux server
+
+# Proves the MailFlow server (laptop-server/start.mjs) runs on Linux, x64 and arm64 (the arm64 runner
+# is the same architecture as an Oracle Cloud Ampere server), and that moving it to a second server
+# loses nothing: laptop-server/e2e-server.mjs. Throwaway data only, no secrets, no real mailboxes.
+on:
+  workflow_dispatch:
+  push:
+    branches: [oracle-linux]
+    paths:
+      - 'laptop-server/**'
+      - 'lib/documents/browser-pdf.ts'
+      - '.github/workflows/linux-server.yml'
+  pull_request:
+    paths:
+      - 'laptop-server/**'
+      - '.github/workflows/linux-server.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: e2e (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install packages
+        run: |
+          npm ci --include=dev --no-audit --no-fund
+          cd laptop-server && npm ci --no-audit --no-fund
+      - name: Platform tests
+        run: npx vitest run tests/system/platform.test.ts
+      - name: Chromium for the signing-PDF check
+        run: |
+          npx --yes playwright@1.49 install --with-deps chromium
+          echo "CHROME_PATH=$(ls "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -n 1)" >> "$GITHUB_ENV"
+      - name: Two servers, a move between them, same sign-in afterwards
+        env:
+          E2E_PDF: '1'
+        run: node laptop-server/e2e-server.mjs

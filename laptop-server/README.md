@@ -141,6 +141,74 @@ Used while the free Supabase project is over its limits: the laptop is the **onl
 
 Do step 1 only when the Supabase project is healthy: a copy to the cloud rewrites its whole database in one transaction, which briefly needs about twice the space.
 
+## Moving to a Linux server (Oracle Cloud Always Free)
+
+So MailFlow keeps running when the laptop is off. The server is a copy of this one on Linux: the same `start.mjs`, the same Postgres, the same app, reached the same way (Vercel forwards to it through Tailscale Funnel). Only one server is ever live; the laptop stays as the way back.
+
+**What carries over, and how it is proven** (the point of this procedure: nothing lost, nobody signed out, no connection to redo):
+
+| What | How it moves | Proof |
+| --- | --- | --- |
+| Every table (sessions, users, mailboxes and their tokens, sends, replies, suppressions, templates, settings) | `move-data.mjs`: one snapshot, one transaction | Every table's content is hashed on the source snapshot and on the copy before it commits; any difference rolls the whole copy back |
+| Sign-ins | Sessions are database rows, so they move with the data. `NEXTAUTH_SECRET` and the public address (`NEXTAUTH_URL`, the Vercel address) do not change | e2e test: the same session cookie signs the same user in on the new server |
+| Gmail / Google / Slack / Sheets connections | Tokens are encrypted with `ENCRYPTION_KEY`; `app.env` is copied unchanged (only the three lines below differ) | e2e test: tokens encrypted on the old server decrypt on the new one |
+| Files folder (signed documents) | `files/` copied, then hashed on both sides | `hash-files.mjs` output identical |
+| Gmail push, Google sign-in redirects, links in sent emails | They point at the Vercel address, which does not change | none needed |
+| Backups | Nightly on the server, and `pull-backup.mjs` fetches the newest to your own computer | `restore-backup.mjs` checks every row count; e2e test restores a backup and compares |
+
+`laptop-server/e2e-server.mjs` runs all of that on two throwaway servers (GitHub Actions: `.github/workflows/linux-server.yml`, on x64 and on arm64, the architecture of Oracle's Ampere servers).
+
+**Your part: the Oracle account** (nobody else can do this for you). Sign up at oracle.com/cloud/free, choosing the home region with care (it cannot be changed, and the free Arm servers are sometimes "out of capacity" in busy regions: pick one with capacity, e.g. Mumbai or Hyderabad, and retry later if needed). Upgrade the account to Pay As You Go: Oracle says Always Free resources stay free after the upgrade, and it protects the server from the idle clean-up (Oracle may reclaim a free instance whose CPU, network and memory all stay under 20% for 7 days). Then create one instance: image Canonical Ubuntu 24.04 (aarch64), shape VM.Standard.A1.Flex with 2 OCPUs and 12 GB (the Always Free amount since June 2026), a 100 GB boot volume, and your SSH public key. Leave every inbound rule closed except SSH (22): people never connect to this server directly.
+
+**1. Install** (on the server, over SSH):
+
+```bash
+git clone https://github.com/Sant1513/mailflow.git ~/mailflow-app && cd ~/mailflow-app
+bash laptop-server/install-linux.sh
+sudo tailscale up --hostname=mailflow-server        # open the printed link and approve the machine
+```
+
+**2. Settings.** Copy the laptop's `app.env` over the tailnet (never through git or a chat) and change only these lines:
+
+```powershell
+scp C:\Users\abhis\mailflow-data\app.env ubuntu@mailflow-server:mailflow-data/app.env
+```
+
+- `LAPTOP_PUBLIC_URL=https://mailflow-server.<your-tailnet>.ts.net` (this server's Funnel address)
+- `PG_TIMEZONE=UTC` (the cloud database always ran in UTC; the laptop's runs in IST, which only matters to hand-written SQL)
+- `MAILFLOW_PASSIVE=1` (first start: database, tables and build only; no app, no jobs, nothing can send)
+
+Everything else (`NEXTAUTH_URL`, the secrets, the keys) stays exactly as on the laptop. Then `sudo systemctl restart mailflow`, wait for the line "MAILFLOW_PASSIVE=1: database, migrations and build only" in `~/mailflow-data/logs/server.log` (the first build takes a few minutes), and publish it: `tailscale funnel --bg --https=443 http://127.0.0.1:3100`.
+
+**3. Rehearsal** (the laptop stays live; nothing on it is written). From the laptop, open a tunnel to the server's database in one window and run the move in another; it ends with a line saying every table was checked:
+
+```powershell
+ssh -N -L 55433:127.0.0.1:5433 ubuntu@mailflow-server
+```
+
+```powershell
+$l = Get-Content $env:USERPROFILE\mailflow-data\db.json | ConvertFrom-Json
+$r = ssh ubuntu@mailflow-server "cat mailflow-data/db.json" | ConvertFrom-Json
+$env:MOVE_FROM_URL = "postgresql://$($l.user):$($l.password)@127.0.0.1:5433/$($l.database)"
+$env:MOVE_TO_URL = "postgresql://$($r.user):$($r.password)@127.0.0.1:55433/$($r.database)"
+node laptop-server\move-data.mjs
+```
+
+The copy takes about a minute for today's data (about 450,000 rows, 250 MB). Run it as often as you like; each run replaces the server's data.
+
+**4. Cutover** (about 10 minutes; while it runs people see "MailFlow is paused for now", emails already waiting go out afterwards, and links in sent emails keep working):
+
+1. On the laptop, make the data stand still: add `MAILFLOW_PASSIVE=1` to `app.env`, create `restart.request`. Wait for "MAILFLOW_PASSIVE=1" in `logs\server.log` (the database stays up, the app and every job are off).
+2. Run the move (step 3). Copy the files too: `scp -r C:\Users\abhis\mailflow-data\files ubuntu@mailflow-server:mailflow-data/`, then compare `node laptop-server\hash-files.mjs <folder>` on both sides.
+3. On the server remove `MAILFLOW_PASSIVE=1` from `app.env`, `touch ~/mailflow-data/restart.request`; wait for "Ready." and "Role: ACTIVE".
+4. In Vercel (production) set `MAILFLOW_LAPTOP_URL` to the server's Funnel address and redeploy. Check https://mailflowbymasai.vercel.app/api/ping and sign in.
+5. On the laptop stop MailFlow for good (two live servers would send everything twice): delete or rename `MailFlow server.vbs` in the Startup folder, and keep the laptop's `app.env` set to `MAILFLOW_PASSIVE=1`.
+6. Schedule `pull-backup.mjs` (see its header) so your own computer keeps the newest backup.
+
+**Way back** (the laptop's own data is never changed by any of this, so it is always a complete copy as of the cutover): put the server in passive mode (`MAILFLOW_PASSIVE=1`, restart), start the laptop in passive mode too, run the move the other way (swap `MOVE_FROM_URL` and `MOVE_TO_URL`; the tunnel still goes to the server), then on the laptop remove `MAILFLOW_PASSIVE=1`, put the Startup script back and create `restart.request`, set `MAILFLOW_LAPTOP_URL` back to the laptop's Funnel address in Vercel and redeploy. Work done on the server in the meantime comes back with the data.
+
+**If the server is ever lost:** `node laptop-server\restore-backup.mjs <backup folder>` loads the newest pulled backup into any MailFlow database (checks every table's row count before it commits).
+
 ## What keeps it running
 
 - **`install.mjs`** adds `MailFlow server.vbs` to the Windows Startup folder. The server starts with no window whenever you sign in, and starts again a minute after it ever stops. Only one copy ever runs (`server.lock`).
