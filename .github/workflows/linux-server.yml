@@ -48,3 +48,61 @@ jobs:
         env:
           E2E_PDF: '1'
         run: node laptop-server/e2e-server.mjs
+
+  installer:
+    # install-linux.sh and the systemd service, exactly as they will be run on the Oracle server:
+    # install, start passive, restart by request (systemd brings it back), stop cleanly.
+    name: installer and service (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Run the installer
+        run: bash laptop-server/install-linux.sh
+      - name: Start the service (passive), restart it by request, stop it
+        run: |
+          DATA="$HOME/mailflow-data"
+          cat > "$DATA/app.env" <<EOF
+          NEXTAUTH_URL=http://127.0.0.1:3100
+          NEXT_PUBLIC_APP_URL=http://127.0.0.1:3100
+          LAPTOP_PUBLIC_URL=http://127.0.0.1:3100
+          GOOGLE_CLIENT_ID=ci
+          GOOGLE_CLIENT_SECRET=ci
+          ALLOWED_EMAIL_DOMAIN=ci.test
+          NEXTAUTH_SECRET=$(openssl rand -hex 32)
+          AUTH_SECRET=$(openssl rand -hex 32)
+          ENCRYPTION_KEY=$(openssl rand -base64 32)
+          CRON_SECRET=$(openssl rand -hex 16)
+          PG_TIMEZONE=UTC
+          MAILFLOW_PASSIVE=1
+          EOF
+          LOG="$DATA/logs/server.log"
+          waitfor() { # waitfor <count> <pattern> <seconds>
+            for i in $(seq 1 "$3"); do
+              [ -f "$LOG" ] && [ "$(grep -c "$2" "$LOG")" -ge "$1" ] && return 0
+              sleep 1
+            done
+            echo "timed out waiting for $2 (x$1)"; return 1
+          }
+          sudo systemctl restart mailflow
+          waitfor 1 'MAILFLOW_PASSIVE=1: database' 900
+          systemctl is-active mailflow
+          touch "$DATA/restart.request"
+          waitfor 2 'MAILFLOW_PASSIVE=1: database' 300   # systemd started it again
+          systemctl is-active mailflow
+          sudo systemctl stop mailflow
+          ! systemctl is-active --quiet mailflow
+          test ! -f "$DATA/server.lock"
+          echo "installer and service ok"
+      - name: Service log on failure
+        if: failure()
+        run: |
+          sudo journalctl -u mailflow --no-pager -n 80 || true
+          tail -n 60 "$HOME/mailflow-data/logs/server.log" || true
