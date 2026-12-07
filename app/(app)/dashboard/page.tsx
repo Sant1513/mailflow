@@ -22,10 +22,10 @@ import {
 import { ApprovalsChart } from '@/components/analytics/Charts';
 import { DayFilter } from '@/components/dashboard/DayFilter';
 import { ScopeFilter } from '@/components/dashboard/ScopeFilter';
-import { BarTrend, Donut, Greeting, HeroCard, QuickAction, StatCard } from '@/components/dashboard/Widgets';
+import { BarTrend, Donut, Greeting, HeroCard, QuickAction, StatCard, type TrendDetail } from '@/components/dashboard/Widgets';
 import { Reveal, Stagger, StaggerItem } from '@/components/motion/Motion';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
-import { windowStart } from '@/lib/analytics/series';
+import { plural, windowStart } from '@/lib/analytics/series';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,14 +58,21 @@ const CAMPAIGN_COLOR = 'hsl(var(--primary) / 0.5)';
 const RECRUITER_COLOR = 'hsl(var(--info))';
 const FOLLOWUP_COLOR = 'hsl(var(--success))';
 
-/** A colour key for the chart's legend. */
-function Key({ color, children }: { color: string; children: React.ReactNode }) {
+/** A colour key for the chart's legend; hovering it says how many different people and campaigns are behind the count. */
+function Key({ color, title, children }: { color: string; title?: string; children: React.ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex items-center gap-1.5" title={title}>
       <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
       {children}
     </span>
   );
+}
+
+/** "153,438 emails · 151,343 recruiters · 50 sends" for a legend count's hover. */
+function hoverText(emails: number, d: TrendDetail | undefined): string {
+  const parts = [plural(emails, ['email', 'emails'])];
+  if (d) parts.push(plural(d.counts.total.people, d.people), plural(d.counts.total.refs, d.refs));
+  return `${parts.join(' · ')}. Click to see the details`;
 }
 
 /** §86/§140 dashboard — workspace numbers, FRT/ART, email chart, approvals, campaigns. */
@@ -136,6 +143,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
         })
       : Promise.resolve(null),
   ]);
+
+  // What a bar (and a legend count) says on hover besides the emails: different people, different campaigns / sends.
+  const campaignDetail: TrendDetail = { counts: series.emailsDetail, people: ['person', 'people'], refs: ['campaign', 'campaigns'] };
+  const recruiterDetail: TrendDetail | undefined = recruiter?.sendsDetail ? { counts: recruiter.sendsDetail, people: ['recruiter', 'recruiters'], refs: ['send', 'sends'] } : undefined;
+  const followUpDetail: TrendDetail | undefined = recruiter?.followUpsDetail ? { counts: recruiter.followUpsDetail, people: ['recruiter', 'recruiters'], refs: ['follow-up', 'follow-ups'] } : undefined;
 
   const replyRate = t.emailsSent > 0 ? Math.round((t.replies / t.emailsSent) * 100) : null;
   const prevReplyRate = prev.emailsSent > 0 ? Math.round((prev.replies / prev.emailsSent) * 100) : null;
@@ -226,14 +238,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
               <div className="font-heading text-sm font-semibold text-foreground">{recruiter ? 'Campaign, Quick Send & Recruiter emails' : 'Campaign & Quick Send emails'}</div>
               {recruiter && (
                 <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                  <Key color={CAMPAIGN_COLOR}>
-                    Campaign & Quick Send <Drill spec={drill('emails-sent', 'Campaign & Quick Send emails sent')}><span className="font-semibold text-foreground">{n(t.emailsSent)}</span></Drill>
+                  <Key color={CAMPAIGN_COLOR} title={hoverText(t.emailsSent, campaignDetail)}>
+                    Campaign & Quick Send <Drill spec={drill('emails-sent', 'Campaign & Quick Send emails sent')} hint={hoverText(t.emailsSent, campaignDetail)}><span className="font-semibold text-foreground">{n(t.emailsSent)}</span></Drill>
                   </Key>
-                  <Key color={RECRUITER_COLOR}>
-                    Recruiter Bulk <Drill spec={drill('recruiter-emails-sent', 'Recruiter Bulk emails', { view: 'first' })}><span className="font-semibold text-foreground">{n(recruiter.sends)}</span></Drill>
+                  <Key color={RECRUITER_COLOR} title={hoverText(recruiter.sends, recruiterDetail)}>
+                    Recruiter Bulk <Drill spec={drill('recruiter-emails-sent', 'Recruiter Bulk emails', { view: 'first' })} hint={hoverText(recruiter.sends, recruiterDetail)}><span className="font-semibold text-foreground">{n(recruiter.sends)}</span></Drill>
                   </Key>
-                  <Key color={FOLLOWUP_COLOR}>
-                    Recruiter follow-ups <Drill spec={drill('recruiter-emails-sent', 'Recruiter follow-up emails', { view: 'follow-up' })}><span className="font-semibold text-foreground">{n(recruiter.followUps)}</span></Drill>
+                  <Key color={FOLLOWUP_COLOR} title={hoverText(recruiter.followUps, followUpDetail)}>
+                    Recruiter follow-ups <Drill spec={drill('recruiter-emails-sent', 'Recruiter follow-up emails', { view: 'follow-up' })} hint={hoverText(recruiter.followUps, followUpDetail)}><span className="font-semibold text-foreground">{n(recruiter.followUps)}</span></Drill>
                   </Key>
                 </div>
               )}
@@ -253,11 +265,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
             label="Campaign & Quick Send"
             color={CAMPAIGN_COLOR}
             drill={drill('emails-sent', 'Emails sent', {}, false)}
+            detail={campaignDetail}
             extras={
               recruiter
                 ? [
-                    { key: 'recruiter', label: 'Recruiter Bulk', color: RECRUITER_COLOR, points: recruiter.sendsByDay, drill: drill('recruiter-emails-sent', 'Recruiter Bulk emails', { view: 'first' }, false) },
-                    { key: 'followUp', label: 'Recruiter follow-ups', color: FOLLOWUP_COLOR, points: recruiter.followUpsByDay, drill: drill('recruiter-emails-sent', 'Recruiter follow-up emails', { view: 'follow-up' }, false) },
+                    { key: 'recruiter', label: 'Recruiter Bulk', color: RECRUITER_COLOR, points: recruiter.sendsByDay, drill: drill('recruiter-emails-sent', 'Recruiter Bulk emails', { view: 'first' }, false), detail: recruiterDetail },
+                    { key: 'followUp', label: 'Recruiter follow-ups', color: FOLLOWUP_COLOR, points: recruiter.followUpsByDay, drill: drill('recruiter-emails-sent', 'Recruiter follow-up emails', { view: 'follow-up' }, false), detail: followUpDetail },
                   ]
                 : []
             }

@@ -35,7 +35,7 @@ function paramsString(spec: DrillSpec, extra: Record<string, string>): URLSearch
   return u;
 }
 
-export function Drill({ spec, children, className = '', block = false }: { spec: DrillSpec; children: ReactNode; className?: string; block?: boolean }) {
+export function Drill({ spec, children, className = '', block = false, hint = 'Click to see the details' }: { spec: DrillSpec; children: ReactNode; className?: string; block?: boolean; /** The hover text (a count can say more about itself, then add the click hint). */ hint?: string }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const Tag = block ? 'div' : 'span';
@@ -50,7 +50,7 @@ export function Drill({ spec, children, className = '', block = false }: { spec:
         role="button"
         tabIndex={0}
         aria-haspopup="dialog"
-        title="Click to see the details"
+        title={hint}
         onClick={show}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {

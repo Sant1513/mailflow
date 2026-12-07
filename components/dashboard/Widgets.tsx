@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { CountUp, EASE } from '@/components/motion/Motion';
 import { Drill, DrillPanel, type DrillSpec } from '@/components/drill/Drill';
+import { plural, type DistinctCounts } from '@/lib/analytics/series';
 
 /** Icons by name, so server components can choose them (functions can't cross to the client). */
 const ICONS: Record<string, LucideIcon> = {
@@ -154,19 +155,59 @@ export function StatCard({ icon, label, value, note, pct, tone, href, invert, dr
 
 const fmtDay = (day: string) => new Date(`${day}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
+/** What the hover says about a series besides its email count: how many different people, and how many different campaigns / sends. */
+export interface TrendDetail { counts: DistinctCounts; people: readonly [string, string]; refs: readonly [string, string] }
+
 /** A further colour stacked on a BarTrend (Recruiter Bulk, follow-ups): same days as the main points. */
-export interface TrendExtra { key: string; label: string; color: string; points: { day: string; value: number }[]; drill?: DrillSpec }
+export interface TrendExtra { key: string; label: string; color: string; points: { day: string; value: number }[]; drill?: DrillSpec; detail?: TrendDetail }
+
+type TrendDatum = { label: string; value: number; from: string; to: string } & Record<string, number | string>;
+
+/** The bar's hover card: the dates, then for each colour its emails, the different people and the campaigns behind them. */
+function TrendTip({ active, payload, series, weekly }: { active?: boolean; payload?: { payload?: TrendDatum }[]; series: { key: string; label: string; color: string; detail?: TrendDetail }[]; weekly: boolean }) {
+  const d = payload?.[0]?.payload;
+  if (!active || !d) return null;
+  const when = weekly || d.from !== d.to ? `${fmtDay(d.from)} to ${fmtDay(d.to)}` : new Date(`${d.from}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+  const shown = series.filter((s) => Number(d[s.key]) > 0);
+  const total = shown.reduce((n, s) => n + Number(d[s.key]), 0);
+  return (
+    <div className="min-w-[200px] rounded-xl border border-border bg-card px-3 py-2.5 text-xs text-foreground shadow-card">
+      <div className="font-semibold">{when}</div>
+      {shown.length === 0 && <div className="mt-1 text-faint">No emails</div>}
+      {shown.map((s) => {
+        const c = s.detail?.counts.byBar[d.from];
+        return (
+          <div key={s.key} className="mt-2">
+            <div className="flex items-center justify-between gap-4">
+              <span className="flex items-center gap-1.5 font-medium"><span className="h-2 w-2 shrink-0 rounded-full" style={{ background: s.color }} />{s.label}</span>
+              <span className="font-semibold">{plural(Number(d[s.key]), ['email', 'emails'])}</span>
+            </div>
+            {c && s.detail && <div className="mt-0.5 pl-3.5 text-[11px] text-faint">{plural(c.people, s.detail.people)} · {plural(c.refs, s.detail.refs)}</div>}
+          </div>
+        );
+      })}
+      {shown.length > 1 && (
+        <div className="mt-2 flex items-center justify-between gap-4 border-t border-border-subtle pt-1.5">
+          <span className="text-faint">Total</span>
+          <span className="font-semibold">{plural(total, ['email', 'emails'])}</span>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * Rounded bars that grow from the baseline; the latest bar is highlighted. Weeks when the window is long.
  * With `extras` the bars are stacked, one solid colour per series (no highlight, so a colour always means one thing),
- * and clicking a colour opens that colour's own list.
+ * and clicking a colour opens that colour's own list. Hovering a bar says, per colour, how many emails, to how many
+ * different people, from how many campaigns or sends (`detail`).
  */
-export function BarTrend({ points, height = 220, drill, label = 'Sent', color = 'hsl(var(--primary) / 0.5)', extras = [] }: { points: { day: string; value: number }[]; height?: number; drill?: DrillSpec; label?: string; /** The main series' colour when stacked. */ color?: string; extras?: TrendExtra[] }) {
+export function BarTrend({ points, height = 220, drill, label = 'Sent', color = 'hsl(var(--primary) / 0.5)', extras = [], detail }: { points: { day: string; value: number }[]; height?: number; drill?: DrillSpec; label?: string; /** The main series' colour when stacked. */ color?: string; extras?: TrendExtra[]; /** Hover details of the main series. */ detail?: TrendDetail }) {
   const [picked, setPicked] = useState<DrillSpec | null>(null);
   const weekly = points.length > 14;
   const stacked = extras.length > 0;
-  type Datum = { label: string; value: number; from: string; to: string } & Record<string, number | string>;
+  type Datum = TrendDatum;
+  const tipSeries = [{ key: 'value', label, color, detail }, ...extras.map((x) => ({ key: x.key, label: x.label, color: x.color, detail: x.detail }))];
   const chunks = weekly ? Array.from({ length: Math.ceil(points.length / 7) }, (_, i) => ({ from: i * 7, to: Math.min(i * 7 + 7, points.length) })) : points.map((_, i) => ({ from: i, to: i + 1 }));
   const sum = (pts: { value: number }[], c: { from: number; to: number }) => pts.slice(c.from, c.to).reduce((n, p) => n + p.value, 0);
   const data: Datum[] = chunks.map((c) => {
@@ -202,11 +243,7 @@ export function BarTrend({ points, height = 220, drill, label = 'Sent', color = 
         <BarChart data={data} margin={{ top: 18, right: 4, left: -18, bottom: 0 }} barCategoryGap="22%">
           <XAxis dataKey="label" tick={{ fill: 'hsl(var(--faint))', fontSize: 11 }} axisLine={false} tickLine={false} />
           <YAxis allowDecimals={false} tick={{ fill: 'hsl(var(--faint))', fontSize: 11 }} axisLine={false} tickLine={false} width={44} />
-          <Tooltip
-            cursor={{ fill: 'hsl(var(--elevated))', radius: 10 } as never}
-            contentStyle={{ background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: 12, fontSize: 12, color: 'hsl(var(--foreground))', boxShadow: 'var(--shadow-card)' }}
-            formatter={(v: number, name: string) => [v.toLocaleString('en-IN'), stacked ? name : weekly ? 'Sent that week' : 'Sent']}
-          />
+          <Tooltip cursor={{ fill: 'hsl(var(--elevated))', radius: 10 } as never} content={<TrendTip series={tipSeries} weekly={weekly} />} />
           <Bar
             dataKey="value"
             name={label}

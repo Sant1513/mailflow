@@ -2,12 +2,16 @@ import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { EmailJobStatus, MessageDirection, MessageClassification, Prisma } from '@prisma/client';
 import {
+  barWidth,
   bucketByDay,
   dayRange,
+  distinctByBar,
   failureRateByDay,
   overallFailurePct,
   windowStart,
   type DayPoint,
+  type DistinctCounts,
+  type DistinctCount,
   type FailureRatePoint,
 } from '@/lib/analytics/series';
 
@@ -118,6 +122,8 @@ export async function totals(scope: Scope, now = new Date(), since?: Date): Prom
 export interface DailySeries {
   days: number;
   emailsByDay: DayPoint[];
+  /** Different people and different campaigns behind each bar of emailsByDay (and the whole window). */
+  emailsDetail: DistinctCounts;
   repliesByDay: DayPoint[];
   failureByDay: FailureRatePoint[];
   /** Window-wide failure percentage, null if nothing was attempted. */
@@ -132,7 +138,7 @@ export async function dailySeries(scope: Scope, days: number, now = new Date()):
   const [sentRows, failedRows, replyRows] = await Promise.all([
     prisma.emailJob.findMany({
       where: { ...jobWhere, status: EmailJobStatus.SENT, sentAt: { gte: since } },
-      select: { sentAt: true },
+      select: { sentAt: true, toEmail: true, campaignId: true },
     }),
     prisma.emailJob.findMany({
       where: { ...jobWhere, status: EmailJobStatus.FAILED, lastAttemptAt: { gte: since } },
@@ -158,6 +164,7 @@ export async function dailySeries(scope: Scope, days: number, now = new Date()):
   return {
     days,
     emailsByDay,
+    emailsDetail: distinctByBar(sentRows.map((r) => ({ at: r.sentAt, person: r.toEmail, ref: r.campaignId })), days, now),
     repliesByDay,
     failureByDay: failureRateByDay(emailsByDay, failedByDay),
     failurePct: overallFailurePct(sentTotal, failedTotal),
@@ -172,6 +179,51 @@ export interface RecruiterSeries {
   /** The whole window (including the partial first day), what the drill list opens. */
   sends: number;
   followUps: number;
+  /** Different recruiters emailed and different sends behind each bar, for the hover. Missing if that count could not be read. */
+  sendsDetail?: DistinctCounts;
+  followUpsDetail?: DistinctCounts;
+}
+
+/**
+ * How many different recruiters were emailed, and by how many different sends, per bar of the chart and over
+ * the whole window, for first sends and follow-ups apart. Counts only recruiters whose email actually went out
+ * (SENT, or BOUNCED later: the message was still delivered to the mail system), the same people the drill list shows.
+ * A "send" here is one Recruiter Bulk Send, or one follow-up round.
+ */
+async function recruiterDistinct(scope: Scope, days: number, now: Date): Promise<{ sends: DistinctCounts; followUps: DistinctCounts }> {
+  const since = windowStart(days, now);
+  const keys = dayRange(days, now);
+  const width = barWidth(days);
+  const owner = 'workspaceId' in scope ? Prisma.sql`b."workspaceId" = ${scope.workspaceId}` : Prisma.sql`b."organizationId" = ${scope.organizationId}`;
+  // The bar a send falls in is counted from the first day shown (a day, or a 7-day chunk); the partial day before it gets
+  // a negative bar number and only counts in the window total (bucket IS NULL is the grouping set of the whole window).
+  const rows = await prisma.$queryRaw<{ bucket: number | bigint | null; follow_up: boolean; people: number | bigint; refs: number | bigint }[]>`
+    WITH x AS (
+      SELECT FLOOR(((((g."sentAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata')::date - ${keys[0]!}::date)::numeric) / ${width}::numeric)::int AS bucket,
+             (b."parentBlastId" IS NOT NULL) AS follow_up,
+             lower(trim(r."email")) AS person,
+             b."id" AS ref
+      FROM "RecruiterBlastRecipient" r
+      JOIN "RecruiterBlastGroup" g ON g."id" = r."groupId"
+      JOIN "RecruiterBlast" b ON b."id" = g."blastId"
+      WHERE ${owner} AND g."status" = 'SENT' AND r."status" IN ('SENT', 'BOUNCED') AND g."sentAt" >= ${utcTimestamp(since)}
+    )
+    SELECT bucket, follow_up, COUNT(DISTINCT person)::int AS people, COUNT(DISTINCT ref)::int AS refs
+    FROM x
+    GROUP BY GROUPING SETS ((bucket, follow_up), (follow_up))`;
+  const make = (): DistinctCounts => ({ byBar: {}, total: { people: 0, refs: 0 } });
+  const out = { sends: make(), followUps: make() };
+  for (const r of rows) {
+    const into = r.follow_up ? out.followUps : out.sends;
+    const counts: DistinctCount = { people: Number(r.people ?? 0), refs: Number(r.refs ?? 0) };
+    if (r.bucket === null || r.bucket === undefined) {
+      into.total = counts;
+      continue;
+    }
+    const first = keys[Number(r.bucket) * width];
+    if (first !== undefined && Number(r.bucket) >= 0) into.byBar[first] = counts;
+  }
+  return out;
 }
 
 /**
@@ -184,7 +236,7 @@ export async function recruiterSentByDay(scope: Scope, days: number, now = new D
   const since = windowStart(days, now);
   const owner = 'workspaceId' in scope ? Prisma.sql`b."workspaceId" = ${scope.workspaceId}` : Prisma.sql`b."organizationId" = ${scope.organizationId}`;
   // sentAt is stored as UTC wall-clock without a zone: say so, then read it as India time (right in any database zone).
-  const rows = await prisma.$queryRaw<{ day: string; follow_up: boolean; n: number | bigint }[]>`
+  const emails = prisma.$queryRaw<{ day: string; follow_up: boolean; n: number | bigint }[]>`
     SELECT to_char((g."sentAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS day,
            (b."parentBlastId" IS NOT NULL) AS follow_up,
            SUM(g."recipientCount")::int AS n
@@ -192,6 +244,12 @@ export async function recruiterSentByDay(scope: Scope, days: number, now = new D
     JOIN "RecruiterBlast" b ON b."id" = g."blastId"
     WHERE ${owner} AND g."status" = 'SENT' AND g."sentAt" >= ${utcTimestamp(since)}
     GROUP BY 1, 2`;
+  // The hover details are a nice-to-have: if they cannot be counted the bars and totals still show.
+  const detail = recruiterDistinct(scope, days, now).catch((err) => {
+    console.error('[dashboard] recruiter people/send counts', err);
+    return null;
+  });
+  const [rows, distinct] = await Promise.all([emails, detail]);
   const keys = dayRange(days, now);
   const empty = () => new Map<string, number>(keys.map((k) => [k, 0]));
   const sends = empty();
@@ -206,7 +264,13 @@ export async function recruiterSentByDay(scope: Scope, days: number, now = new D
     if (into.has(r.day)) into.set(r.day, (into.get(r.day) ?? 0) + n);
   }
   const points = (m: Map<string, number>): DayPoint[] => keys.map((day) => ({ day, value: m.get(day) ?? 0 }));
-  return { sendsByDay: points(sends), followUpsByDay: points(followUps), sends: sendsTotal, followUps: followUpsTotal };
+  return {
+    sendsByDay: points(sends),
+    followUpsByDay: points(followUps),
+    sends: sendsTotal,
+    followUps: followUpsTotal,
+    ...(distinct ? { sendsDetail: distinct.sends, followUpsDetail: distinct.followUps } : {}),
+  };
 }
 
 export interface CampaignPerformanceRow {

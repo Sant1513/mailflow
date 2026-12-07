@@ -125,6 +125,29 @@ async function uiChecks(cookie: string, ids: { campaignId: string; blastId: stri
           const path = `${shots}/dashboard-chart-${theme}-${view.label}.png`;
           if (view.label === 'mobile') await (await p.$('[data-chart-shot]'))?.screenshot({ path });
           else await p.screenshot({ path });
+          // Hover today's bar (the right-most one drawn): the card names, per colour, the emails, the different people and the campaigns / sends.
+          const spot = await p.evaluate(() => {
+            const boxes = [...document.querySelectorAll('.recharts-bar-rectangle path')].map((x) => x.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+            const r = boxes.sort((a, b) => b.x - a.x)[0];
+            return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+          });
+          if (spot) {
+            await p.mouse.move(spot.x - 40, spot.y - 40);
+            await p.mouse.move(spot.x, spot.y, { steps: 4 });
+            await sleep(500);
+            const tip = await p.evaluate(() => (document.querySelector('.recharts-tooltip-wrapper') as HTMLElement | null)?.innerText.replace(/\s+/g, ' ') ?? '');
+            if (theme === 'light') {
+              check(`[${view.label}] hover on a bar: Campaign & Quick Send 2 emails, 2 people, 1 campaign`, /Campaign & Quick Send 2 emails 2 people · 1 campaign/.test(tip), tip);
+              check(`[${view.label}] hover on a bar: Recruiter Bulk 2 emails, 2 recruiters, 1 send`, /Recruiter Bulk 2 emails 2 recruiters · 1 send\b/.test(tip), tip);
+              check(`[${view.label}] hover on a bar: Recruiter follow-ups 2 emails, 2 recruiters, 1 follow-up, and the total`, /Recruiter follow-ups 2 emails 2 recruiters · 1 follow-up\b/.test(tip) && /Total 6 emails/.test(tip), tip);
+            }
+            const hoverPath = `${shots}/dashboard-chart-hover-${theme}-${view.label}.png`;
+            if (view.label === 'mobile') await (await p.$('[data-chart-shot]'))?.screenshot({ path: hoverPath });
+            else await p.screenshot({ path: hoverPath });
+            await p.mouse.move(2, 2);
+          } else {
+            check(`[${view.label}] hover on a bar: there is a bar to hover`, false);
+          }
         }
         const bars = await p.evaluate(() => ({ rects: document.querySelectorAll('.recharts-bar-rectangle').length, fills: [...new Set([...document.querySelectorAll('.recharts-bar-rectangle path')].map((x) => x.getAttribute('fill')))] }));
         check(`[${view.label}] dashboard chart: bars are drawn in 3 colours (campaign, Recruiter Bulk, follow-ups)`, bars.fills.length >= 3, bars);
@@ -493,6 +516,11 @@ async function main() {
     // The sending chart: an Admin sees the Recruiter colours in its legend; an operator (who cannot open Recruiter sends) does not.
     check('admin dashboard: the sending chart has the Recruiter colours', /Campaign, Quick Send (&amp;|&) Recruiter emails/.test(dash.text) && dash.text.includes('Recruiter Bulk') && dash.text.includes('Recruiter follow-ups'), dash.text.includes('Recruiter Bulk'));
     check('operator dashboard: the chart stays campaigns and Quick Send only', !dashOp.text.includes('Recruiter follow-ups') && /Campaign (&amp;|&) Quick Send emails/.test(dashOp.text), dashOp.text.includes('Recruiter'));
+    // Hovering a legend count says how many different people and campaigns / sends are behind it (the hover text is the element's title).
+    const titleOf = (re: RegExp) => (dash.text.match(re) ?? [])[0];
+    check('legend hover, campaigns: 2 emails · 2 people · 1 campaign', !!titleOf(/title="2 emails · 2 people · 1 campaign\. Click to see the details"/), dash.text.match(/title="[^"]*campaign[^"]*"/g)?.slice(0, 3));
+    check('legend hover, Recruiter Bulk: 2 emails · 2 recruiters · 1 send', !!titleOf(/title="2 emails · 2 recruiters · 1 send\. Click to see the details"/), dash.text.match(/title="[^"]*recruiter[^"]*"/g)?.slice(0, 3));
+    check('legend hover, follow-ups: 2 emails · 2 recruiters · 1 follow-up', !!titleOf(/title="2 emails · 2 recruiters · 1 follow-up\. Click to see the details"/), dash.text.match(/title="[^"]*follow-up[^"]*"/g)?.slice(0, 3));
 
     if (process.env.DRILL_UI) {
       console.log('-- in a real browser (headless Chrome) --');

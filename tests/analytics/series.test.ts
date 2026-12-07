@@ -1,10 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
+  barWidth,
   bucketByDay,
   dayKey,
   dayRange,
+  distinctByBar,
   failureRateByDay,
   overallFailurePct,
+  plural,
   windowStart,
 } from '@/lib/analytics/series';
 
@@ -99,5 +102,75 @@ describe('failure rate', () => {
 describe('windowStart', () => {
   it('covers the whole window', () => {
     expect(windowStart(30, NOW).getTime()).toBe(NOW.getTime() - 30 * 86_400_000);
+  });
+});
+
+describe('distinctByBar', () => {
+  // NOW is 5 Sep 2026 12:00 IST. A 7-day window is one bar per day (30 Aug .. 5 Sep).
+  const at = (iso: string) => new Date(iso);
+
+  it('counts different people and different campaigns per day bar and over the window', () => {
+    const r = distinctByBar(
+      [
+        { at: at('2026-09-04T05:00:00Z'), person: 'a@x.com', ref: 'c1' },
+        { at: at('2026-09-04T06:00:00Z'), person: 'A@X.com ', ref: 'c1' }, // same person (case, spaces), same campaign
+        { at: at('2026-09-04T07:00:00Z'), person: 'b@x.com', ref: 'c2' },
+        { at: at('2026-09-05T01:00:00Z'), person: 'a@x.com', ref: 'c3' }, // next day: counted again in that bar, once in the window
+      ],
+      7,
+      NOW
+    );
+    expect(r.byBar['2026-09-04']).toEqual({ people: 2, refs: 2 });
+    expect(r.byBar['2026-09-05']).toEqual({ people: 1, refs: 1 });
+    expect(r.total).toEqual({ people: 2, refs: 3 });
+  });
+
+  it('puts a long window into 7-day bars keyed by the bar\'s first day, counting a person once per week', () => {
+    // 30 days ending 5 Sep: first day 7 Aug, bars start 7 Aug, 14 Aug, 21 Aug, 28 Aug, 4 Sep.
+    const r = distinctByBar(
+      [
+        { at: at('2026-08-29T05:00:00Z'), person: 'a@x.com', ref: 'c1' }, // bar 28 Aug
+        { at: at('2026-09-02T05:00:00Z'), person: 'a@x.com', ref: 'c1' }, // same bar
+        { at: at('2026-09-03T05:00:00Z'), person: 'b@x.com', ref: 'c2' }, // same bar
+        { at: at('2026-09-04T05:00:00Z'), person: 'a@x.com', ref: 'c1' }, // next bar (4 Sep)
+      ],
+      30,
+      NOW
+    );
+    expect(Object.keys(r.byBar).sort()).toEqual(['2026-08-28', '2026-09-04']);
+    expect(r.byBar['2026-08-28']).toEqual({ people: 2, refs: 2 });
+    expect(r.byBar['2026-09-04']).toEqual({ people: 1, refs: 1 });
+    expect(r.total).toEqual({ people: 2, refs: 2 });
+  });
+
+  it('counts the partial first day in the window total but not in any bar, and ignores rows without a time', () => {
+    const r = distinctByBar(
+      [
+        { at: at('2026-08-29T05:00:00Z'), person: 'old@x.com', ref: 'c0' }, // before the 7 bars (30 Aug..)
+        { at: at('2026-09-03T05:00:00Z'), person: 'a@x.com', ref: 'c1' },
+        { at: null, person: 'z@x.com', ref: 'c9' },
+      ],
+      7,
+      NOW
+    );
+    expect(Object.keys(r.byBar)).toEqual(['2026-09-03']);
+    expect(r.total).toEqual({ people: 2, refs: 2 });
+  });
+
+  it('is empty for nothing', () => {
+    expect(distinctByBar([], 30, NOW)).toEqual({ byBar: {}, total: { people: 0, refs: 0 } });
+  });
+});
+
+describe('barWidth and plural', () => {
+  it('is a week per bar when the window is longer than 14 days', () => {
+    expect(barWidth(14)).toBe(1);
+    expect(barWidth(15)).toBe(7);
+    expect(barWidth(30)).toBe(7);
+  });
+  it('says one or many, with Indian digit grouping', () => {
+    expect(plural(1, ['campaign', 'campaigns'])).toBe('1 campaign');
+    expect(plural(0, ['campaign', 'campaigns'])).toBe('0 campaigns');
+    expect(plural(151343, ['recruiter', 'recruiters'])).toBe('1,51,343 recruiters');
   });
 });

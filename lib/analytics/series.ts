@@ -60,6 +60,60 @@ export function bucketByDay(
   return keys.map((day) => ({ day, value: counts.get(day) ?? 0 }));
 }
 
+/** How many days one bar of the dashboard's sending chart covers: a week when the window is long, else a day. */
+export const barWidth = (days: number): number => (days > 14 ? 7 : 1);
+
+/** "1 campaign", "12 campaigns" (Indian digit grouping). */
+export const plural = (n: number, words: readonly [string, string]): string => `${n.toLocaleString('en-IN')} ${n === 1 ? words[0] : words[1]}`;
+
+export interface DistinctCount {
+  /** Different individual people emailed. */
+  people: number;
+  /** Different campaigns / sends those emails belong to. */
+  refs: number;
+}
+
+export interface DistinctCounts {
+  /** Per bar, keyed by the bar's first day (the `from` of the bar in BarTrend). */
+  byBar: Record<string, DistinctCount>;
+  /** The whole window, including the partial first day the bars leave out (what the legend count shows). */
+  total: DistinctCount;
+}
+
+/**
+ * Different people and different campaigns behind each bar of the sending chart (and the whole window).
+ * A person emailed on three days of one week counts once in that week's bar; a person who got a campaign
+ * email and also a Recruiter email counts once in each series. Addresses are compared case-insensitively.
+ */
+export function distinctByBar(
+  rows: Iterable<{ at: Date | null | undefined; person: string; ref: string }>,
+  days: number,
+  now = new Date(),
+  timeZone = DEFAULT_TZ
+): DistinctCounts {
+  const keys = dayRange(days, now, timeZone);
+  const width = barWidth(days);
+  const index = new Map(keys.map((k, i) => [k, i]));
+  const bars = new Map<string, { people: Set<string>; refs: Set<string> }>();
+  const all = { people: new Set<string>(), refs: new Set<string>() };
+  for (const r of rows) {
+    if (!r.at) continue;
+    const person = r.person.trim().toLowerCase();
+    all.people.add(person);
+    all.refs.add(r.ref);
+    const i = index.get(dayKey(r.at, timeZone));
+    if (i === undefined) continue;
+    const first = keys[i - (i % width)]!;
+    let bar = bars.get(first);
+    if (!bar) bars.set(first, (bar = { people: new Set(), refs: new Set() }));
+    bar.people.add(person);
+    bar.refs.add(r.ref);
+  }
+  const byBar: Record<string, DistinctCount> = {};
+  for (const [first, bar] of bars) byBar[first] = { people: bar.people.size, refs: bar.refs.size };
+  return { byBar, total: { people: all.people.size, refs: all.refs.size } };
+}
+
 export interface FailureRatePoint {
   day: string;
   sent: number;
