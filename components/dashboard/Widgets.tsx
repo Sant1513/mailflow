@@ -222,6 +222,19 @@ export function BarTrend({ points, height = 220, drill, label = 'Sent', color = 
     };
   });
   const last = data.length - 1;
+  // A week's bar is named by its first day, which reads as "data stops there": with room for it (a 30-day window is 5 bars)
+  // the label says both ends, "6 Dec" over "to 7 Dec". A crowded axis (90 days) keeps the first day only; the hover has the range.
+  const ranged = weekly && data.length <= 6;
+  const rangeTick = (p: { x?: number; y?: number; payload?: { index?: number } }) => {
+    const d = data[p.payload?.index ?? -1];
+    if (!d) return <g />;
+    return (
+      <text x={p.x} y={p.y} textAnchor="middle" fill="hsl(var(--faint))" fontSize={11}>
+        <tspan x={p.x} dy="1em">{fmtDay(d.from)}</tspan>
+        {d.to !== d.from && <tspan x={p.x} dy="1.25em">to {fmtDay(d.to)}</tspan>}
+      </text>
+    );
+  };
   const empty = data.every((d) => !d.value && extras.every((x) => !d[x.key]));
   const opener = (spec: DrillSpec | undefined, key: string) =>
     spec
@@ -241,7 +254,7 @@ export function BarTrend({ points, height = 220, drill, label = 'Sent', color = 
       )}
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 18, right: 4, left: -18, bottom: 0 }} barCategoryGap="22%">
-          <XAxis dataKey="label" tick={{ fill: 'hsl(var(--faint))', fontSize: 11 }} axisLine={false} tickLine={false} />
+          <XAxis dataKey="label" tick={ranged ? rangeTick : { fill: 'hsl(var(--faint))', fontSize: 11 }} height={ranged ? 40 : 30} axisLine={false} tickLine={false} />
           <YAxis allowDecimals={false} tick={{ fill: 'hsl(var(--faint))', fontSize: 11 }} axisLine={false} tickLine={false} width={44} />
           <Tooltip cursor={{ fill: 'hsl(var(--elevated))', radius: 10 } as never} content={<TrendTip series={tipSeries} weekly={weekly} />} />
           <Bar

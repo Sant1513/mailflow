@@ -151,6 +151,12 @@ async function uiChecks(cookie: string, ids: { campaignId: string; blastId: stri
         }
         const bars = await p.evaluate(() => ({ rects: document.querySelectorAll('.recharts-bar-rectangle').length, fills: [...new Set([...document.querySelectorAll('.recharts-bar-rectangle path')].map((x) => x.getAttribute('fill')))] }));
         check(`[${view.label}] dashboard chart: bars are drawn in 3 colours (campaign, Recruiter Bulk, follow-ups)`, bars.fills.length >= 3, bars);
+        // A week's bar names both ends ("6 Dec" over "to 7 Dec"), so the last bar does not look like the data stops on its first day.
+        const ticks = await p.evaluate(() => {
+          const card = document.querySelector('.recharts-bar')?.closest('.panel'); /* this card only (other charts on the page have their own axes) */
+          return [...(card?.querySelectorAll('.recharts-xAxis .recharts-cartesian-axis-tick text') ?? [])].map((t) => [...t.querySelectorAll('tspan')].map((s) => s.textContent ?? '').join(' ').replace(/\s+/g, ' ').trim());
+        });
+        check(`[${view.label}] dashboard chart: each week is labelled with both ends (e.g. "6 Dec to 7 Dec")`, ticks.length >= 4 && ticks.every((t) => /^\d{1,2} \w{3} to \d{1,2} \w{3}$/.test(t) || /^\d{1,2} \w{3}$/.test(t)) && ticks.filter((t) => / to /.test(t)).length >= ticks.length - 1, ticks);
       };
       const legendEntry = (text: string) => `(() => { const k = [...document.querySelectorAll('span.inline-flex')].find((s) => (s.textContent || '').trim().startsWith(${JSON.stringify(text)}) && s.querySelector('[aria-haspopup="dialog"]')); return k ? k.querySelector('[aria-haspopup="dialog"]') : null; })()`;
       await openAndCheck('/dashboard', 'sending chart: Recruiter Bulk', 'Recruiter Bulk', /Rita|Ravi/, 'dashboard-chart-recruiter', chartLook, legendEntry('Recruiter Bulk'));
