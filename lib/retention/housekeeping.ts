@@ -19,7 +19,7 @@ import { emailsForRoles, postAlertDm, sendSystemEmail, systemEmailShell } from '
  */
 export const KEEP_DAYS = { notifications: 90, auditLog: 365, webhookDeliveries: 30 } as const;
 const BATCH = 5_000;
-/** Warn super admins (once a day) above these sizes; the free limits are 500 MB and 1 GB. */
+/** Warn super admins (once a day) above these sizes; the Supabase free limits are 500 MB and 1 GB (not applied on the laptop database). */
 export const WARN_BYTES = { database: 350 * 1024 * 1024, storage: 700 * 1024 * 1024 } as const;
 
 export interface HousekeepingResult {
@@ -99,12 +99,16 @@ export async function runDailyHousekeeping(opts: { now?: Date; budgetMs?: number
   // Supabase's public API must never see a table: RLS on for any table a later migration added.
   result.rlsEnabled = await lockNewTables();
 
-  // Free-tier early warning.
+  // Free-tier early warning. The 500 MB / 1 GB limits belong to Supabase's free plan, so they are only
+  // checked where Supabase Storage exists (storageBytes is null on the laptop's own database, which has
+  // no such cap: its 423 MB must not raise "close to a free-plan limit" every night).
   result.usage = await measureUsage();
   const db = result.usage.databaseBytes;
   const storage = result.usage.storageBytes;
-  if (db !== null && db > WARN_BYTES.database) result.warnings.push(`Database is ${mb(db)} of the free 500 MB`);
-  if (storage !== null && storage > WARN_BYTES.storage) result.warnings.push(`File storage is ${mb(storage)} of the free 1 GB`);
+  if (storage !== null) {
+    if (db !== null && db > WARN_BYTES.database) result.warnings.push(`Database is ${mb(db)} of the free 500 MB`);
+    if (storage > WARN_BYTES.storage) result.warnings.push(`File storage is ${mb(storage)} of the free 1 GB`);
+  }
   if (result.warnings.length) {
     const day = now.toISOString().slice(0, 10);
     for (const org of orgs) {

@@ -139,4 +139,15 @@ describe('free-plan warning', () => {
     expect(r.usage.storageBytes).toBeNull();
     expect(r.warnings).toEqual([]);
   });
+
+  it('a big laptop database (no free-plan cap there) raises no free-plan warning, Slack or email', async () => {
+    usage(423 * MB, 'missing');
+    db.$executeRaw.mockImplementation(async (strings: string[]) => (strings.join('?').includes('lastUsageAlertOn') ? 1 : 0));
+    const r = await runDailyHousekeeping({ now });
+    expect(r.usage.databaseBytes).toBe(423 * MB);
+    expect(r.warnings).toEqual([]);
+    expect(r.alerts).toEqual([]);
+    expect(notify.postAlertDm).not.toHaveBeenCalled();
+    expect(notify.sendSystemEmail).not.toHaveBeenCalled();
+  });
 });
