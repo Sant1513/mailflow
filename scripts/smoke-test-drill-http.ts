@@ -73,13 +73,14 @@ async function uiChecks(cookie: string, ids: { campaignId: string; blastId: stri
       });
 
       /** Click the first number (a "click to see the details" element) whose text matches, expect the panel to show `expect`. */
-      const openAndCheck = async (url: string, label: string, text: string, expect: RegExp, shot: string, extra?: (p: typeof page) => Promise<void>) => {
+      const openAndCheck = async (url: string, label: string, text: string, expect: RegExp, shot: string, extra?: (p: typeof page) => Promise<void>, finder?: string) => {
         await page.goto(`${BASE_URL}${url}`, { waitUntil: 'networkidle2', timeout: 60000 });
         if (extra) await extra(page);
         // The number itself, or a number inside a small tile (a few levels up) whose text mentions the label.
         // Pages load their numbers after opening, so wait for it to appear.
         // The element whose own text names it comes first (a card labelled "People who opened"); only then one inside a labelled tile.
-        const find = `((t) => { const all = [...document.querySelectorAll('[aria-haspopup="dialog"]')]; return all.find((e) => { const tx = e.textContent || ''; return tx.includes(t) && tx.length < 250; }) || all.find((e) => { let n = e; for (let i = 0; i < 4 && n; i++, n = n.parentElement) { const tx = n.textContent || ''; if (tx.includes(t) && tx.length < 250) return true; } return false; }) || null; })(${JSON.stringify(text)})`;
+        // (A legend entry like "Recruiter Bulk 12" is found exactly by `finder`, since its neighbours share the same parent.)
+        const find = finder ?? `((t) => { const all = [...document.querySelectorAll('[aria-haspopup="dialog"]')]; return all.find((e) => { const tx = e.textContent || ''; return tx.includes(t) && tx.length < 250; }) || all.find((e) => { let n = e; for (let i = 0; i < 4 && n; i++, n = n.parentElement) { const tx = n.textContent || ''; if (tx.includes(t) && tx.length < 250) return true; } return false; }) || null; })(${JSON.stringify(text)})`;
         await page.waitForFunction(`!!${find}`, { timeout: 45000 }).catch(() => undefined);
         const clicked = (await page.evaluate(`(() => { const el = ${find}; if (!el) return false; el.scrollIntoView({ block: 'center' }); el.click(); return true; })()`)) as boolean;
         if (!clicked) {
@@ -111,6 +112,26 @@ async function uiChecks(cookie: string, ids: { campaignId: string; blastId: stri
       };
 
       await openAndCheck('/dashboard', 'workspace dashboard', '', /alice@|bob@/, 'dashboard-first-number');
+      // The sending chart's colours: look at it, then open each Recruiter count from its legend.
+      const chartLook = async (p: typeof page) => {
+        await p.waitForFunction(() => /Recruiter follow-ups/.test(document.body.innerText), { timeout: 45000 }).catch(() => undefined);
+        // Close the "Add to Home Screen" banner so it does not cover the chart, then bring the chart's card to the top.
+        await p.evaluate(() => { (document.querySelector('[aria-label="Dismiss"], [aria-label="Close"]') as HTMLElement | null)?.click(); });
+        for (const theme of ['light', 'dark']) {
+          await p.evaluate((t) => { localStorage.setItem('mailflow.theme', t); document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); }, theme);
+          await p.evaluate(() => { const card = document.querySelector('.recharts-bar')?.closest('.panel') as HTMLElement | null; /* the bar chart's card (the donut is a recharts chart too) */ card?.setAttribute('data-chart-shot', '1'); card?.scrollIntoView({ block: 'start' }); window.scrollBy(0, -70); });
+          await sleep(1800); // the bars grow in
+          // Phone: just the card. Desktop: the whole window (the page scrolls inside the layout, which an element shot cannot follow).
+          const path = `${shots}/dashboard-chart-${theme}-${view.label}.png`;
+          if (view.label === 'mobile') await (await p.$('[data-chart-shot]'))?.screenshot({ path });
+          else await p.screenshot({ path });
+        }
+        const bars = await p.evaluate(() => ({ rects: document.querySelectorAll('.recharts-bar-rectangle').length, fills: [...new Set([...document.querySelectorAll('.recharts-bar-rectangle path')].map((x) => x.getAttribute('fill')))] }));
+        check(`[${view.label}] dashboard chart: bars are drawn in 3 colours (campaign, Recruiter Bulk, follow-ups)`, bars.fills.length >= 3, bars);
+      };
+      const legendEntry = (text: string) => `(() => { const k = [...document.querySelectorAll('span.inline-flex')].find((s) => (s.textContent || '').trim().startsWith(${JSON.stringify(text)}) && s.querySelector('[aria-haspopup="dialog"]')); return k ? k.querySelector('[aria-haspopup="dialog"]') : null; })()`;
+      await openAndCheck('/dashboard', 'sending chart: Recruiter Bulk', 'Recruiter Bulk', /Rita|Ravi/, 'dashboard-chart-recruiter', chartLook, legendEntry('Recruiter Bulk'));
+      await openAndCheck('/dashboard', 'sending chart: Recruiter follow-ups', 'Recruiter follow-ups', /Drill recruiters follow-up[\s\S]*Follow-up sent|Follow-up sent[\s\S]*Drill recruiters follow-up/, 'dashboard-chart-followups', undefined, legendEntry('Recruiter follow-ups'));
       await openAndCheck('/admin/organization?days=30', 'organization', 'Users', /Drill Operator|Drill Admin/, 'org-users');
       await openAndCheck('/admin/organization?days=30', 'organization: people who opened', 'People who opened', /alice@[\s\S]*\d+ emails? opened[\s\S]*Rita|Rita[\s\S]*\d+ emails? opened[\s\S]*alice@/, 'org-people-opened', async (p) => {
         // The card itself, on the page (before anything is opened).
@@ -276,6 +297,18 @@ async function main() {
     ],
   });
 
+  // A follow-up of that send (round 2): one Gmail message to two recruiters, one of whom later bounced.
+  const followUp = await prisma.recruiterBlast.create({
+    data: { organizationId: org.id, workspaceId: wsA.id, createdById: admin.id, orgUnitId: unit.id, name: 'Drill recruiters follow-up', subject: 'Open roles', html: '<p>Following up</p>', plainText: 'Following up', body: 'Following up', mode: 'INDIVIDUAL', status: 'COMPLETED', parentBlastId: blast.id, rootBlastId: blast.id, round: 2, startedAt: hoursAgo(1), completedAt: hoursAgo(0.9) },
+  });
+  const fuGroup = await prisma.recruiterBlastGroup.create({ data: { blastId: followUp.id, seq: 1, recipientCount: 2, status: 'SENT', fromEmail: A.account.emailAddress, sentAt: hoursAgo(1) } });
+  await prisma.recruiterBlastRecipient.createMany({
+    data: [
+      { blastId: followUp.id, email: `r1@${domain}`, name: 'Rita', status: 'SENT', sentAt: hoursAgo(1), groupId: fuGroup.id },
+      { blastId: followUp.id, email: `r2@${domain}`, name: 'Ravi', status: 'BOUNCED', sentAt: hoursAgo(1), groupId: fuGroup.id },
+    ],
+  });
+
   adminCookie = await createSessionFor(admin.id);
   opCookie = await createSessionFor(op.id);
 
@@ -331,7 +364,7 @@ async function main() {
     r = await drill(adminCookie, `kind=unique-opens&campaignId=${A.campaign.id}&since=${encodeURIComponent(hoursAgo(0.2).toISOString())}`);
     check('…and a window starting 12 minutes ago: 0', r.body.total === 0, r.body);
     r = await drill(adminCookie, `kind=ledger&scope=org&only=sent&since=${encodeURIComponent(hoursAgo(2.5).toISOString())}`);
-    check('ledger, window starting 2.5 h ago: all 4 sent (no time-zone shift)', r.body.total === 4, r.body?.total);
+    check('ledger, window starting 2.5 h ago: all 5 sent (no time-zone shift)', r.body.total === 5, r.body?.total);
     r = await drill(adminCookie, `kind=ledger-replies&scope=org&since=${encodeURIComponent(hoursAgo(1).toISOString())}`);
     check('ledger replies, window starting 1 h ago: 1 (no time-zone shift)', r.body.total === 1, r.body?.total);
     r = await drill(adminCookie, `kind=opens&campaignId=${A.campaign.id}`);
@@ -359,6 +392,27 @@ async function main() {
     r = await drill(adminCookie, `kind=recruiter-messages&blastId=${blast.id}`);
     check('messages sent: 1 with the recruiters in it', r.body.total === 1 && hasField(r, 'Recruiters', /Rita/), r.body?.rows?.[0]?.fields);
 
+    // The sending chart's Recruiter colours (dashboard): one row per recruiter emailed, first sends apart from follow-ups.
+    console.log('-- Recruiter emails on the dashboard chart --');
+    const since3h = encodeURIComponent(hoursAgo(3).toISOString());
+    r = await drill(adminCookie, `kind=recruiter-emails-sent&view=first&since=${since3h}`);
+    check('Recruiter Bulk emails: 2 (Rita and Ravi, the first send)', r.status === 200 && r.body.total === 2 && titles(r).some((t) => t.includes('Rita')) && titles(r).some((t) => t.includes('Ravi')), r.body?.rows && titles(r));
+    check('…with the send, kind, mailbox and when', hasField(r, 'Recruiter send', /Drill recruiters$/) && hasField(r, 'Kind', /Recruiter Bulk Send/) && hasField(r, 'Sent from mailbox', /@/) && hasField(r, 'Sent', /./), r.body?.rows?.[0]?.fields);
+    r = await drill(adminCookie, `kind=recruiter-emails-sent&view=follow-up&since=${since3h}`);
+    check('Recruiter follow-up emails: 2, the bounced one still counted as emailed', r.status === 200 && r.body.total === 2 && r.body.rows.some((x: any) => x.badge?.text === 'Bounced') && hasField(r, 'Kind', /Follow-up, round 2/), r.body?.rows?.map((x: any) => x.badge));
+    r = await drill(adminCookie, `kind=recruiter-emails-sent&since=${since3h}`);
+    check('both kinds together: 4', r.status === 200 && r.body.total === 4, r.body?.total);
+    r = await drill(adminCookie, `kind=recruiter-emails-sent&view=first&since=${encodeURIComponent(hoursAgo(1.5).toISOString())}`);
+    check('a window starting 1.5 h ago leaves out the first send (2 h ago): 0', r.body.total === 0, r.body?.total);
+    r = await drill(adminCookie, `kind=recruiter-emails-sent&view=follow-up&since=${encodeURIComponent(hoursAgo(1.5).toISOString())}`);
+    check('…but keeps the follow-up (1 h ago): 2', r.body.total === 2, r.body?.total);
+    r = await drill(adminCookie, 'kind=recruiter-emails-sent&q=ravi');
+    check('search finds a recruiter by name (Ravi twice: first send and follow-up)', r.body.total === 2, r.body?.total);
+    r = await drill(adminCookie, `kind=recruiter-emails-sent&scope=org&since=${since3h}`);
+    check('whole organization: the same 4', r.status === 200 && r.body.total === 4, r.body?.total);
+    r = await drill(opCookie, 'kind=recruiter-emails-sent');
+    check('an operator cannot open Recruiter emails (403)', r.status === 403, r.body);
+
     console.log('-- mailbox sends --');
     r = await drill(adminCookie, `kind=mailbox-sends&accountId=${A.account.id}`);
     check('mailbox, last 24 h: 2 emails (admin)', r.status === 200 && r.body.total === 2, r.body);
@@ -381,8 +435,8 @@ async function main() {
     r = await drill(adminCookie, 'kind=emails-sent&scope=org');
     check('super admin, whole organization: 3 emails sent (A 2 + B 1)', r.status === 200 && r.body.total === 3, r.body);
     r = await drill(adminCookie, 'kind=ledger&scope=org&only=sent');
-    // 2 campaign emails (A) + 1 (B) + the Recruiter send's 1 message
-    check('ledger (org): 4 sent (3 campaign emails + 1 Recruiter message)', r.status === 200 && r.body.total === 4, r.body?.total);
+    // 2 campaign emails (A) + 1 (B) + the Recruiter send's 1 message + its follow-up's 1 message
+    check('ledger (org): 5 sent (3 campaign emails + 2 Recruiter messages)', r.status === 200 && r.body.total === 5, r.body?.total);
     // "People who opened" on the Organization page: Alice (campaign email, opened twice) and Rita (a Recruiter send's
     // individual copy). Bob only triggered a link scanner, Ravi never opened, so neither is counted.
     r = await drill(adminCookie, 'kind=ledger-opens&scope=org');
@@ -435,6 +489,10 @@ async function main() {
     check('super admin: /dashboard?scope=org renders the whole-organization view', dashOrg.status === 200 && dashOrg.text.includes('Whole organization · every workspace'), dashOrg.status);
     const dashOp = await call('/dashboard?scope=org', opCookie);
     check('operator: /dashboard?scope=org is ignored (own workspace, no switch)', dashOp.status === 200 && !dashOp.text.includes('Whole organization') && !dashOp.text.includes('every workspace'), dashOp.status);
+
+    // The sending chart: an Admin sees the Recruiter colours in its legend; an operator (who cannot open Recruiter sends) does not.
+    check('admin dashboard: the sending chart has the Recruiter colours', /Campaign, Quick Send (&amp;|&) Recruiter emails/.test(dash.text) && dash.text.includes('Recruiter Bulk') && dash.text.includes('Recruiter follow-ups'), dash.text.includes('Recruiter Bulk'));
+    check('operator dashboard: the chart stays campaigns and Quick Send only', !dashOp.text.includes('Recruiter follow-ups') && /Campaign (&amp;|&) Quick Send emails/.test(dashOp.text), dashOp.text.includes('Recruiter'));
 
     if (process.env.DRILL_UI) {
       console.log('-- in a real browser (headless Chrome) --');

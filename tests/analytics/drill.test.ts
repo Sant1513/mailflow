@@ -171,6 +171,26 @@ describe('loadDrill: each list matches how its number is counted', () => {
     expect((err as DrillError).status).toBe(404);
   });
 
+  it('Recruiter emails sent (the chart colours): admins only, cut by first send / follow-up, scope and window', async () => {
+    const forbidden = await loadDrill(query({ kind: 'recruiter-emails-sent' })).catch((e) => e);
+    expect((forbidden as DrillError).status).toBe(403);
+
+    const admin = { isAdmin: true, kind: 'recruiter-emails-sent' } as const;
+    await loadDrill(query({ ...admin, view: 'first', since: '2026-12-01', until: '2026-12-03' }));
+    const first = last('recruiterBlastRecipient.count');
+    // a recruiter whose address later bounced was still emailed: the chart counts them, so the list does
+    expect(first).toMatchObject({ status: { in: ['SENT', 'BOUNCED'] }, group: { status: 'SENT', blast: { workspaceId: 'w1', parentBlastId: null } } });
+    expect(first?.group.sentAt.gte).toEqual(new Date('2026-12-01T00:00:00+05:30'));
+    expect(first?.group.sentAt.lt).toEqual(new Date('2026-12-04T00:00:00+05:30')); // the To day is included whole
+
+    await loadDrill(query({ ...admin, view: 'follow-up' }));
+    expect(last('recruiterBlastRecipient.count')?.group.blast).toMatchObject({ workspaceId: 'w1', parentBlastId: { not: null } });
+
+    await loadDrill(query({ ...admin, scope: { organizationId: 'o1' } }));
+    const all = last('recruiterBlastRecipient.count')?.group.blast;
+    expect(all).toEqual({ organizationId: 'o1' }); // both kinds, the whole organization
+  });
+
   it('every list the pages ask for exists', () => {
     // Every `kind: '…'` and every drill helper call in the pages names a list that is registered.
     const roots = ['app', 'components'];

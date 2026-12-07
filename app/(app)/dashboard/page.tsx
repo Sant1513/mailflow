@@ -13,6 +13,7 @@ import {
   jobScope,
   parseDays,
   periodCounts,
+  recruiterSentByDay,
   responseTimeMetrics,
   totals,
   trackingStats,
@@ -52,6 +53,21 @@ function fmtDuration(minutes: number | null): string {
 
 const n = (v: number) => v.toLocaleString('en-IN');
 
+// The sending chart's colours: campaigns and Quick Send in the brand pink, Recruiter Bulk blue, follow-ups green.
+const CAMPAIGN_COLOR = 'hsl(var(--primary) / 0.5)';
+const RECRUITER_COLOR = 'hsl(var(--info))';
+const FOLLOWUP_COLOR = 'hsl(var(--success))';
+
+/** A colour key for the chart's legend. */
+function Key({ color, children }: { color: string; children: React.ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
+      {children}
+    </span>
+  );
+}
+
 /** §86/§140 dashboard — workspace numbers, FRT/ART, email chart, approvals, campaigns. */
 export default async function DashboardPage({ searchParams }: { searchParams: { days?: string; scope?: string } }) {
   const session = await getOptionalSession();
@@ -84,7 +100,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
     openHref,
   });
 
-  const [t, prev, series, batches, conversations, activity, approvals, rt, campaigns, tracking] = await Promise.all([
+  // Admins also see the Recruiter Bulk Send emails and follow-ups on the sending chart (nobody else can open those sends).
+  const canSeeRecruiter = session.role === 'SUPER_ADMIN' || session.role === 'ADMIN';
+  const [t, prev, series, batches, conversations, activity, approvals, rt, campaigns, tracking, recruiter] = await Promise.all([
     totals(scope, new Date(), since),
     periodCounts(scope, before, since),
     dailySeries(scope, days),
@@ -110,6 +128,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
     responseTimeMetrics(scope, days),
     campaignPerformance(scope, 8),
     trackingStats(scope, since),
+    canSeeRecruiter
+      ? recruiterSentByDay(scope, days).catch((err) => {
+          // The chart still shows campaigns if the Recruiter numbers cannot be read.
+          console.error('[dashboard] recruiter series', err);
+          return null;
+        })
+      : Promise.resolve(null),
   ]);
 
   const replyRate = t.emailsSent > 0 ? Math.round((t.replies / t.emailsSent) * 100) : null;
@@ -198,17 +223,45 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
         <div className="panel p-5 lg:col-span-8">
           <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
             <div>
-              <div className="font-heading text-sm font-semibold text-foreground">Campaign & Quick Send emails</div>
-              <div className="text-xs text-faint">
-                {n(t.emailsSent)} in the last {days} days{series.emailsByDay.length > 14 ? ', by week' : ', by day'}
-                {series.failurePct === null ? '' : ` · ${series.failurePct}% failure rate`}
+              <div className="font-heading text-sm font-semibold text-foreground">{recruiter ? 'Campaign, Quick Send & Recruiter emails' : 'Campaign & Quick Send emails'}</div>
+              {recruiter && (
+                <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <Key color={CAMPAIGN_COLOR}>
+                    Campaign & Quick Send <Drill spec={drill('emails-sent', 'Campaign & Quick Send emails sent')}><span className="font-semibold text-foreground">{n(t.emailsSent)}</span></Drill>
+                  </Key>
+                  <Key color={RECRUITER_COLOR}>
+                    Recruiter Bulk <Drill spec={drill('recruiter-emails-sent', 'Recruiter Bulk emails', { view: 'first' })}><span className="font-semibold text-foreground">{n(recruiter.sends)}</span></Drill>
+                  </Key>
+                  <Key color={FOLLOWUP_COLOR}>
+                    Recruiter follow-ups <Drill spec={drill('recruiter-emails-sent', 'Recruiter follow-up emails', { view: 'follow-up' })}><span className="font-semibold text-foreground">{n(recruiter.followUps)}</span></Drill>
+                  </Key>
+                </div>
+              )}
+              <div className="mt-0.5 text-xs text-faint">
+                {recruiter ? `Last ${days} days` : `${n(t.emailsSent)} in the last ${days} days`}
+                {series.emailsByDay.length > 14 ? ', by week' : ', by day'}
+                {series.failurePct === null ? '' : ` · ${series.failurePct}% ${recruiter ? 'campaign ' : ''}failure rate`}
               </div>
             </div>
             <Suspense fallback={null}>
               <DayFilter current={days} pillId="day-filter-chart" />
             </Suspense>
           </div>
-          <BarTrend points={series.emailsByDay} height={230} drill={{ kind: 'emails-sent', title: 'Emails sent' }} />
+          <BarTrend
+            points={series.emailsByDay}
+            height={230}
+            label="Campaign & Quick Send"
+            color={CAMPAIGN_COLOR}
+            drill={drill('emails-sent', 'Emails sent', {}, false)}
+            extras={
+              recruiter
+                ? [
+                    { key: 'recruiter', label: 'Recruiter Bulk', color: RECRUITER_COLOR, points: recruiter.sendsByDay, drill: drill('recruiter-emails-sent', 'Recruiter Bulk emails', { view: 'first' }, false) },
+                    { key: 'followUp', label: 'Recruiter follow-ups', color: FOLLOWUP_COLOR, points: recruiter.followUpsByDay, drill: drill('recruiter-emails-sent', 'Recruiter follow-up emails', { view: 'follow-up' }, false) },
+                  ]
+                : []
+            }
+          />
         </div>
         <div className="panel p-5 lg:col-span-4">
           <div className="mb-3 font-heading text-sm font-semibold text-foreground">Quick actions</div>

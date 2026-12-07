@@ -154,18 +154,43 @@ export function StatCard({ icon, label, value, note, pct, tone, href, invert, dr
 
 const fmtDay = (day: string) => new Date(`${day}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
-/** Rounded bars that grow from the baseline; the latest bar is highlighted. Weeks when the window is long. */
-export function BarTrend({ points, height = 220, drill }: { points: { day: string; value: number }[]; height?: number; drill?: DrillSpec }) {
+/** A further colour stacked on a BarTrend (Recruiter Bulk, follow-ups): same days as the main points. */
+export interface TrendExtra { key: string; label: string; color: string; points: { day: string; value: number }[]; drill?: DrillSpec }
+
+/**
+ * Rounded bars that grow from the baseline; the latest bar is highlighted. Weeks when the window is long.
+ * With `extras` the bars are stacked, one solid colour per series (no highlight, so a colour always means one thing),
+ * and clicking a colour opens that colour's own list.
+ */
+export function BarTrend({ points, height = 220, drill, label = 'Sent', color = 'hsl(var(--primary) / 0.5)', extras = [] }: { points: { day: string; value: number }[]; height?: number; drill?: DrillSpec; label?: string; /** The main series' colour when stacked. */ color?: string; extras?: TrendExtra[] }) {
   const [picked, setPicked] = useState<DrillSpec | null>(null);
   const weekly = points.length > 14;
-  const data = weekly
-    ? Array.from({ length: Math.ceil(points.length / 7) }, (_, i) => {
-        const chunk = points.slice(i * 7, i * 7 + 7);
-        return { label: `${fmtDay(chunk[0]!.day)}`, value: chunk.reduce((n, p) => n + p.value, 0), from: chunk[0]!.day, to: chunk[chunk.length - 1]!.day };
-      })
-    : points.map((p) => ({ label: new Date(`${p.day}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short' }), value: p.value, from: p.day, to: p.day }));
+  const stacked = extras.length > 0;
+  type Datum = { label: string; value: number; from: string; to: string } & Record<string, number | string>;
+  const chunks = weekly ? Array.from({ length: Math.ceil(points.length / 7) }, (_, i) => ({ from: i * 7, to: Math.min(i * 7 + 7, points.length) })) : points.map((_, i) => ({ from: i, to: i + 1 }));
+  const sum = (pts: { value: number }[], c: { from: number; to: number }) => pts.slice(c.from, c.to).reduce((n, p) => n + p.value, 0);
+  const data: Datum[] = chunks.map((c) => {
+    const first = points[c.from]!;
+    const lastDay = points[c.to - 1]!;
+    return {
+      label: weekly ? fmtDay(first.day) : new Date(`${first.day}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short' }),
+      value: sum(points, c),
+      from: first.day,
+      to: lastDay.day,
+      ...Object.fromEntries(extras.map((x) => [x.key, sum(x.points, c)])),
+    };
+  });
   const last = data.length - 1;
-  const empty = data.every((d) => !d.value);
+  const empty = data.every((d) => !d.value && extras.every((x) => !d[x.key]));
+  const opener = (spec: DrillSpec | undefined, key: string) =>
+    spec
+      ? (bar: { payload?: Datum }) => {
+          const p = bar?.payload;
+          if (!p || !p[key]) return;
+          const when = p.from === p.to ? fmtDay(p.from) : `${fmtDay(p.from)} to ${fmtDay(p.to)}`;
+          setPicked({ ...spec, title: `${spec.title} · ${when}`, params: { ...spec.params, since: p.from, until: p.to } });
+        }
+      : undefined;
   return (
     <div className="relative" style={{ height }}>
       {empty && (
@@ -180,25 +205,25 @@ export function BarTrend({ points, height = 220, drill }: { points: { day: strin
           <Tooltip
             cursor={{ fill: 'hsl(var(--elevated))', radius: 10 } as never}
             contentStyle={{ background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: 12, fontSize: 12, color: 'hsl(var(--foreground))', boxShadow: 'var(--shadow-card)' }}
-            formatter={(v: number) => [v.toLocaleString('en-IN'), weekly ? 'Sent that week' : 'Sent']}
+            formatter={(v: number, name: string) => [v.toLocaleString('en-IN'), stacked ? name : weekly ? 'Sent that week' : 'Sent']}
           />
           <Bar
             dataKey="value"
-            radius={[10, 10, 10, 10]}
+            name={label}
+            stackId={stacked ? 'emails' : undefined}
+            radius={stacked ? [6, 6, 6, 6] : [10, 10, 10, 10]}
             animationDuration={900}
             animationEasing="ease-out"
             cursor={drill ? 'pointer' : undefined}
-            onClick={drill ? (bar: { payload?: { from: string; to: string; label: string; value: number } }) => {
-              const p = bar?.payload;
-              if (!p || !p.value) return;
-              const when = p.from === p.to ? fmtDay(p.from) : `${fmtDay(p.from)} to ${fmtDay(p.to)}`;
-              setPicked({ ...drill, title: `${drill.title} · ${when}`, params: { ...drill.params, since: p.from, until: p.to } });
-            } : undefined}
+            onClick={opener(drill, 'value')}
           >
             {data.map((_, i) => (
-              <Cell key={i} fill={i === last ? 'url(#bar-hot)' : 'hsl(var(--primary) / 0.22)'} />
+              <Cell key={i} fill={stacked ? color : i === last ? 'url(#bar-hot)' : 'hsl(var(--primary) / 0.22)'} />
             ))}
           </Bar>
+          {extras.map((x) => (
+            <Bar key={x.key} dataKey={x.key} name={x.label} stackId="emails" fill={x.color} radius={[6, 6, 6, 6]} animationDuration={900} animationEasing="ease-out" cursor={x.drill ? 'pointer' : undefined} onClick={opener(x.drill, x.key)} />
+          ))}
           <defs>
             <linearGradient id="bar-hot" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="hsl(var(--accent-to))" />

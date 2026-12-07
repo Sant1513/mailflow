@@ -1,7 +1,9 @@
 import { prisma } from '@/lib/db/client';
-import { EmailJobStatus, MessageDirection, MessageClassification } from '@prisma/client';
+import { utcTimestamp } from '@/lib/db/utcTimestamp';
+import { EmailJobStatus, MessageDirection, MessageClassification, Prisma } from '@prisma/client';
 import {
   bucketByDay,
+  dayRange,
   failureRateByDay,
   overallFailurePct,
   windowStart,
@@ -160,6 +162,51 @@ export async function dailySeries(scope: Scope, days: number, now = new Date()):
     failureByDay: failureRateByDay(emailsByDay, failedByDay),
     failurePct: overallFailurePct(sentTotal, failedTotal),
   };
+}
+
+export interface RecruiterSeries {
+  /** Recruiters emailed per day by ordinary Recruiter Bulk Sends (round 1). */
+  sendsByDay: DayPoint[];
+  /** Recruiters emailed per day by Recruiter Follow-ups (round 2 and later). */
+  followUpsByDay: DayPoint[];
+  /** The whole window (including the partial first day), what the drill list opens. */
+  sends: number;
+  followUps: number;
+}
+
+/**
+ * Recruiter Bulk Send emails per day, split into first sends and follow-ups: one email per recruiter (a Bcc
+ * message to 250 recruiters counts 250, the way the Recruiter Send page counts "sent"), by the time the
+ * Gmail message went out. Counted in SQL (a quarter of a million recruiters is too many rows to pull) and
+ * bucketed by India-time day like every other series on the dashboard.
+ */
+export async function recruiterSentByDay(scope: Scope, days: number, now = new Date()): Promise<RecruiterSeries> {
+  const since = windowStart(days, now);
+  const owner = 'workspaceId' in scope ? Prisma.sql`b."workspaceId" = ${scope.workspaceId}` : Prisma.sql`b."organizationId" = ${scope.organizationId}`;
+  // sentAt is stored as UTC wall-clock without a zone: say so, then read it as India time (right in any database zone).
+  const rows = await prisma.$queryRaw<{ day: string; follow_up: boolean; n: number | bigint }[]>`
+    SELECT to_char((g."sentAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS day,
+           (b."parentBlastId" IS NOT NULL) AS follow_up,
+           SUM(g."recipientCount")::int AS n
+    FROM "RecruiterBlastGroup" g
+    JOIN "RecruiterBlast" b ON b."id" = g."blastId"
+    WHERE ${owner} AND g."status" = 'SENT' AND g."sentAt" >= ${utcTimestamp(since)}
+    GROUP BY 1, 2`;
+  const keys = dayRange(days, now);
+  const empty = () => new Map<string, number>(keys.map((k) => [k, 0]));
+  const sends = empty();
+  const followUps = empty();
+  let sendsTotal = 0;
+  let followUpsTotal = 0;
+  for (const r of rows) {
+    const n = Number(r.n ?? 0);
+    if (r.follow_up) followUpsTotal += n;
+    else sendsTotal += n;
+    const into = r.follow_up ? followUps : sends;
+    if (into.has(r.day)) into.set(r.day, (into.get(r.day) ?? 0) + n);
+  }
+  const points = (m: Map<string, number>): DayPoint[] => keys.map((day) => ({ day, value: m.get(day) ?? 0 }));
+  return { sendsByDay: points(sends), followUpsByDay: points(followUps), sends: sendsTotal, followUps: followUpsTotal };
 }
 
 export interface CampaignPerformanceRow {

@@ -1202,6 +1202,75 @@ async function recruiterMessages(c: DrillQuery): Promise<Loaded> {
   return { title: 'Emails sent', description: `${blast.name} — the messages that went out (a Bcc group, or one copy per recruiter).`, total, rows };
 }
 
+/**
+ * Every recruiter emailed by Recruiter Bulk Sends in the window (the dashboard chart's two Recruiter colours):
+ * view=first for ordinary sends, view=follow-up for Recruiter Follow-ups, nothing for both. One row per recruiter,
+ * counted the way the chart counts it (recruiters in Gmail messages that went out inside the window).
+ */
+async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
+  if (!c.isAdmin) throw new DrillError('Only an Admin can open this.', 403);
+  const view = c.view === 'first' || c.view === 'follow-up' ? c.view : 'all';
+  const range = istRange(c.since, c.until);
+  const blast: Prisma.RecruiterBlastWhereInput = {
+    ...('workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { organizationId: c.scope.organizationId }),
+    ...(view === 'first' ? { parentBlastId: null } : view === 'follow-up' ? { parentBlastId: { not: null } } : {}),
+  };
+  const where: Prisma.RecruiterBlastRecipientWhereInput = {
+    // Went out in a Gmail message that was sent; a recruiter whose address later bounced was still emailed (like a bounced campaign email).
+    status: { in: ['SENT', 'BOUNCED'] },
+    group: { status: 'SENT', ...(range.gte || range.lt ? { sentAt: range } : {}), blast },
+    ...(c.q ? { OR: [{ email: ci(c.q) }, { name: ci(c.q) }, { blast: { name: ci(c.q) } }, { blast: { subject: ci(c.q) } }] } : {}),
+  };
+  const [total, list] = await Promise.all([
+    prisma.recruiterBlastRecipient.count({ where }),
+    prisma.recruiterBlastRecipient.findMany({
+      where, orderBy: [{ group: { sentAt: 'desc' } }, { id: 'asc' }], skip: c.skip, take: c.take,
+      select: {
+        id: true, email: true, name: true, status: true, openCount: true, openedAt: true, repliedAt: true,
+        group: { select: { seq: true, fromEmail: true, sentAt: true } },
+        blast: { select: { id: true, name: true, subject: true, mode: true, round: true, parentBlastId: true, createdById: true, workspaceId: true } },
+      },
+    }),
+  ]);
+  const blastIds = [...new Set(list.map((r) => r.blast.id))];
+  const [people, workspaces, bodies] = await Promise.all([
+    nameMap(list.map((r) => r.blast.createdById)),
+    list.length ? prisma.workspace.findMany({ where: { id: { in: [...new Set(list.map((r) => r.blast.workspaceId))] } }, select: { id: true, name: true } }) : Promise.resolve([]),
+    c.withBody && blastIds.length ? prisma.recruiterBlast.findMany({ where: { id: { in: blastIds } }, select: { id: true, plainText: true } }) : Promise.resolve([]),
+  ]);
+  const workspaceName = new Map(workspaces.map((w) => [w.id, w.name]));
+  const template = new Map(bodies.map((b) => [b.id, text(b.plainText.slice(0, 1500))]));
+  const rows: DrillRow[] = list.map((r) => {
+    const followUp = !!r.blast.parentBlastId;
+    const t = template.get(r.blast.id);
+    return {
+      id: r.id,
+      title: r.name ? `${r.name} <${r.email}>` : r.email,
+      subtitle: `${r.blast.name} · ${r.blast.subject}`,
+      badge: r.repliedAt ? { text: 'Replied', tone: 'good' } : r.status === 'BOUNCED' ? { text: 'Bounced', tone: 'bad' } : { text: followUp ? 'Follow-up sent' : 'Sent', tone: followUp ? 'info' : 'neutral' },
+      at: ist(r.group?.sentAt) ?? undefined,
+      href: `/recruiter-send/${r.blast.id}`,
+      fields: compact([
+        f('Recruiter', r.name ? `${r.name} <${r.email}>` : r.email),
+        f('Status', r.status === 'BOUNCED' ? 'Sent, then bounced' : 'Sent'),
+        f('Kind', followUp ? `Follow-up, round ${r.blast.round}` : 'Recruiter Bulk Send'),
+        f('Recruiter send', r.blast.name, { href: `/recruiter-send/${r.blast.id}` }),
+        f('Subject', r.blast.subject),
+        f('Sent', ist(r.group?.sentAt)),
+        f('Sent from mailbox', r.group?.fromEmail),
+        f('Sent as', r.blast.mode === 'INDIVIDUAL' ? 'An individual copy' : `A Bcc message (number ${r.group?.seq ?? '?'})`),
+        f('Opened', r.blast.mode === 'INDIVIDUAL' ? (r.openCount ? `${r.openCount} time${r.openCount === 1 ? '' : 's'}, first ${ist(r.openedAt)}` : 'Not opened') : null),
+        f('Replied', ist(r.repliedAt)),
+        f('Launched by', people.get(r.blast.createdById)),
+        f('Workspace', workspaceName.get(r.blast.workspaceId)),
+      ]),
+      body: t ? { label: 'Email (as written; {{fields}} are filled in for each recruiter)', text: t } : undefined,
+    };
+  });
+  const names: Record<string, string> = { all: 'Recruiters emailed', first: 'Recruiters emailed by Recruiter Bulk Sends', 'follow-up': 'Recruiters emailed by follow-ups' };
+  return { title: names[view]!, description: `${names[view]} (one row per recruiter) — ${windowText(c)}.`, total, rows };
+}
+
 // ── registry ─────────────────────────────────────────────────────────────────
 
 const LOADERS: Record<string, (c: DrillQuery) => Promise<Loaded>> = {
@@ -1236,6 +1305,7 @@ const LOADERS: Record<string, (c: DrillQuery) => Promise<Loaded>> = {
   'mailbox-sends': mailboxSends,
   'recruiter-recipients': recruiterRecipients,
   'recruiter-messages': recruiterMessages,
+  'recruiter-emails-sent': recruiterEmailsSent,
 };
 
 export const DRILL_KINDS = Object.keys(LOADERS);
