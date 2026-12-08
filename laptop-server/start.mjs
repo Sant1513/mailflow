@@ -578,6 +578,12 @@ let publicDownSince = 0;
 let lastRepair = 0;
 const HAND_BACK_AFTER_MS = 10 * 60_000;
 
+// While the address answers it is only checked every 5 minutes (each check is a Vercel request
+// and a function call: a check a minute was ~43,000 a month). After a failure it goes back to
+// every minute, so the 3-failure repair and the 10-minute hand-back still work as described above.
+const PUBLIC_CHECK_WHEN_UP_MS = 5 * 60_000;
+let lastPublicCheck = 0;
+
 async function checkPublicRoute() {
   if (!PUBLIC_URL.startsWith('https://')) return;
   if (role !== 'active' || handingOver) {
@@ -586,6 +592,8 @@ async function checkPublicRoute() {
     publicDownSince = 0;
     return; // on standby the public address is served by the cloud: nothing to watch
   }
+  if (publicUp === true && Date.now() - lastPublicCheck < PUBLIC_CHECK_WHEN_UP_MS - 5_000) return;
+  lastPublicCheck = Date.now();
   let ok = false;
   let detail = '';
   try {

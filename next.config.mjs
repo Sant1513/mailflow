@@ -24,6 +24,11 @@ const nextConfig = {
   // previews are same-origin), so another site can't load MailFlow in a hidden frame and
   // trick an admin into clicking. No script CSP: Next.js and the theme script use inline code.
   async headers() {
+    // The fixed files in public/ (logo, icons, manifest) are served by Vercel without a cache
+    // lifetime by default, so every page view asked for them again (an HTTP 304 each time, and
+    // each one is a billed Vercel request). A day in the browser's cache, plus a week of
+    // serving the old copy while a new one is fetched, is plenty for files that almost never change.
+    const rarelyChanges = [{ key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' }];
     return [
       {
         source: '/:path*',
@@ -34,6 +39,12 @@ const nextConfig = {
           { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },
         ],
       },
+      { source: '/icons/:path*', headers: rarelyChanges },
+      { source: '/brand/:path*', headers: rarelyChanges },
+      { source: '/manifest.json', headers: rarelyChanges },
+      // Browsers look for a new service worker on page loads; an hour of "unchanged" saves that
+      // request on each load (a change to the worker reaches everyone within the hour).
+      { source: '/sw.js', headers: [{ key: 'Cache-Control', value: 'public, max-age=3600' }] },
     ];
   },
 };

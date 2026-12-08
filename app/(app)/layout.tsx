@@ -1,5 +1,8 @@
+import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
+import { SwRegistration } from '@/components/pwa/SwRegistration';
+import { InstallPrompt } from '@/components/pwa/InstallPrompt';
 import { CURRENT_PRODUCT_COOKIE, isProduct } from '@/lib/products';
 import { getOptionalSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/client';
@@ -12,6 +15,12 @@ import { Role } from '@prisma/client';
 import { reviewScope } from '@/lib/permissions/reviewer';
 import { orgAccessFor, platformContacts } from '@/lib/orgs/status';
 import { OrgGate, type OrgGateInfo } from '@/components/org/OrgGate';
+
+// The installable-app bits live here, not in the root layout: see the note in app/layout.tsx.
+export const metadata: Metadata = {
+  manifest: '/manifest.json',
+  appleWebApp: { capable: true, title: 'MailFlow', statusBarStyle: 'black-translucent' },
+};
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   // Resolved server-side, including any §9 "view as" scope, so the banner
@@ -63,6 +72,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </main>
         </div>
       </div>
+      <SwRegistration />
+      <InstallPrompt />
     </MotionProvider>
   );
 }

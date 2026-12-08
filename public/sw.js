@@ -1,12 +1,18 @@
-const CACHE = 'mailflow-v1';
-
-// Pages to pre-cache as the app shell.
-const SHELL = ['/', '/inbox', '/dashboard', '/campaigns'];
+// MailFlow service worker. Deliberately small: every request it makes goes through Vercel to the
+// laptop and counts against the Vercel plan.
+//
+// - Nothing is fetched at install. (v1 pre-fetched /, /inbox, /dashboard and /campaigns; for a
+//   signed-out visitor each of those redirected to /login, so every new browser cost ~9 requests.
+//   The cached copies were redirect responses, which browsers refuse to serve for a navigation,
+//   so they never gave offline pages anyway.)
+// - Files under /_next/static/ have a content hash in their name and never change: they are
+//   kept after the first load and served from the cache without asking the network again.
+// - Everything else (pages, API calls, icons) goes straight to the network / the browser's own
+//   HTTP cache, which the Cache-Control headers in next.config.mjs control.
+const CACHE = 'mailflow-v2';
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())
-  );
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {
@@ -20,31 +26,17 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+  if (request.method !== 'GET') return;
   const url = new URL(request.url);
+  if (url.origin !== self.location.origin || !url.pathname.startsWith('/_next/static/')) return;
 
-  // Only handle same-origin GETs.
-  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-
-  // API calls: network-only (never cache auth/live data).
-  if (url.pathname.startsWith('/api/')) return;
-
-  // Navigation: network-first, fall back to '/' shell so the app loads offline.
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request).catch(() => caches.match('/'))
-    );
-    return;
-  }
-
-  // Static assets: stale-while-revalidate.
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(request);
-      const fetchPromise = fetch(request).then((res) => {
-        if (res.ok) cache.put(request, res.clone());
-        return res;
-      }).catch(() => cached);
-      return cached ?? fetchPromise;
+      if (cached) return cached;
+      const res = await fetch(request);
+      if (res.ok) cache.put(request, res.clone());
+      return res;
     })
   );
 });
