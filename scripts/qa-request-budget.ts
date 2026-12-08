@@ -39,7 +39,7 @@ async function main() {
     const seen: string[] = [];
     page.on('request', (r) => seen.push(new URL(r.url()).pathname));
     const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(String(e.message).slice(0, 200)));
+    page.on('pageerror', (e: unknown) => errors.push(String((e as Error).message).slice(0, 200)));
     await page.goto(`${BASE}/dashboard`, { waitUntil: 'networkidle2', timeout: 180_000 });
     await sleep(5000);
     check('signed in: the dashboard loads', page.url().endsWith('/dashboard'), page.url());
@@ -50,7 +50,7 @@ async function main() {
     const cacheKeys = await page.evaluate(async () => caches.keys());
     // (the v2 cache is only created when the worker first serves a hashed file, so it may not exist yet)
     check('signed in: no old v1 cache, at most the v2 cache', cacheKeys.every((k) => k === 'mailflow-v2'), cacheKeys);
-    const cachedPages: string[] = await page.evaluate(`(async () => { const c = await caches.open('mailflow-v2'); return (await c.keys()).map((r) => new URL(r.url).pathname).filter((p) => !p.startsWith('/_next/static/')); })()`);
+    const cachedPages = (await page.evaluate(`(async () => { const c = await caches.open('mailflow-v2'); return (await c.keys()).map((r) => new URL(r.url).pathname).filter((p) => !p.startsWith('/_next/static/')); })()`)) as string[];
     check('signed in: no app pages were pre-fetched into the cache', cachedPages.length === 0, cachedPages);
     check('signed in: no /api/auth/session call on load', !seen.includes('/api/auth/session'), seen.filter((p) => p.startsWith('/api/auth')));
     await page.evaluate(() => { window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); });
@@ -97,7 +97,7 @@ async function main() {
       void r.continue();
     });
     await login.goto(`${BASE}/login`, { waitUntil: 'networkidle2', timeout: 120_000 });
-    const gone = await login.evaluate(`(() => { const b = [...document.querySelectorAll('button, a')].find((x) => /google/i.test(x.textContent || '')); if (b) b.click(); return !!b; })()`);
+    const gone = (await login.evaluate(`(() => { const b = [...document.querySelectorAll('button, a')].find((x) => /google/i.test(x.textContent || '')); if (b) b.click(); return !!b; })()`)) as boolean;
     await sleep(4000);
     check('login: the Google button is there and starts the sign-in (POST to /api/auth/signin/google, then on to Google)', gone && posts.includes('/api/auth/signin/google') && googleHit.startsWith('accounts.google.com'), { gone, posts, googleHit });
   } finally {
