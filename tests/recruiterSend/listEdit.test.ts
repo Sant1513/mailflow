@@ -113,18 +113,40 @@ describe('DELETE items', () => {
     expect(j.undo).toHaveLength(2);
     expect(db.recruiterBlastRecipient.deleteMany.mock.calls[0]![0].where).toEqual({ blastId: 'b1', id: { in: ['r1', 'r2'] } });
   });
-  it('"all matching" uses the search and the domains on the server', async () => {
+  it('"all matching" uses the search (the same ids the list found) and the domains on the server', async () => {
     db.recruiterBlastRecipient.count.mockResolvedValueOnce(7).mockResolvedValueOnce(0);
     db.recruiterBlastRecipient.findMany.mockResolvedValue([]);
     db.recruiterBlastRecipient.deleteMany.mockResolvedValue({ count: 7 });
+    db.$queryRaw.mockResolvedValueOnce([{ id: 'r1' }, { id: 'r4' }]);
     await call(DELETE, { all: true, q: 'ravi', domains: ['@Microsoft.com', 'junk'] });
     expect(db.recruiterBlastRecipient.deleteMany.mock.calls[0]![0].where).toEqual({
       blastId: 'b1',
       AND: [
-        { OR: [{ email: { contains: 'ravi', mode: 'insensitive' } }, { name: { contains: 'ravi', mode: 'insensitive' } }] },
+        { id: { in: ['r1', 'r4'] } },
         { OR: [{ email: { endsWith: '@microsoft.com', mode: 'insensitive' } }] },
       ],
     });
+    // Searched in every column (no column given).
+    const cond = (db.$queryRaw.mock.calls[0] as unknown as any[])[2] as { text: string; values: unknown[] };
+    expect(cond.text).toContain('jsonb_each_text');
+  });
+  it('"all matching" with a column searches only that column, and ignores a column the list does not have', async () => {
+    db.recruiterBlastRecipient.count.mockResolvedValue(0);
+    db.$queryRaw.mockResolvedValue([]);
+    await call(DELETE, { all: true, q: 'asha', col: 'Name' });
+    const one = (db.$queryRaw.mock.calls[0] as unknown as any[])[2] as { text: string; values: unknown[] };
+    expect(one.text).toContain('->>');
+    expect(one.values).toEqual(['Name', 'asha']);
+    db.$queryRaw.mockClear();
+    await call(DELETE, { all: true, q: 'asha', col: 'Not a column' });
+    expect(((db.$queryRaw.mock.calls[0] as unknown as any[])[2] as { text: string }).text).toContain('jsonb_each_text');
+  });
+  it('"all" with no search text deletes by domains alone (no search query)', async () => {
+    db.recruiterBlastRecipient.count.mockResolvedValue(0);
+    db.$queryRaw.mockClear();
+    await call(DELETE, { all: true, q: '', col: 'Name', domains: ['acme.com'] });
+    expect(db.$queryRaw).not.toHaveBeenCalled();
+    expect(db.recruiterBlastRecipient.count.mock.calls[0]![0].where).toEqual({ blastId: 'b1', AND: [{ OR: [{ email: { endsWith: '@acme.com', mode: 'insensitive' } }] }] });
   });
   it('a follow-up draft can delete; a started send cannot', async () => {
     db.recruiterBlast.findUnique.mockResolvedValue({ ...blast, parentBlastId: 'p' });

@@ -7,10 +7,11 @@ import { loadBlast, requireBlastAdmin, requireBlastReader } from '@/lib/recruite
 import { parseRecipientFile, parseRecipientPaste, type RecipientList } from '@/lib/recruiterSend/core';
 import { emailKey } from '@/lib/recruiterSend/emailKey';
 import { cleanDomains, domainsWhere, listOrderBy, parseListSort } from '@/lib/recruiterSend/listEdit';
+import { searchColumn, searchRecipientIds } from '@/lib/recruiterSend/listSearch';
 
 /**
  * GET: one page of the recruiter list with every uploaded column, for the "Preview list" table
- * (`?page=` 1-based, 50 a page; `?q=` searches email and name).
+ * (`?page=` 1-based, 50 a page; `?q=` searches the email, the name and every column, or only the column named by `?col=`).
  * POST: replaces a draft's recruiter list from pasted text, an uploaded CSV/Excel file, or saved data.
  * Every column is kept (RecruiterBlast.columns + each recruiter's row in data) so the email can
  * use {{Column}} — names, companies, per-recruiter UTM links. `emailColumn` picks the address
@@ -40,10 +41,13 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
   }
 
   const domains = cleanDomains(url.searchParams.get('domain'));
+  // ?q= finds the text in the email, the name or any column (?col= limits it to one of the list's columns).
+  const col = searchColumn(url.searchParams.get('col'), blast.columns);
+  const matchingIds = q ? await searchRecipientIds(blast, q, col) : null;
   const where: Prisma.RecruiterBlastRecipientWhereInput = {
     blastId: blast.id,
     AND: [
-      ...(q ? [{ OR: [{ email: { contains: q, mode: 'insensitive' as const } }, { name: { contains: q, mode: 'insensitive' as const } }] }] : []),
+      ...(matchingIds ? [{ id: { in: matchingIds } }] : []),
       ...(domains.length ? [domainsWhere(domains)] : []),
     ],
   };
@@ -63,6 +67,7 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
     emailColumn: blast.emailColumn ?? null,
     status: blast.status,
     q,
+    col,
     page,
     perPage: PREVIEW_PAGE_SIZE,
     pages: Math.max(1, Math.ceil(total / PREVIEW_PAGE_SIZE)),

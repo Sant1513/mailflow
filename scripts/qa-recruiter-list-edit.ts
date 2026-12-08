@@ -63,6 +63,16 @@ async function main() {
     const byDom = (await api('GET', `${base}?domain=acme.in,corp.example`)).body;
     check('filter by two domains: 13 recruiters', byDom.total === 13, byDom.total);
     check('filter + search together', (await api('GET', `${base}?domain=microsoft.com&q=person3`)).body.total >= 1);
+    // Search any column: "u=3" is only in the Link column (https://l.test/?u=3 for the 4th person of each of the 4 domains).
+    const anyCol = (await api('GET', `${base}?q=${encodeURIComponent('u=3')}`)).body;
+    check('search any column: a value only in the Link column is found (4)', anyCol.total === 4 && anyCol.col === null, [anyCol.total, anyCol.col]);
+    check('…limited to the Link column: the same 4', (await api('GET', `${base}?q=${encodeURIComponent('u=3')}&col=Link`)).body.total === 4);
+    check('…limited to the Name column: none', (await api('GET', `${base}?q=${encodeURIComponent('u=3')}&col=Name`)).body.total === 0);
+    check('…limited to the address column: none', (await api('GET', `${base}?q=${encodeURIComponent('u=3')}&col=${encodeURIComponent('Email Id')}`)).body.total === 0);
+    check('upper or lower case alike, in a chosen column', (await api('GET', `${base}?q=PERSON%203%20GMAIL&col=Name`)).body.total === 1);
+    check('a column the list does not have is ignored (searches every column)', (await api('GET', `${base}?q=${encodeURIComponent('u=3')}&col=Nope`)).body.total === 4);
+    check('a search with % and _ is literal, not a wildcard', (await api('GET', `${base}?q=%25`)).body.total === 0 && (await api('GET', `${base}?q=_`)).body.total === 0);
+    check('column search + domain filter together', (await api('GET', `${base}?q=${encodeURIComponent('u=3')}&col=Link&domain=gmail.com`)).body.total === 1);
     const sorted = (await api('GET', `${base}?sort=email&dir=desc`)).body.recipients;
     check('sort by email Z→A', sorted[0].email > sorted[1].email, sorted.slice(0, 2).map((r: any) => r.email));
     check('draft: canEdit and canDelete', byDom.canEdit && byDom.canDelete);
@@ -73,7 +83,7 @@ async function main() {
     // ── Chrome ──────────────────────────────────────────────────────────
     const page = await browser.newPage();
     await page.setViewport({ width: 1400, height: 1000 });
-    await page.setCookie({ name: 'next-auth.session-token', value: token, domain: 'localhost', path: '/' });
+    await page.setCookie({ name: 'next-auth.session-token', value: token, domain: new URL(BASE).hostname, path: '/' });
     page.on('dialog', (d) => { console.log('DIALOG', d.message().slice(0, 90)); void d.accept(); });
     await page.goto(`${BASE}/recruiter-send/${blast.id}`, { waitUntil: 'networkidle2', timeout: 180_000 });
     const clickText = (text: string) => page.evaluate((t) => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent?.trim().startsWith(t)); (b as HTMLElement | undefined)?.click(); return !!b; }, text);
@@ -132,17 +142,57 @@ async function main() {
     await until(count, TOTAL);
     check('…and Undo brings them back', (await count()) === TOTAL, await count());
 
+    // Search by column: the box names what it searches, the column menu limits it.
+    const colMenu = await page.$('select[data-search-column]');
+    check('a column menu sits next to the search box', !!colMenu);
+    check('its options: All columns + each column of the list', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('select[data-search-column] option')].map((x) => x.textContent))) === JSON.stringify(['All columns', 'Email Id', 'Name', 'Link']));
+    await page.type('input[aria-label="Search recruiters in any column"]', 'u=3');
+    await page.waitForFunction(() => /4 matching/.test((document.querySelector('#recruiter-list-title + span') as HTMLElement | null)?.innerText ?? ''), { timeout: 20_000 }).catch(() => undefined);
+    check('typing a value that is only in the Link column finds it (4 matching)', /4 matching/.test(await header()), await header());
+    await page.select('select[data-search-column]', 'Name');
+    await page.waitForFunction(() => /0 matching/.test((document.querySelector('#recruiter-list-title + span') as HTMLElement | null)?.innerText ?? ''), { timeout: 20_000 }).catch(() => undefined);
+    check('limited to Name: 0 matching, and the header says "in Name"', /0 matching “u=3” in Name/.test(await header()), await header());
+    check('the box is named for the chosen column', (await page.$('input[aria-label="Search recruiters in Name"]')) !== null);
+    await page.screenshot({ path: `${process.env.SHOT_DIR ?? '.'}/list-search-column.png` });
+    await page.select('select[data-search-column]', 'Link');
+    await page.waitForFunction(() => /4 matching/.test((document.querySelector('#recruiter-list-title + span') as HTMLElement | null)?.innerText ?? ''), { timeout: 20_000 }).catch(() => undefined);
+    check('limited to Link: 4 matching', /4 matching “u=3” in Link/.test(await header()), await header());
+    // back to every column and an empty box
+    await page.select('select[data-search-column]', '');
+    await page.click('input[aria-label="Search recruiters in any column"]', { count: 3 });
+    await page.keyboard.press('Backspace');
+    await page.waitForFunction(() => /45 recruiters/.test((document.querySelector('#recruiter-list-title + span') as HTMLElement | null)?.innerText ?? ''), { timeout: 20_000 }).catch(() => undefined);
+    check('cleared: all 45 again', /45 recruiters/.test(await header()), await header());
+    // On a phone the search box and the column menu wrap inside the panel (nothing runs off the screen).
+    const phone = await browser.newPage();
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    await phone.setCookie({ name: 'next-auth.session-token', value: token, domain: new URL(BASE).hostname, path: '/' });
+    await phone.goto(`${BASE}/recruiter-send/${blast.id}`, { waitUntil: 'networkidle2', timeout: 180_000 });
+    await sleep(3000);
+    const phoneClick = (text: string) => phone.evaluate((t) => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent?.trim().startsWith(t)); (b as HTMLElement | undefined)?.click(); return !!b; }, text);
+    await phoneClick('Open all steps');
+    await phone.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Preview list'), { timeout: 90_000 }).catch(() => undefined);
+    await phoneClick('Preview list');
+    await phone.waitForSelector('select[data-search-column]', { timeout: 60_000 }).catch(() => undefined);
+    const fit = await phone.evaluate(() => {
+      const menu = document.querySelector('select[data-search-column]')?.getBoundingClientRect();
+      const box = document.querySelector('input[type=search][aria-label^="Search recruiters"]')?.getBoundingClientRect();
+      return { menuRight: Math.round(menu?.right ?? 999), boxRight: Math.round(box?.right ?? 999), width: window.innerWidth };
+    });
+    check('[phone] the search box and the column menu fit on the screen', fit.menuRight <= fit.width && fit.boxRight <= fit.width, fit);
+    await phone.screenshot({ path: `${process.env.SHOT_DIR ?? '.'}/list-search-column-phone.png` });
+    await phone.close();
     // select all on page → select all matching, search "microsoft", delete all matching
-    await page.type('input[aria-label="Search recruiters by email or name"]', 'microsoft');
+    await page.type('input[aria-label="Search recruiters in any column"]', 'microsoft');
     await sleep(1500);
     await page.click('input[aria-label="Select all on this page"]');
     check('after ticking the page, the select-all-matching link appears only when more pages exist (1 page: absent)', !(await page.evaluate(() => /Select all \d+/.test(document.querySelector('[data-selection-bar]')?.textContent ?? ''))));
     await page.click('input[aria-label="Select all on this page"]'); // untick
-    await page.click('input[aria-label="Search recruiters by email or name"]');
+    await page.click('input[aria-label="Search recruiters in any column"]');
     await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control');
     await page.keyboard.press('Backspace');
     await page.waitForFunction(() => document.querySelectorAll('[data-recruiter-table] tbody tr').length === 45, { timeout: 20_000 }).catch(async () => {
-      console.log('DEBUG rows', await rowsOnPage(), 'search', await page.$eval('input[aria-label="Search recruiters by email or name"]', (e) => (e as HTMLInputElement).value), 'header', await header());
+      console.log('DEBUG rows', await rowsOnPage(), 'search', await page.$eval('input[aria-label="Search recruiters in any column"]', (e) => (e as HTMLInputElement).value), 'header', await header());
       await page.screenshot({ path: `${process.env.SHOT_DIR ?? '.'}/debug.png` });
       throw new Error('rows did not come back');
     });
@@ -193,7 +243,7 @@ async function main() {
     
 
     // delete all matching a search (page 2 exists: 48 rows → still 1 page of 50; use domain gmail via search)
-    await page.type('input[aria-label="Search recruiters by email or name"]', 'gmail.com');
+    await page.type('input[aria-label="Search recruiters in any column"]', 'gmail.com');
     await page.waitForFunction(() => document.querySelectorAll('[data-recruiter-table] tbody tr').length === 20, { timeout: 20_000 });
     await page.click('input[aria-label="Select all on this page"]');
     await page.$eval('[data-delete-selected]', (e) => (e as HTMLElement).click()); // toasts sit on top of the corner

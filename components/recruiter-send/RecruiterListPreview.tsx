@@ -8,7 +8,7 @@ import { Pager } from '@/components/recruiter-send/RecruiterPreview';
 
 /**
  * "Preview list": the send's recruiters as a table with every uploaded column (email first), paged 50 at a time from
- * GET /api/recruiter-blasts/[id]/recipients, with a search on email and name. A draft can also be edited by hand:
+ * GET /api/recruiter-blasts/[id]/recipients, with a search over the email, the name and every column (or one chosen column). A draft can also be edited by hand:
  * tick rows (or "select all N matching"), delete them with Undo, edit a row in place, add one recruiter or paste several.
  * Edits go through /recipients/items. An accessible modal: role=dialog, focus kept inside, Escape (cancels an edit first) /
  * backdrop close, focus goes back to the button that opened it.
@@ -73,6 +73,8 @@ export function RecruiterListPreview({ blastId, open, onClose, version, onChange
   };
   const [query, setQuery] = useState('');
   const [q, setQ] = useState('');
+  // Which column the search looks in: '' = the email, the name and every column.
+  const [col, setCol] = useState('');
   const [sort, setSort] = useState<{ key: 'order' | 'email' | 'name' | 'status'; dir: 'asc' | 'desc' }>({ key: 'order', dir: 'asc' });
   const [data, setData] = useState<PageData | null>(null);
   const [loading, setLoading] = useState(false);
@@ -115,7 +117,7 @@ export function RecruiterListPreview({ blastId, open, onClose, version, onChange
     const ctrl = new AbortController();
     setLoading(true);
     setError(null);
-    fetch(`/api/recruiter-blasts/${blastId}/recipients?page=${page}&q=${encodeURIComponent(q)}&sort=${sort.key}&dir=${sort.dir}&domain=${encodeURIComponent(domainFilter.join(','))}`, { cache: 'no-store', signal: ctrl.signal })
+    fetch(`/api/recruiter-blasts/${blastId}/recipients?page=${page}&q=${encodeURIComponent(q)}${q && col ? `&col=${encodeURIComponent(col)}` : ''}&sort=${sort.key}&dir=${sort.dir}&domain=${encodeURIComponent(domainFilter.join(','))}`, { cache: 'no-store', signal: ctrl.signal })
       .then(async (res) => {
         const j = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(j?.error ?? 'Could not load the list.');
@@ -127,7 +129,7 @@ export function RecruiterListPreview({ blastId, open, onClose, version, onChange
       .catch((e: unknown) => { if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : 'Could not load the list.'); })
       .finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
     return () => ctrl.abort();
-  }, [open, blastId, page, q, sort, version, reload, domainFilter]);
+  }, [open, blastId, page, q, col, sort, version, reload, domainFilter]);
 
   // The domains panel: every domain in the list with its count, searchable.
   useEffect(() => {
@@ -193,6 +195,8 @@ export function RecruiterListPreview({ blastId, open, onClose, version, onChange
   if (!open) return null;
 
   const columns = data?.columns ?? [];
+  // The chosen search column, if this list still has it (a re-uploaded list may not).
+  const searchCol = columns.includes(col) ? col : '';
   const emailColumn = data?.emailColumn ?? null;
   // Plain address lists have no columns: show the address and name.
   const others = columns.length ? columns.filter((c) => c !== emailColumn) : ['Name'];
@@ -242,7 +246,7 @@ export function RecruiterListPreview({ blastId, open, onClose, version, onChange
   };
   const SortIcon = ({ k }: { k: string }) => (sort.key !== k ? <ChevronsUpDown className="h-3 w-3 opacity-40" /> : sort.dir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />);
 
-  async function deleteRows(scope: { ids: string[] } | { all: true; q: string; domains?: string[] }, label: string) {
+  async function deleteRows(scope: { ids: string[] } | { all: true; q: string; col?: string; domains?: string[] }, label: string) {
     setBusy(true);
     try {
       const j = await api('DELETE', scope);
@@ -260,7 +264,7 @@ export function RecruiterListPreview({ blastId, open, onClose, version, onChange
     if (!n) return;
     const what = allMatching ? `all ${n.toLocaleString()} recruiters ${q || domainFilter.length ? 'matching this filter' : 'in this list'}` : `${n.toLocaleString()} recruiter${n === 1 ? '' : 's'}`;
     if ((n > 1 || allMatching) && !window.confirm(`Delete ${what} from this send? You can undo right after.`)) return;
-    void deleteRows(allMatching ? { all: true, q, domains: domainFilter } : { ids: [...picked.keys()] }, `${n.toLocaleString()} deleted`);
+    void deleteRows(allMatching ? { all: true, q, ...(q && searchCol ? { col: searchCol } : {}), domains: domainFilter } : { ids: [...picked.keys()] }, `${n.toLocaleString()} deleted`);
   }
   async function undoDelete() {
     if (!undo) return;
@@ -337,7 +341,7 @@ export function RecruiterListPreview({ blastId, open, onClose, version, onChange
         <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2.5">
           <h2 id="recruiter-list-title" className="text-sm font-semibold">Recruiters in this send</h2>
           <span className="text-xs text-muted-foreground" aria-live="polite">
-            {data ? `${data.total.toLocaleString()} ${q || domainFilter.length ? `matching${q ? ` “${q}”` : ''}${domainFilter.length ? ` ${domainFilter.length} domain${domainFilter.length === 1 ? '' : 's'}` : ''}` : `recruiter${data.total === 1 ? '' : 's'}`}${columns.length ? ` · ${columns.length} column${columns.length === 1 ? '' : 's'}` : ''}` : ''}
+            {data ? `${data.total.toLocaleString()} ${q || domainFilter.length ? `matching${q ? ` “${q}”${searchCol ? ` in ${searchCol}` : ''}` : ''}${domainFilter.length ? ` ${domainFilter.length} domain${domainFilter.length === 1 ? '' : 's'}` : ''}` : `recruiter${data.total === 1 ? '' : 's'}`}${columns.length ? ` · ${columns.length} column${columns.length === 1 ? '' : 's'}` : ''}` : ''}
             {loading ? ' · loading…' : ''}
           </span>
           <span className="flex-1" />
@@ -346,11 +350,24 @@ export function RecruiterListPreview({ blastId, open, onClose, version, onChange
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search email or name"
-            aria-label="Search recruiters by email or name"
+            placeholder={searchCol ? `Search ${searchCol}` : columns.length ? 'Search any column' : 'Search email or name'}
+            aria-label={searchCol ? `Search recruiters in ${searchCol}` : columns.length ? 'Search recruiters in any column' : 'Search recruiters by email or name'}
             className="w-full rounded border bg-background px-2 py-1 text-sm sm:w-64"
             maxLength={200}
           />
+          {columns.length > 0 && (
+            <select
+              value={searchCol}
+              onChange={(e) => { setCol(e.target.value); setPage(1); setPicked(new Map()); setAllMatching(false); }}
+              aria-label="Column to search in"
+              title="Search every column, or only one"
+              data-search-column
+              className="max-w-[11rem] rounded border bg-background px-1.5 py-1 text-sm"
+            >
+              <option value="">All columns</option>
+              {columns.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          )}
           <button type="button" onClick={() => setDomainPanel((v) => !v)} aria-expanded={domainPanel} data-domains-button className={`rounded border px-2.5 py-1 text-sm hover:bg-elevated ${domainFilter.length ? 'border-primary text-primary' : ''}`}>
             Domains{domainFilter.length ? ` (${domainFilter.length})` : ''}
           </button>

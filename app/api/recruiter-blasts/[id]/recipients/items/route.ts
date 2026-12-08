@@ -7,6 +7,7 @@ import { audit } from '@/lib/audit/log';
 import { loadBlast, requireBlastAdmin } from '@/lib/recruiterSend/access';
 import { emailKey } from '@/lib/recruiterSend/emailKey';
 import { forgetPlan } from '@/lib/recruiterSend/plan';
+import { searchColumn, searchRecipientIds } from '@/lib/recruiterSend/listSearch';
 import { buildRow, cleanDomains, domainsWhere, splitDuplicates, MAX_RECIPIENTS, MAX_ROWS_PER_ADD, MAX_UNDO } from '@/lib/recruiterSend/listEdit';
 
 /**
@@ -105,7 +106,7 @@ export const PATCH = withErrorHandling(async (req, { params }: { params: { id: s
 
 const deleteSchema = z.union([
   z.object({ ids: z.array(z.string().min(1)).min(1).max(20_000) }),
-  z.object({ all: z.literal(true), q: z.string().max(200).optional(), domains: z.array(z.string().max(255)).max(200).optional() }),
+  z.object({ all: z.literal(true), q: z.string().max(200).optional(), col: z.string().max(200).optional(), domains: z.array(z.string().max(255)).max(200).optional() }),
 ]);
 
 export const DELETE = withErrorHandling(async (req, { params }: { params: { id: string } }) => {
@@ -116,13 +117,16 @@ export const DELETE = withErrorHandling(async (req, { params }: { params: { id: 
   const scope = deleteSchema.parse(await req.json());
   const q = 'all' in scope ? (scope.q ?? '').trim() : '';
   const domains = 'all' in scope ? cleanDomains(scope.domains) : [];
+  // The same search as the list shows (email, name or any column, or the one column chosen), so "delete all matching" removes exactly what was listed.
+  const col = 'all' in scope ? searchColumn(scope.col, blast.columns) : null;
+  const matchingIds = 'all' in scope && q ? await searchRecipientIds(blast, q, col) : null;
   const where: Prisma.RecruiterBlastRecipientWhereInput =
     'ids' in scope
       ? { blastId: blast.id, id: { in: scope.ids } }
       : {
           blastId: blast.id,
           AND: [
-            ...(q ? [{ OR: [{ email: { contains: q, mode: 'insensitive' as const } }, { name: { contains: q, mode: 'insensitive' as const } }] }] : []),
+            ...(matchingIds ? [{ id: { in: matchingIds } }] : []),
             ...(domains.length ? [domainsWhere(domains)] : []),
           ],
         };
@@ -135,7 +139,7 @@ export const DELETE = withErrorHandling(async (req, { params }: { params: { id: 
   const deleted = count ? (await prisma.recruiterBlastRecipient.deleteMany({ where })).count : 0;
   if (deleted) {
     forgetPlan(blast.id);
-    await audit(session, 'RECRUITER_SEND_LIST_EDIT', { targetType: 'RecruiterBlast', targetId: blast.id, metadata: { action: 'delete', count: deleted, by: 'ids' in scope ? 'ticked' : [q ? `search "${q}"` : '', domains.length ? `domains ${domains.slice(0, 10).join(', ')}` : ''].filter(Boolean).join(' + ') || 'all', sample: (undo ?? []).slice(0, 10).map((u) => u.email) } });
+    await audit(session, 'RECRUITER_SEND_LIST_EDIT', { targetType: 'RecruiterBlast', targetId: blast.id, metadata: { action: 'delete', count: deleted, by: 'ids' in scope ? 'ticked' : [q ? `search "${q}"${col ? ` in ${col}` : ''}` : '', domains.length ? `domains ${domains.slice(0, 10).join(', ')}` : ''].filter(Boolean).join(' + ') || 'all', sample: (undo ?? []).slice(0, 10).map((u) => u.email) } });
   }
   const remaining = await prisma.recruiterBlastRecipient.count({ where: { blastId: blast.id } });
   return NextResponse.json({

@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const db = {
   recruiterBlast: { findUnique: vi.fn() },
   recruiterBlastRecipient: { count: vi.fn(), findMany: vi.fn() },
+  $queryRaw: vi.fn(),
 };
 vi.mock('@/lib/db/client', () => ({ prisma: db }));
 vi.mock('@/lib/campaigns/fallback', () => ({ availableFallbackMailboxes: vi.fn(), ownMailbox: vi.fn() }));
@@ -26,6 +27,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   session.viewingAs = null;
   db.recruiterBlast.findUnique.mockResolvedValue(blast);
+  db.$queryRaw.mockResolvedValue([{ id: 'r1' }, { id: 'r7' }]); // the ids the search finds (email, name or any column)
   db.recruiterBlastRecipient.count.mockResolvedValue(120);
   db.recruiterBlastRecipient.findMany.mockResolvedValue([
     { id: 'r1', email: 'a@acme.com', name: 'Asha', status: 'PENDING', data: { 'Email Id': 'a@acme.com', Name: 'Asha', Link: 'https://x.y/?a' } },
@@ -49,18 +51,44 @@ describe('GET /api/recruiter-blasts/[id]/recipients', () => {
     expect(j.canEdit).toBe(true);
   });
 
-  it('pages with ?page= and searches email and name with ?q=', async () => {
+  it('pages with ?page= and searches the email, the name and every column with ?q=', async () => {
     const j = await (await get('?page=3&q=%20Acme%20')).json();
     expect(j.page).toBe(3);
     expect(j.q).toBe('Acme');
+    expect(j.col).toBeNull();
     const args = db.recruiterBlastRecipient.findMany.mock.calls[0]![0];
     expect(args.skip).toBe(100);
-    expect(args.where).toEqual({
-      blastId: 'b1',
-      AND: [{ OR: [{ email: { contains: 'Acme', mode: 'insensitive' } }, { name: { contains: 'Acme', mode: 'insensitive' } }] }],
-    });
-    // The total counts the same search.
+    // The search finds the matching ids (any column, upper or lower case); the page and the count are of those.
+    expect(args.where).toEqual({ blastId: 'b1', AND: [{ id: { in: ['r1', 'r7'] } }] });
     expect(db.recruiterBlastRecipient.count.mock.calls[0]![0].where).toEqual(args.where);
+    const [strings, ...values] = db.$queryRaw.mock.calls[0]! as [string[], ...unknown[]];
+    expect(strings.join('?')).toContain('"RecruiterBlastRecipient"');
+    expect(values[0]).toBe('b1');
+    const cond = values[1] as { text: string; values: unknown[] };
+    expect(cond.text).toContain('jsonb_each_text'); // every column of the row
+    expect(cond.values).toEqual(['Acme', 'Acme', 'Acme']);
+  });
+
+  it('?col= limits the search to one of the list\'s columns; a column the list does not have is ignored', async () => {
+    const j = await (await get('?q=utm&col=Link')).json();
+    expect(j.col).toBe('Link');
+    const one = (db.$queryRaw.mock.calls[0]! as unknown[])[2] as { text: string; values: unknown[] };
+    expect(one.text).toContain('->>');
+    expect(one.values).toEqual(['Link', 'utm']);
+    db.$queryRaw.mockClear();
+    const j2 = await (await get('?q=utm&col=Nope%27%3B--')).json();
+    expect(j2.col).toBeNull();
+    expect(((db.$queryRaw.mock.calls[0]! as unknown[])[2] as { text: string }).text).toContain('jsonb_each_text');
+  });
+
+  it('the address column searches the email itself; no search text means no search query at all', async () => {
+    await get('?q=acme&col=Email%20Id');
+    const em = (db.$queryRaw.mock.calls[0]! as unknown[])[2] as { text: string };
+    expect(em.text).toContain('r."email"');
+    expect(em.text).not.toContain('->>');
+    db.$queryRaw.mockClear();
+    await get('?col=Link');
+    expect(db.$queryRaw).not.toHaveBeenCalled();
   });
 
   it('treats a bad page number as page 1', async () => {
