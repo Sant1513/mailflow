@@ -35,7 +35,10 @@ async function main() {
     const ctx = await browser.createBrowserContext();
     const page = await ctx.newPage();
     await page.setViewport({ width: 1400, height: 900 });
-    await page.setCookie({ name: 'next-auth.session-token', value: token, domain: host, path: '/' });
+    // The live laptop server (HTTPS address in app.env) expects the secure cookie name; a plain `next start` on http does not.
+    //   COOKIE_NAME=__Secure-next-auth.session-token BASE_URL=http://127.0.0.1:3100 npx tsx --env-file=.env scripts/qa-request-budget.ts
+    const cookieName = process.env.COOKIE_NAME ?? 'next-auth.session-token';
+    await page.setCookie({ name: cookieName, value: token, domain: host, path: '/', secure: cookieName.startsWith('__Secure-') });
     const seen: string[] = [];
     page.on('request', (r) => seen.push(new URL(r.url()).pathname));
     const errors: string[] = [];
