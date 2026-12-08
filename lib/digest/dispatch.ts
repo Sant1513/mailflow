@@ -26,8 +26,12 @@ async function postReport(organizationId: string, kind: 'daily' | 'weekly', a: D
     const text = `*${test ? '[Test] ' : ''}${kind === 'weekly' ? 'Weekly' : 'Daily'} report · ${dailyLabel(a)}*
 ${t.emails.toLocaleString('en-IN')} emails · ${t.failed.toLocaleString('en-IN')} failed · ${a.inboxTotal.received.toLocaleString('en-IN')} replies · <${link}|Open dashboard>`;
     return await postReportImage(organizationId, { channel, text, filename: `mailflow-${kind}-report-${a.ymd}.png`, bytes: img.bytes, fallback });
-  } catch {
-    return fallback();
+  } catch (err) {
+    // The picture could not be drawn: say why (it used to be silent, so a picture that never came went unnoticed), and send the text report.
+    const why = err instanceof Error ? err.message : String(err);
+    console.error(`[report] the ${kind} report picture could not be drawn, sending the text report instead:`, err);
+    const fb = await fallback();
+    return fb.startsWith('SENT') ? (`${fb} (as text: picture failed, ${why.slice(0, 120)})` as ChannelOutcome) : fb;
   }
 }
 

@@ -1138,6 +1138,9 @@ if (depsHash && (!fs.existsSync(DEPS_FILE) || fs.readFileSync(DEPS_FILE, 'utf8')
     fail('npm install');
   }
 }
+// Next's picture drawing (the Slack report picture) cannot read its font on Windows until this small fix is applied
+// to the installed package (see scripts/patch-next-og.mjs); every start checks, it does nothing when already fixed.
+if (fs.existsSync(path.join(APP_DIR, 'scripts', 'patch-next-og.mjs'))) runStep('Checking the report-picture fix', [path.join(APP_DIR, 'scripts', 'patch-next-og.mjs')]);
 const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: APP_DIR, encoding: 'utf8', windowsHide: true }).stdout?.trim() || 'unknown';
 const builtCommit = fs.existsSync(BUILT_FILE) ? fs.readFileSync(BUILT_FILE, 'utf8').trim() : '';
 if (!fs.existsSync(path.join(APP_DIR, '.next', 'BUILD_ID')) || builtCommit !== commit) {

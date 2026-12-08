@@ -90,6 +90,15 @@ describe('weekly report — once a week, never lost', () => {
     expect(db.$executeRaw).toHaveBeenCalledTimes(2);
   });
 
+  it('when the picture cannot be drawn the text report goes out and the result says why (it used to be silent)', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const r = await dispatchWeeklyReport('org1', { now: MONDAY_9AM_IST }); // the empty activity in this test cannot be drawn
+    expect(postSystemSlack).toHaveBeenCalledTimes(1);
+    expect(r.slack).toMatch(/^SENT \(as text: picture failed, /);
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
   it('a test send never claims or releases the marker', async () => {
     await dispatchWeeklyReport('org1', { now: MONDAY_9AM_IST, testTo: 'me@masaischool.com' });
     expect(db.$executeRaw).not.toHaveBeenCalled();

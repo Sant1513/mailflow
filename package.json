@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "next dev",
-    "postinstall": "prisma generate && node scripts/copy-pdf-worker.mjs",
+    "postinstall": "prisma generate && node scripts/copy-pdf-worker.mjs && node scripts/patch-next-og.mjs",
     "build": "node scripts/build.mjs",
     "start": "next start",
     "lint": "eslint .",
