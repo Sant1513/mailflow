@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { fmtDateTime } from '@/lib/format';
 
 const ALL_EVENTS = [
   { value: 'conversation.created', label: 'Conversation created' },
@@ -208,7 +209,7 @@ export function WebhooksManager() {
                       </span>
                       <span className="font-mono">{d.event}</span>
                       {d.statusCode && <span className="text-muted-foreground">HTTP {d.statusCode}</span>}
-                      <span className="ml-auto text-muted-foreground">{new Date(d.createdAt).toLocaleString()}</span>
+                      <span className="ml-auto text-muted-foreground">{fmtDateTime(d.createdAt)}</span>
                     </div>
                     {d.responseBody && (
                       <pre className="mt-1 max-h-24 overflow-auto rounded bg-muted px-2 py-1 font-mono text-[10px]">{d.responseBody}</pre>

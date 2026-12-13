@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { useAutoSync } from '@/components/inbox/useAutoSync';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { contextLine } from '@/lib/loading/pick';
+import { fmtDate } from '@/lib/format';
 
 interface InboxRow {
   id: string;
@@ -50,7 +51,7 @@ function timeAgo(iso: string | null): string {
   if (h < 24) return `${h}h`;
   const d = Math.floor(h / 24);
   if (d < 7) return `${d}d`;
-  return new Date(iso).toLocaleDateString();
+  return fmtDate(iso);
 }
 
 /** §51/§109 Inbox: filter rail + conversation list with bulk actions. */

@@ -33,12 +33,12 @@ async function main() {
     const a = await get(`/api/campaigns/${id}/analytics?tab=overview`);
     const s = a.stats;
     // Independent SQL
-    const [{ sent, failed, audience }] = await prisma.$queryRaw<{ sent: bigint; failed: bigint; audience: bigint }[]>`
-      SELECT count(*) FILTER (WHERE status = 'SENT') AS sent, count(*) FILTER (WHERE status = 'FAILED') AS failed, count(*) AS audience FROM "EmailJob" WHERE "campaignId" = ${id}`;
-    const [{ opened }] = await prisma.$queryRaw<{ opened: bigint }[]>`SELECT count(DISTINCT lower(email)) AS opened FROM "EmailTrackingEvent" WHERE "campaignId" = ${id} AND type = 'OPEN' AND automated = false`;
-    const [{ clicked }] = await prisma.$queryRaw<{ clicked: bigint }[]>`SELECT count(DISTINCT lower(email)) AS clicked FROM "EmailTrackingEvent" WHERE "campaignId" = ${id} AND type = 'CLICK' AND automated = false`;
-    const [{ replied }] = await prisma.$queryRaw<{ replied: bigint }[]>`
-      SELECT count(*) AS replied FROM "Conversation" c WHERE c."gmailThreadId" IN (SELECT DISTINCT "gmailThreadId" FROM "EmailJob" WHERE "campaignId" = ${id} AND "gmailThreadId" IS NOT NULL)`;
+    const [{ sent, failed, audience }] = (await prisma.$queryRaw<{ sent: bigint; failed: bigint; audience: bigint }[]>`
+      SELECT count(*) FILTER (WHERE status = 'SENT') AS sent, count(*) FILTER (WHERE status = 'FAILED') AS failed, count(*) AS audience FROM "EmailJob" WHERE "campaignId" = ${id}`) as [{ sent: bigint; failed: bigint; audience: bigint }];
+    const [{ opened }] = (await prisma.$queryRaw<{ opened: bigint }[]>`SELECT count(DISTINCT lower(email)) AS opened FROM "EmailTrackingEvent" WHERE "campaignId" = ${id} AND type = 'OPEN' AND automated = false`) as [{ opened: bigint }];
+    const [{ clicked }] = (await prisma.$queryRaw<{ clicked: bigint }[]>`SELECT count(DISTINCT lower(email)) AS clicked FROM "EmailTrackingEvent" WHERE "campaignId" = ${id} AND type = 'CLICK' AND automated = false`) as [{ clicked: bigint }];
+    const [{ replied }] = (await prisma.$queryRaw<{ replied: bigint }[]>`
+      SELECT count(*) AS replied FROM "Conversation" c WHERE c."gmailThreadId" IN (SELECT DISTINCT "gmailThreadId" FROM "EmailJob" WHERE "campaignId" = ${id} AND "gmailThreadId" IS NOT NULL)`) as [{ replied: bigint }];
     check('sent = SQL', s.sent === n(sent), { api: s.sent, sql: n(sent) });
     check('failed = SQL', s.failed === n(failed), { api: s.failed, sql: n(failed) });
     check('audience = SQL', s.audience === n(audience), { api: s.audience, sql: n(audience) });

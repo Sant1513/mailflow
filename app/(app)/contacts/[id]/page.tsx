@@ -8,6 +8,7 @@ import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { CoolOffBadge } from '@/components/contacts/EmailedBits';
 import { CoolOffEditor } from '@/components/contacts/CoolOffEditor';
 import { isCoolingOff, lastEmailedText, type LastEmailedInfo } from '@/lib/contacts/recentEmailed';
+import { fmtDateTime } from '@/lib/format';
 
 const TYPE_LABEL: Record<string, { label: string; tone: string }> = {
   EMAIL_SENT: { label: 'Campaign email', tone: 'text-primary' },
@@ -144,7 +145,7 @@ export default function ContactProfilePage() {
                 return (
                   <li key={h.id} className="mb-4 ml-4">
                     <span className="absolute -left-1.5 mt-1.5 h-3 w-3 rounded-full border-2 border-card bg-muted-foreground/40" />
-                    <div className="text-[11px] text-muted-foreground">{new Date(h.createdAt).toLocaleString()}</div>
+                    <div className="text-[11px] text-muted-foreground">{fmtDateTime(h.createdAt)}</div>
                     <div className={`text-xs font-semibold ${meta.tone}`}>{meta.label}</div>
                     <div className="text-sm">{h.summary}</div>
                   </li>

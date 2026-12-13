@@ -8,6 +8,7 @@ import { MailboxUsage } from '@/components/admin/MailboxUsage';
 import { STATUS_STYLE } from '@/lib/recruiterSend/ui';
 import { ListPager } from '@/components/ui/ListPager';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
+import { fmtDate, fmtDateTime } from '@/lib/format';
 
 interface Row {
   id: string;
@@ -104,13 +105,13 @@ export default function RecruiterSendList() {
                       {r.name}
                     </Link>
                     <div className="text-xs text-muted-foreground">
-                      {r.mode === 'BCC' ? 'BCC groups' : 'Individual copies'} · {r.subject || '(no subject yet)'} · {new Date(r.createdAt).toLocaleDateString()}
+                      {r.mode === 'BCC' ? 'BCC groups' : 'Individual copies'} · {r.subject || '(no subject yet)'} · {fmtDate(r.createdAt)}
                     </div>
                     {r.note && <div className="mt-1 text-xs text-amber-700 dark:text-amber-400">{r.note}</div>}
                   </td>
                   <td className="px-3 py-2">
                     <span className={`rounded px-1.5 py-0.5 text-xs ${STATUS_STYLE[r.status] ?? ''}`}>{r.status.toLowerCase()}</span>
-                    {r.status === 'SCHEDULED' && r.scheduledAt && <div className="mt-1 text-xs text-muted-foreground">{new Date(r.scheduledAt).toLocaleString()}</div>}
+                    {r.status === 'SCHEDULED' && r.scheduledAt && <div className="mt-1 text-xs text-muted-foreground">{fmtDateTime(r.scheduledAt)}</div>}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2">
                     {r.sent.toLocaleString()} sent / {r.recipients.toLocaleString()}

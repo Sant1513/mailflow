@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { STATUS_STYLE } from '@/lib/recruiterSend/ui';
+import { fmtDate } from '@/lib/format';
 
 /** Pieces of a follow-up's page: the earlier email, who gets it, and what to do if its mailbox is down. */
 
@@ -25,7 +26,7 @@ export function OriginalEmail({ context }: { context: FollowUpContext }) {
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2.5 text-sm">
         <span className="font-semibold">The email you are following up</span>
         <span className="rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-900 dark:bg-sky-950 dark:text-sky-100">Round {p.round}</span>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">“{p.subject}”{sentOn ? ` · sent ${new Date(sentOn).toLocaleDateString()}` : ''}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">“{p.subject}”{sentOn ? ` · sent ${fmtDate(sentOn)}` : ''}</span>
       </summary>
       <div className="space-y-2 border-t px-3 pb-3 pt-2 text-sm">
         <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[auto_1fr]">
@@ -221,7 +222,7 @@ export function FollowUpAudience({ blastId, editable, onChanged }: { blastId: st
                   {r.opened === true && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 dark:bg-amber-950 dark:text-amber-100">opened</span>}
                   {r.opened === false && <span className="ml-1 text-muted-foreground">not opened</span>}
                 </td>
-                <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">{r.lastSentAt ? new Date(r.lastSentAt).toLocaleDateString() : '—'}</td>
+                <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">{r.lastSentAt ? fmtDate(r.lastSentAt) : '—'}</td>
               </tr>
             ))}
           </tbody>

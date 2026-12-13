@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
+import { fmtDate, fmtDateTime } from '@/lib/format';
 
 interface Source {
   id: string; name: string; subject: string; round: number; status: string; finishedAt: string;
@@ -81,7 +82,7 @@ export default function QuickSendFollowUpList() {
                           {s.followUps > 0 && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{s.followUps} follow-up{s.followUps === 1 ? '' : 's'} made</span>}
                           <div className="text-xs text-muted-foreground">{s.subject || '(no subject)'}</div>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2">{new Date(s.finishedAt).toLocaleDateString()}</td>
+                        <td className="whitespace-nowrap px-3 py-2">{fmtDate(s.finishedAt)}</td>
                         <td className="px-3 py-2 text-right">{s.sent.toLocaleString()}</td>
                         <td className="px-3 py-2 text-right">{s.opened.toLocaleString()}</td>
                         <td className="px-3 py-2 text-right">{s.replied.toLocaleString()}</td>
@@ -118,11 +119,11 @@ export default function QuickSendFollowUpList() {
                         <td className="px-3 py-2">
                           <Link href={`/campaigns/${f.id}`} className="font-medium hover:text-primary">{f.name}</Link>
                           <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-900 dark:bg-sky-950 dark:text-sky-100">Round {f.round}</span>
-                          <div className="text-xs text-muted-foreground">{f.subject}{f.parentName ? ` · follows “${f.parentName}”` : ''} · {new Date(f.createdAt).toLocaleDateString()}</div>
+                          <div className="text-xs text-muted-foreground">{f.subject}{f.parentName ? ` · follows “${f.parentName}”` : ''} · {fmtDate(f.createdAt)}</div>
                         </td>
                         <td className="px-3 py-2 text-xs">
                           {STATUS_WORDS(f.status)}
-                          {f.status === 'SCHEDULED' && f.scheduledAt && <div className="text-muted-foreground">{new Date(f.scheduledAt).toLocaleString()}</div>}
+                          {f.status === 'SCHEDULED' && f.scheduledAt && <div className="text-muted-foreground">{fmtDateTime(f.scheduledAt)}</div>}
                         </td>
                         <td className="px-3 py-2 text-right">{f.sent.toLocaleString()}</td>
                         <td className="px-3 py-2 text-right">{f.opened.toLocaleString()}</td>

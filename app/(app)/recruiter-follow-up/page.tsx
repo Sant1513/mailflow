@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { STATUS_STYLE } from '@/lib/recruiterSend/ui';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
+import { fmtDate, fmtDateTime } from '@/lib/format';
 
 interface Source {
   id: string; name: string; subject: string; mode: 'BCC' | 'INDIVIDUAL'; round: number; rootBlastId: string | null;
@@ -96,7 +97,7 @@ export default function RecruiterFollowUpList() {
                           {s.followUps > 0 && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{s.followUps} follow-up{s.followUps === 1 ? '' : 's'} made</span>}
                           <div className="text-xs text-muted-foreground">{s.mode === 'BCC' ? 'BCC groups' : 'Individual copies'} · {s.subject || '(no subject)'}</div>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2">{s.completedAt ? new Date(s.completedAt).toLocaleDateString() : '—'}</td>
+                        <td className="whitespace-nowrap px-3 py-2">{s.completedAt ? fmtDate(s.completedAt) : '—'}</td>
                         <td className="whitespace-nowrap px-3 py-2">{s.sent.toLocaleString()}</td>
                         <td className="whitespace-nowrap px-3 py-2">{s.replied.toLocaleString()}</td>
                         <td className="whitespace-nowrap px-3 py-2">{s.mode === 'INDIVIDUAL' ? s.opened.toLocaleString() : <span className="text-muted-foreground" title="Opens aren't tracked for BCC sends">—</span>}</td>
@@ -136,13 +137,13 @@ export default function RecruiterFollowUpList() {
                           <Link href={`/recruiter-follow-up/${f.id}`} className="font-medium hover:underline">{f.name}</Link>
                           <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-900 dark:bg-sky-950 dark:text-sky-100">Round {f.round}</span>
                           <div className="text-xs text-muted-foreground">
-                            {f.subject || '(no subject yet)'}{f.parentName ? ` · follows “${f.parentName}”` : ''}{f.followUpAudience ? ` · ${AUDIENCE[f.followUpAudience] ?? f.followUpAudience}` : ''} · {new Date(f.createdAt).toLocaleDateString()}
+                            {f.subject || '(no subject yet)'}{f.parentName ? ` · follows “${f.parentName}”` : ''}{f.followUpAudience ? ` · ${AUDIENCE[f.followUpAudience] ?? f.followUpAudience}` : ''} · {fmtDate(f.createdAt)}
                           </div>
                           {f.note && <div className="mt-1 text-xs text-amber-700 dark:text-amber-400">{f.note}</div>}
                         </td>
                         <td className="px-3 py-2">
                           <span className={`rounded px-1.5 py-0.5 text-xs ${STATUS_STYLE[f.status] ?? ''}`}>{f.status.toLowerCase()}</span>
-                          {f.status === 'SCHEDULED' && f.scheduledAt && <div className="mt-1 text-xs text-muted-foreground">{new Date(f.scheduledAt).toLocaleString()}</div>}
+                          {f.status === 'SCHEDULED' && f.scheduledAt && <div className="mt-1 text-xs text-muted-foreground">{fmtDateTime(f.scheduledAt)}</div>}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2">{f.sent.toLocaleString()}</td>
                         <td className="whitespace-nowrap px-3 py-2">{f.replied.toLocaleString()}</td>

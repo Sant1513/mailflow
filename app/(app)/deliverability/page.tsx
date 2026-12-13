@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { LoadGate } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { fmtDate, fmtTime } from '@/lib/format';
 
 type Status = 'ok' | 'warn' | 'bad';
 interface Check { status: Status; label: string; detail: string; rate?: number }
@@ -157,7 +158,7 @@ export default function DeliverabilityPage() {
                         {m.status !== 'CONNECTED' && <span className="ml-2 text-xs text-red-600">{m.status.toLowerCase()}</span>}
                         {m.pausedUntil && (
                           <span className="ml-2 text-xs text-amber-700 dark:text-amber-400">
-                            paused by Gmail until {new Date(m.pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            paused by Gmail until {fmtTime(m.pausedUntil)}
                           </span>
                         )}
                       </span>
@@ -201,7 +202,7 @@ export default function DeliverabilityPage() {
                         <td className="py-1.5 pr-3">{b.email}</td>
                         <td className="max-w-md py-1.5 pr-3 text-xs text-muted-foreground">{b.detail ?? '—'}</td>
                         <td className="py-1.5 pr-3 text-xs">{b.campaign ? <Link href={`/campaigns/${b.campaign.id}`} className="underline">{b.campaign.name}</Link> : '—'}</td>
-                        <td className="whitespace-nowrap py-1.5 text-xs text-muted-foreground">{new Date(b.createdAt).toLocaleDateString()}</td>
+                        <td className="whitespace-nowrap py-1.5 text-xs text-muted-foreground">{fmtDate(b.createdAt)}</td>
                       </tr>
                     ))}
                   </tbody>

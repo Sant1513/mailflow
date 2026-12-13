@@ -18,6 +18,7 @@ import { ExportMenu } from '@/components/ui/ExportMenu';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { estimateRemaining, formatCountdown, formatDuration, formatIst, formatIstSeconds, type EtaBasis } from '@/lib/recruiterSend/eta';
+import { fmtDateTime } from '@/lib/format';
 
 type Mode = 'BCC' | 'INDIVIDUAL';
 interface Video { mode: 'attach'; ref: string; fileName: string; size: number; contentType: string }
@@ -497,7 +498,7 @@ export default function RecruiterSendPage({ params }: { params: { id: string } }
               </span>
             )}
             {!draft && b.runOn !== 'laptop' && b.runOnChangedAt && (
-              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 dark:bg-amber-950 dark:text-amber-100" title={`Moved ${new Date(b.runOnChangedAt).toLocaleString()}`}>Moved to the cloud — the laptop went offline</span>
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 dark:bg-amber-950 dark:text-amber-100" title={`Moved ${fmtDateTime(b.runOnChangedAt)}`}>Moved to the cloud — the laptop went offline</span>
             )}
             {draft &&<span className={saving === 'error' ? 'text-red-600' : undefined}>{saving === 'saving' ? 'Saving…' : saving === 'saved' ? 'Saved' : saving === 'error' ? 'Not saved' : ''}</span>}
           </div>
@@ -1170,7 +1171,7 @@ function Progress({ detail, page, onPage, eta }: { detail: Detail; page: number;
                       {r.openCount > 0 ? `✓ ${r.openCount}× · ${r.openedAt ? formatIstSeconds(r.openedAt) : ''}` : '—'}
                     </td>
                   )}
-                  <td className="py-1 text-xs">{r.repliedAt ? <a onClick={(ev) => ev.stopPropagation()} className="text-primary hover:underline" href={`/inbox?filter=all&q=${encodeURIComponent(r.email)}`}>✓ {new Date(r.repliedAt).toLocaleString()}</a> : '—'}</td>
+                  <td className="py-1 text-xs">{r.repliedAt ? <a onClick={(ev) => ev.stopPropagation()} className="text-primary hover:underline" href={`/inbox?filter=all&q=${encodeURIComponent(r.email)}`}>✓ {fmtDateTime(r.repliedAt)}</a> : '—'}</td>
                 </tr>
               ))}
             </tbody>

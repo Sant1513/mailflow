@@ -24,6 +24,7 @@ import {
   type DocumentIssue,
   type LockMode,
 } from '@/lib/documents/types';
+import { fmtDate } from '@/lib/format';
 
 interface DocumentDetail {
   id: string;
@@ -872,7 +873,7 @@ export default function DocumentEditorPage() {
                       {c.name}
                     </Link>{' '}
                     <span className="text-faint">
-                      · {c.status.replace(/_/g, ' ').toLowerCase()} · attached {new Date(c.snapshotAt).toLocaleDateString('en-IN')}
+                      · {c.status.replace(/_/g, ' ').toLowerCase()} · attached {fmtDate(c.snapshotAt)}
                     </span>
                   </li>
                 ))}

@@ -15,6 +15,7 @@ import { ReplyComposer, type ComposerPayload } from '@/components/inbox/ReplyCom
 import { useAutoSync } from '@/components/inbox/useAutoSync';
 import { AiDraftCard } from '@/components/inbox/AiDraftCard';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
+import { fmtDate, fmtDateTime } from '@/lib/format';
 
 const STATUSES = ['OPEN', 'IN_PROGRESS', 'WAITING_FOR_STUDENT', 'RESOLVED', 'CLOSED'];
 
@@ -288,7 +289,7 @@ export default function ConversationPage() {
 
     const messageCards = messages
       .map((m: any) => {
-        const ts = new Date(m.sentAt ?? m.receivedAt ?? m.createdAt).toLocaleString();
+        const ts = fmtDateTime(m.sentAt ?? m.receivedAt ?? m.createdAt);
         const sender = m.direction === 'OUTBOUND'
           ? `You (${m.senderEmail})`
           : `${m.senderName ?? ''} &lt;${m.senderEmail}&gt;`.trim();
@@ -429,7 +430,7 @@ export default function ConversationPage() {
                     <div className="mb-1 flex items-center justify-between text-xs text-warning">
                       <span><strong>INTERNAL NOTE</strong> · {item.author.name}</span>
                       <div className="flex items-center gap-2">
-                        <span>{new Date(item.createdAt).toLocaleString()}</span>
+                        <span>{fmtDateTime(item.createdAt)}</span>
                         <button onClick={() => deleteNote(item.id)} className="text-warning/60 hover:text-warning" title="Delete note">✕</button>
                       </div>
                     </div>
@@ -528,7 +529,7 @@ export default function ConversationPage() {
               <input type="checkbox" checked={f.completed} onChange={(e) => completeFollowUp(f.id, e.target.checked)} />
               <span>
                 <div className={f.completed ? 'line-through' : new Date(f.dueDate) < new Date() ? 'font-semibold text-primary' : 'font-semibold'}>
-                  {new Date(f.dueDate).toLocaleDateString()}
+                  {fmtDate(f.dueDate)}
                 </div>
                 {f.note && <div className="text-muted-foreground">{f.note}</div>}
               </span>
@@ -544,7 +545,7 @@ export default function ConversationPage() {
           <dl className="space-y-1 text-[11px] text-muted-foreground">
             <div><dt className="inline">Gmail thread: </dt><dd className="inline break-all font-mono">{c.gmailThreadId ?? '—'}</dd></div>
             <div><dt className="inline">Mailbox: </dt><dd className="inline">{c.account.emailAddress}</dd></div>
-            <div><dt className="inline">First message: </dt><dd className="inline">{c.firstMessageAt ? new Date(c.firstMessageAt).toLocaleString() : '—'}</dd></div>
+            <div><dt className="inline">First message: </dt><dd className="inline">{c.firstMessageAt ? fmtDateTime(c.firstMessageAt) : '—'}</dd></div>
           </dl>
         </aside>
       </div>
@@ -582,7 +583,7 @@ export default function ConversationPage() {
                     <div className="font-medium truncate">{r.subject}</div>
                     <div className="text-muted-foreground truncate">
                       {r.contact?.name || r.recipientEmail} · {r.recipientEmail} · {r.status.replace(/_/g, ' ').toLowerCase()}
-                      {r.lastMessageAt ? ` · ${new Date(r.lastMessageAt).toLocaleDateString()}` : ''}
+                      {r.lastMessageAt ? ` · ${fmtDate(r.lastMessageAt)}` : ''}
                     </div>
                   </li>
                 ))}

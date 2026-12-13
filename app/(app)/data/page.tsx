@@ -7,6 +7,7 @@ import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { ImportDialog } from '@/components/data-grid/ImportDialog';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
+import { fmtDateTime } from '@/lib/format';
 
 interface DatasetRow {
   id: string;
@@ -104,7 +105,7 @@ export default function DataPage() {
                   </td>
                   <td className="px-4 py-2">{d._count.records}</td>
                   <td className="px-4 py-2">{d._count.columns}</td>
-                  <td className="px-4 py-2 text-muted-foreground">{new Date(d.updatedAt).toLocaleString()}</td>
+                  <td className="px-4 py-2 text-muted-foreground">{fmtDateTime(d.updatedAt)}</td>
                 </tr>
               ))}
             </tbody>
