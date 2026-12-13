@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/stats';
 import { istRange } from '@/lib/dates/istRange';
+import { formatTimeToSign, signingViewStatusWhere } from '@/lib/signing/analytics';
 import { htmlToText } from '@/lib/editor/convert';
 import { conversationScope, type Scope } from '@/lib/analytics/metrics';
 import { ledgerOpenedPeople, ledgerReplyIds, ledgerReport, ledgerRows, parseLedgerFilters, type LedgerRow, type LedgerSource, type OpenedPerson } from '@/lib/analytics/sendLedger';
@@ -913,7 +914,7 @@ async function signing(c: DrillQuery): Promise<Loaded> {
   const where: Prisma.SigningRequestWhereInput = {
     workspaceId: c.scope.workspaceId,
     ...(windowed ? { sentAt: range } : {}),
-    ...(view === 'signed' ? { status: 'SIGNED' } : view === 'viewed' ? { status: 'VIEWED' } : view === 'pending' ? { status: { in: ['SENT', 'VIEWED'] } } : view === 'expired' ? { status: 'EXPIRED' } : windowed ? {} : { status: { not: 'DRAFT' } }),
+    ...signingViewStatusWhere(view, windowed),
     ...(c.q ? { OR: [{ recipientEmail: ci(c.q) }, { recipientName: ci(c.q) }, { title: ci(c.q) }] } : {}),
   };
   const [total, list] = await Promise.all([
@@ -932,7 +933,7 @@ async function signing(c: DrillQuery): Promise<Loaded> {
     href: `/documents/${s.id}`,
     fields: compact([
       f('Document', s.title), f('Signer', `${s.recipientName} <${s.recipientEmail}>`), f('Status', nice(s.status)), f('Sent by', personOf(s.sentBy)), f('Sent', ist(s.sentAt)), f('Opened by signer', ist(s.viewedAt)), f('Signed', ist(s.signedAt)),
-      f('Takes', s.sentAt && s.signedAt ? `${Math.round((s.signedAt.getTime() - s.sentAt.getTime()) / 3_600_000)} h to sign` : null), f('Expires', ist(s.expiresAt)), f('Voided', ist(s.voidedAt)), f('Reminders sent', s.reminderCount || null), f('Last reminder', ist(s.reminderSentAt)),
+      f('Takes', s.sentAt && s.signedAt && s.signedAt >= s.sentAt ? `${formatTimeToSign(s.signedAt.getTime() - s.sentAt.getTime())} to sign` : null), f('Expires', ist(s.expiresAt)), f('Voided', ist(s.voidedAt)), f('Reminders sent', s.reminderCount || null), f('Last reminder', ist(s.reminderSentAt)),
     ]),
   }));
   return { title: 'Documents', description: `Documents sent for signing — ${windowText(c)}.`, total, rows };
