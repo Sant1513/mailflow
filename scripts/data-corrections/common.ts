@@ -72,7 +72,7 @@ export interface Target {
  * { user, password, database } as the laptop server keeps it in mailflow-data/db.json
  * (host 127.0.0.1, port 5433 unless --host / --port say otherwise). Credentials are never printed.
  */
-export function resolveTarget(args: Args, env: NodeJS.ProcessEnv = process.env): Target {
+export function resolveTarget(args: Args, env: Record<string, string | undefined> = process.env): Target {
   let raw = env.DC_DATABASE_URL;
   const dbJson = strFlag(args, 'db-json');
   if (!raw && dbJson) {
