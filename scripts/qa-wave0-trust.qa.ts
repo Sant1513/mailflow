@@ -42,7 +42,7 @@ const asSession = (user: { id: string; role: string; orgUnitId: string | null; w
   sess.cur = { userId: user.id, organizationId: ids.org, orgUnitId: user.orgUnitId, workspaceId: user.workspaceId, homeWorkspaceId: user.workspaceId, role: user.role, status: 'ACTIVE', email: `${user.id}@${DOMAIN}`, name: user.id, viewingAs: undefined };
 };
 const query = (over: Partial<DrillQuery>): DrillQuery => ({
-  kind: 'x', scope: { workspaceId: ids.wsA }, organizationId: ids.org, isSuperAdmin: false, isAdmin: true, page: 1, skip: 0, take: 25, withBody: false, params: new URLSearchParams(), ...over,
+  kind: 'x', scope: { workspaceId: ids.wsA! }, organizationId: ids.org!, isSuperAdmin: false, isAdmin: true, page: 1, skip: 0, take: 25, withBody: false, params: new URLSearchParams(), ...over,
 });
 const one = async <T>(q: Prisma.Sql): Promise<T> => (await prisma.$queryRaw<T[]>(q))[0]!;
 
@@ -78,7 +78,7 @@ describe('ADM-05 / ADM-06: signing analytics tile = list = SQL', () => {
   const mk = (n: string, status: string, o: { sent?: number; viewed?: number; signed?: number; expires?: number; voided?: boolean }) =>
     prisma.signingRequest.create({
       data: {
-        workspaceId: ids.wsA, title: `Doc ${n}`, content: '<p/>', recipientName: n, recipientEmail: `${n}@${DOMAIN}`, status: status as any, sentById: ids.adminA,
+        workspaceId: ids.wsA!, title: `Doc ${n}`, content: '<p/>', recipientName: n, recipientEmail: `${n}@${DOMAIN}`, status: status as any, sentById: ids.adminA!,
         sentAt: o.sent === undefined ? null : new Date(NOW - o.sent), viewedAt: o.viewed === undefined ? null : new Date(NOW - o.viewed),
         signedAt: o.signed === undefined ? null : new Date(NOW - o.signed), expiresAt: o.expires === undefined ? null : new Date(NOW + o.expires), voidedAt: o.voided ? new Date(NOW - day) : null,
       },
@@ -99,7 +99,7 @@ describe('ADM-05 / ADM-06: signing analytics tile = list = SQL', () => {
     // Draft: not sent
     await mk('s7', 'DRAFT', {});
     // Sent just after 00:00 IST today: must land in today's India day, not yesterday's UTC day
-    await prisma.signingRequest.create({ data: { workspaceId: ids.wsA, title: 'Doc s8', content: '<p/>', recipientName: 's8', recipientEmail: `s8@${DOMAIN}`, status: 'SENT', sentById: ids.adminA, sentAt: new Date(istDayStart(istYmd()).getTime() + 30 * 60_000) } });
+    await prisma.signingRequest.create({ data: { workspaceId: ids.wsA!, title: 'Doc s8', content: '<p/>', recipientName: 's8', recipientEmail: `s8@${DOMAIN}`, status: 'SENT', sentById: ids.adminA!, sentAt: new Date(istDayStart(istYmd()).getTime() + 30 * 60_000) } });
   });
 
   it('tiles equal an independent SQL count', async () => {
