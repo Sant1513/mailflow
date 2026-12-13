@@ -132,7 +132,7 @@ function OutreachReportInner() {
     </>
   );
 
-  const breakdownTable = (title: string, hint: string, b: Breakdown, param: string, noun: string) => {
+  const breakdownTable = (title: string, hint: string, b: Breakdown, param: string, noun: string, plural: string) => {
     const shown = b.rows.length;
     return (
       <section className="mb-8" aria-label={title}>
@@ -153,7 +153,7 @@ function OutreachReportInner() {
             <tbody>
               {b.rows.map((r) => (
                 <tr key={r.key ?? r.label} className="border-b border-border-subtle last:border-0">
-                  <td className="max-w-[18rem] break-words px-3 py-2">{r.label}</td>
+                  <td className="min-w-[10rem] max-w-[18rem] px-3 py-2 [overflow-wrap:anywhere]">{r.label}</td>
                   {funnelCells(r, (o) => (r.key ? spec(`${r.label} · ${o}`, { [param]: r.key, outcome: o }) : null))}
                 </tr>
               ))}
@@ -165,14 +165,14 @@ function OutreachReportInner() {
               )}
               <tr className="bg-muted/40 font-medium">
                 <td className="px-3 py-2">Total</td>
-                {funnelCells(b.total, (o) => spec(`All ${noun.toLowerCase()}s · ${o}`, { outcome: o }))}
+                {funnelCells(b.total, (o) => spec(`All ${plural} · ${o}`, { outcome: o }))}
               </tr>
             </tbody>
           </table>
         </div>
         {b.other && (
           <p className="mt-1 text-xs text-muted-foreground" data-testid={`note-${param}`}>
-            Showing the {shown} biggest of {b.groups} {noun.toLowerCase()}s; the other {b.groups - shown} are added together in “Other”, so the rows add up to the total.
+            Showing the {shown} biggest of {b.groups} {plural}; the other {b.groups - shown} are added together in “Other”, so the rows add up to the total.
           </p>
         )}
       </section>
@@ -264,8 +264,8 @@ function OutreachReportInner() {
             </section>
 
             <div className="mt-8" />
-            {breakdownTable('By sender mailbox', 'Which mailbox the messages left from. Bounces concentrated in one mailbox usually mean a bad list or a mailbox that needs attention.', report.byMailbox, 'mailbox', 'Mailbox')}
-            {breakdownTable('By person who launched the send', 'Who started the send (not who it was sent from).', report.byUser, 'user', 'Person')}
+            {breakdownTable('By sender mailbox', 'Which mailbox the messages left from. Bounces concentrated in one mailbox usually mean a bad list or a mailbox that needs attention.', report.byMailbox, 'mailbox', 'Mailbox', 'mailboxes')}
+            {breakdownTable('By person who launched the send', 'Who started the send (not who it was sent from).', report.byUser, 'user', 'Person', 'people')}
           </>
         )}
       </div>

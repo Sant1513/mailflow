@@ -23,7 +23,7 @@ export interface NoticeInput {
 
 export function noticeText(n: NoticeInput): { title: string; body: string } {
   const label = REPORT_KINDS[n.kind].label;
-  const reason = n.error ?? [n.email, n.slack].filter(Boolean).join(' · ') ?? '';
+  const reason = n.error ?? [n.email, n.slack].filter(Boolean).join(' · ');
   const what = n.status === 'PARTIAL' ? 'only partly went out' : n.status === 'SKIPPED' ? 'was not sent' : 'failed';
   return {
     title: `${label} for ${n.period} ${what}`,

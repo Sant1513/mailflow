@@ -85,7 +85,7 @@ export default async function ScheduledReportsPage() {
                     <td className="whitespace-nowrap px-3 py-2">{REPORT_KINDS[r.kind].label}</td>
                     <td className="whitespace-nowrap px-3 py-2 tabular-nums">{r.period}</td>
                     <td className="px-3 py-2">
-                      <span className={`badge ${RUN[r.status] ?? 'badge-neutral'}`}>{r.status === 'CLEAR' ? 'Nothing to report' : r.status.charAt(0) + r.status.slice(1).toLowerCase()}</span>
+                      <span className={`badge whitespace-nowrap ${RUN[r.status] ?? 'badge-neutral'}`}>{r.status === 'CLEAR' ? 'Nothing to report' : r.status.charAt(0) + r.status.slice(1).toLowerCase()}</span>
                       {r.noticed && <span className="ml-1 text-xs text-muted-foreground">notice sent</span>}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums">{r.attempts}</td>

@@ -253,6 +253,8 @@ const LEVEL_NUM = 'px-2 py-1.5 text-right tabular-nums';
 /** Breadcrumb, breakdown and causes around the list. The rows of the breakdown add up to its total; the tail is one "Other" row that is said, not hidden. */
 function Levels({ levels, onFacet, onBy }: { levels: DrillLevels; onFacet: (p: Record<string, string>) => void; onBy: (v: string) => void }) {
   const { crumbs, breakdown, why } = levels;
+  // The column the list was opened from comes first, so it is on screen on a phone; its rows add up to the list.
+  const cols = breakdown ? [...breakdown.columns.filter((c) => c.key === breakdown.focus), ...breakdown.columns.filter((c) => c.key !== breakdown.focus)] : [];
   return (
     <div className="space-y-4 border-b border-border-subtle px-5 py-4" data-testid="drill-levels">
       {crumbs.length > 1 && (
@@ -283,21 +285,21 @@ function Levels({ levels, onFacet, onBy }: { levels: DrillLevels; onFacet: (p: R
               <thead>
                 <tr className="border-b border-border-subtle text-muted-foreground">
                   <th className="px-2 py-1.5 text-left font-medium" />
-                  {breakdown.columns.map((c) => <th key={c.key} className={`px-2 py-1.5 text-right font-medium ${c.key === breakdown.focus ? 'text-foreground' : ''}`}>{c.label}</th>)}
+                  {cols.map((c) => <th key={c.key} className={`px-2 py-1.5 text-right font-medium ${c.key === breakdown.focus ? 'text-foreground' : ''}`}>{c.label}</th>)}
                 </tr>
               </thead>
               <tbody>
                 {breakdown.rows.map((r, i) => (
                   <tr key={r.key ?? `other-${i}`} className={`border-b border-border-subtle last:border-0 ${r.params ? '' : 'text-muted-foreground'}`}>
-                    <td className="max-w-[16rem] break-words px-2 py-1.5">
+                    <td className="min-w-[9rem] max-w-[16rem] px-2 py-1.5 [overflow-wrap:anywhere]">
                       {r.params ? <button type="button" onClick={() => onFacet(r.params!)} className="text-left text-primary hover:underline">{r.label}</button> : r.label}
                     </td>
-                    {breakdown.columns.map((c) => <td key={c.key} className={`${LEVEL_NUM} ${c.key === breakdown.focus ? 'font-semibold text-foreground' : ''}`}>{fmt(r.counts[c.key] ?? 0)}</td>)}
+                    {cols.map((c) => <td key={c.key} className={`${LEVEL_NUM} ${c.key === breakdown.focus ? 'font-semibold text-foreground' : ''}`}>{fmt(r.counts[c.key] ?? 0)}</td>)}
                   </tr>
                 ))}
                 <tr className="bg-muted/40 font-medium">
                   <td className="px-2 py-1.5">Total</td>
-                  {breakdown.columns.map((c) => <td key={c.key} className={LEVEL_NUM}>{fmt(breakdown.total[c.key] ?? 0)}</td>)}
+                  {cols.map((c) => <td key={c.key} className={LEVEL_NUM}>{fmt(breakdown.total[c.key] ?? 0)}</td>)}
                 </tr>
               </tbody>
             </table>
