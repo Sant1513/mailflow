@@ -4,6 +4,7 @@ import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { resolveWorkspaceId } from '@/lib/permissions/workspace';
 import { BatchStatus, Prisma } from '@prisma/client';
+import { intParam } from '@/lib/api/paging';
 
 /**
  * §40 batches across the workspace: queue progress per batch, newest first.
@@ -18,8 +19,8 @@ export const GET = withErrorHandling(async (req) => {
   const workspaceId = await resolveWorkspaceId(session, url.searchParams.get('workspaceId'));
   const status = url.searchParams.get('status') ?? 'all';
   const q = url.searchParams.get('q')?.trim();
-  const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
-  const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get('pageSize') ?? '25')));
+  const page = intParam(url.searchParams.get('page'), 1);
+  const pageSize = intParam(url.searchParams.get('pageSize'), 25, 1, 100);
 
   const where: Prisma.BatchWhereInput = {
     campaign: { workspaceId },

@@ -8,6 +8,7 @@ import { AWAITING_REPLY_STATUSES, NEEDS_REPLY_STATUSES, RESOLVED_STATUSES, VISIB
 import { checkSlaBreach } from '@/lib/sla';
 import { ownersSharingWith, teamScope } from '@/lib/conversations/access';
 import { accountScope, replySyncHealth } from '@/lib/gmail/health';
+import { intParam } from '@/lib/api/paging';
 
 /**
  * §51 Inbox list. Filters: unread | mine | open | waiting | resolved | all,
@@ -27,8 +28,8 @@ export const GET = withErrorHandling(async (req) => {
   const tag = url.searchParams.get('tag');
   const assigneeId = url.searchParams.get('assigneeId');
   const q = url.searchParams.get('q')?.trim();
-  const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
-  const pageSize = Math.min(100, Number(url.searchParams.get('pageSize') ?? '40'));
+  const page = intParam(url.searchParams.get('page'), 1);
+  const pageSize = intParam(url.searchParams.get('pageSize'), 40, 1, 100);
 
   const team = teamScope(session);
   const wanted = url.searchParams.get('scope');

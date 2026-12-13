@@ -6,6 +6,7 @@ import { EmailJobStatus, MessageDirection, MessageClassification, Prisma } from 
 import { conversationBuckets, resolutionRate } from '@/lib/metrics/conversations';
 import { campaignEngagement, campaignEngagementByCampaign, campaignOpenHits } from '@/lib/metrics/engagement';
 import { bouncedAddressesBlockedCount, unsubscribedCount } from '@/lib/metrics/unsubscribes';
+import { HOUSEKEEPING_ACTIONS } from '@/lib/audit/actions';
 import {
   barWidth,
   bucketByDay,
@@ -434,7 +435,8 @@ export async function userActivityReport(organizationId: string, days: number, n
     }),
     prisma.auditLog.groupBy({
       by: ['actorId'],
-      where: { organizationId, createdAt: { gte: since }, actorId: { not: null } },
+      // Decisions and changes only: mailbox syncs, list edits and notification emails are not "actions by this person" (ADM-18)
+      where: { organizationId, createdAt: { gte: since }, actorId: { not: null }, action: { notIn: HOUSEKEEPING_ACTIONS } },
       _count: { _all: true },
     }),
     emailsSentByUser(organizationId, { from: since, to: now }),

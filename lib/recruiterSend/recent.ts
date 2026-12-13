@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
+import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { emailKey } from '@/lib/recruiterSend/emailKey';
 
 /**
@@ -46,7 +47,7 @@ const norm = (s: string) => s.trim().toLowerCase();
 const REPLY_DUPLICATE_MS = 10 * 60_000;
 
 /** Every email in the window per person, newest first lookups are done by the callers. */
-async function collect(opts: { organizationId: string; keys: string[]; cutoff: Date; excludeBlastId?: string; mode: RecentMode; now: Date }): Promise<Map<string, Entry[]>> {
+async function collect(opts: { organizationId: string; keys: string[]; cutoff: Date; excludeBlastId?: string; mode: RecentMode; now: Date; includeBounced?: boolean }): Promise<Map<string, Entry[]>> {
   const out = new Map<string, Entry[]>();
   const push = (e: Entry) => { const l = out.get(e.email); if (l) l.push(e); else out.set(e.email, [e]); };
   const exclude = opts.excludeBlastId ?? '';
@@ -63,7 +64,7 @@ async function collect(opts: { organizationId: string; keys: string[]; cutoff: D
         JOIN "RecruiterBlast" b ON b."id" = r."blastId"
         LEFT JOIN "RecruiterBlastGroup" g ON g."id" = r."groupId"
         WHERE mailflow_email_key(r."email") = ANY(${chunk}::text[]) AND r."blastId" <> ${exclude} AND b."organizationId" = ${opts.organizationId}
-          AND ((r."status" = 'SENT' AND r."sentAt" >= ${opts.cutoff}) OR ${pendingClause})`),
+          AND ((${opts.includeBounced ? Prisma.sql`r."status" IN ('SENT', 'BOUNCED')` : Prisma.sql`r."status" = 'SENT'`} AND r."sentAt" >= ${opts.cutoff}) OR ${pendingClause})`),
       prisma.$queryRaw<{ key: string; sentAt: Date; subject: string; fromEmail: string | null; name: string }[]>(Prisma.sql`
         SELECT mailflow_email_key(j."toEmail") AS key, j."sentAt", j."subject", j."fromEmail", c."name"
         FROM "EmailJob" j JOIN "Campaign" c ON c."id" = j."campaignId"
@@ -74,7 +75,7 @@ async function collect(opts: { organizationId: string; keys: string[]; cutoff: D
         WHERE mailflow_email_key(m."recipientEmail") = ANY(${chunk}::text[]) AND m."direction" = 'OUTBOUND' AND m."sentAt" >= ${opts.cutoff} AND c."organizationId" = ${opts.organizationId}`),
     ]);
     for (const r of blasts) {
-      const pending = r.status !== 'SENT';
+      const pending = r.status !== 'SENT' && r.status !== 'BOUNCED'; // a bounced send did go out (ADM-22)
       push({ email: r.key, at: pending || !r.sentAt ? opts.now : r.sentAt, pending, subject: r.subject, source: `Recruiter send “${r.name}”`, kind: 'send', from: r.fromEmail });
     }
     for (const j of jobs) push({ email: j.key, at: j.sentAt, pending: false, subject: j.subject, source: `Campaign “${j.name}”`, kind: 'campaign', from: j.fromEmail });
@@ -111,11 +112,32 @@ export async function recentContacts(opts: { organizationId: string; emails: str
   return latest(all);
 }
 
-/** "Last emailed" for a screenful of people (Data, Contacts): the latest email that really went out in the last year, by emailKey. */
+/**
+ * "Last emailed" for a screenful of people (Data, Contacts): the latest email that really went out in the last year, by emailKey.
+ * A recruiter send that later bounced still went out, so it counts here (audit ADM-22), like the "Recently emailed" filter.
+ */
 export async function lastEmailed(organizationId: string, emails: string[], now = new Date()): Promise<Map<string, RecentContact>> {
   if (!emails.length) return new Map();
   const keys = [...new Set(emails.map(emailKey))];
-  return latest(await collect({ organizationId, keys, cutoff: new Date(now.getTime() - 365 * DAY_MS), mode: 'send', now }));
+  return latest(await collect({ organizationId, keys, cutoff: new Date(now.getTime() - 365 * DAY_MS), mode: 'send', now, includeBounced: true }));
+}
+
+/**
+ * The same people as recentlyEmailedKeys, as a SQL subquery (one column, the emailKey) for `key IN (…)`, so the Contacts and Data
+ * "Recently emailed" filters run in the database instead of sending a 100,000-key array back into every query (audit ADM-22).
+ * Emailed = a recruiter send that went out (even if it later bounced), a campaign or Quick Send email, or a manual Inbox reply.
+ */
+export function recentlyEmailedKeysSql(organizationId: string, days: number, now = new Date()): Prisma.Sql {
+  const cutoff = utcTimestamp(new Date(now.getTime() - repeatWindow(days) * DAY_MS));
+  return Prisma.sql`
+    SELECT mailflow_email_key(r."email") FROM "RecruiterBlastRecipient" r JOIN "RecruiterBlast" b ON b."id" = r."blastId"
+      WHERE r."status" IN ('SENT', 'BOUNCED') AND r."sentAt" >= ${cutoff} AND b."organizationId" = ${organizationId}
+    UNION
+    SELECT mailflow_email_key(j."toEmail") FROM "EmailJob" j JOIN "Campaign" c ON c."id" = j."campaignId"
+      WHERE j."status" = 'SENT' AND j."sentAt" >= ${cutoff} AND c."organizationId" = ${organizationId}
+    UNION
+    SELECT mailflow_email_key(m."recipientEmail") FROM "ConversationMessage" m JOIN "Conversation" c ON c."id" = m."conversationId"
+      WHERE m."direction" = 'OUTBOUND' AND m."sentAt" >= ${cutoff} AND c."organizationId" = ${organizationId}`;
 }
 
 /** Everyone emailed in the last `days` days in this organisation (keyed by emailKey), for the "recently emailed" filter. A scan by date: use for a filter, not per row. */
@@ -125,7 +147,7 @@ export async function recentlyEmailedKeys(organizationId: string, days: number, 
     prisma.$queryRaw<{ key: string; sentAt: Date; subject: string; name: string }[]>(Prisma.sql`
       SELECT mailflow_email_key(r."email") AS key, r."sentAt", b."subject", b."name"
       FROM "RecruiterBlastRecipient" r JOIN "RecruiterBlast" b ON b."id" = r."blastId"
-      WHERE r."status" = 'SENT' AND r."sentAt" >= ${cutoff} AND b."organizationId" = ${organizationId}`),
+      WHERE r."status" IN ('SENT', 'BOUNCED') AND r."sentAt" >= ${cutoff} AND b."organizationId" = ${organizationId}`),
     prisma.$queryRaw<{ key: string; sentAt: Date; subject: string; name: string }[]>(Prisma.sql`
       SELECT mailflow_email_key(j."toEmail") AS key, j."sentAt", j."subject", c."name"
       FROM "EmailJob" j JOIN "Campaign" c ON c."id" = j."campaignId"

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ChevronDown, CornerUpLeft, Paperclip } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
 import { MessageBody } from '@/components/inbox/MessageBody';
+import { fmtDateTime } from '@/lib/format';
 
 /**
  * One message in a conversation, the way Gmail shows it:
@@ -104,7 +105,7 @@ export function ThreadMessage({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-          <span title={new Date(at).toLocaleString()}>{new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })} ({ago(at)})</span>
+          <span title={fmtDateTime(at)}>{new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })} ({ago(at)})</span>
           {canReply && (
             <button type="button" onClick={onReply} aria-label="Reply" title="Reply (r)" className="rounded-full p-1.5 hover:bg-muted hover:text-foreground"><CornerUpLeft className="h-4 w-4" /></button>
           )}

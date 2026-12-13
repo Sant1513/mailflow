@@ -17,7 +17,7 @@ export function RecentlyEmailedFilter({ value, onChange }: { value: EmailedFilte
         value={value.mode}
         onChange={(e) => onChange({ ...value, mode: e.target.value as EmailedMode })}
         className={`!w-auto !py-1.5 text-xs ${value.mode !== 'any' ? '!border-primary' : ''}`}
-        title="Recently emailed from MailFlow (campaigns, recruiter sends and Inbox replies)"
+        title="Recently emailed from MailFlow (campaigns, recruiter sends, including ones that later bounced, and Inbox replies)"
         aria-label="Recently emailed"
       >
         <option value="any">Recently emailed: any</option>

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { LoadGate } from '@/components/loading/LoadingScreen';
+import { fmtDateTime } from '@/lib/format';
 
 interface TemplateRow {
   id: string;
@@ -143,7 +144,7 @@ export default function TemplatesPage() {
                     {t.versions[0]?.subject || <span className="italic">no subject yet</span>}
                   </td>
                   <td className="px-4 py-2">v{t.versions[0]?.version ?? 1} ({t._count.versions})</td>
-                  <td className="px-4 py-2 text-muted-foreground">{new Date(t.updatedAt).toLocaleString()}</td>
+                  <td className="px-4 py-2 text-muted-foreground">{fmtDateTime(t.updatedAt)}</td>
                   <td className="px-4 py-2">
                     <div className="flex gap-2 text-xs">
                       <button onClick={() => duplicate(t.id)} className="text-muted-foreground hover:text-foreground">

@@ -10,6 +10,7 @@ import { htmlToPlainText } from '@/lib/templates/variables';
 import { normalizeHref } from '@/lib/email/links';
 import { EMAIL_FONT_SIZES, EMAIL_FONTS } from '@/lib/editor/convert';
 import { addFontFallbacks, applyPixelSize } from '@/lib/editor/dom';
+import { fmtDate, fmtDateTime } from '@/lib/format';
 
 interface ContactSuggestion { id: string; name: string | null; primaryEmail: string; }
 
@@ -423,7 +424,7 @@ export function ReplyComposer({
       setScheduledAt(scheduleFor);
       setScheduledReplyId(json.reply?.id ?? null);
       setScheduleFor('');
-      toast.success(`Reply scheduled for ${new Date(scheduleFor).toLocaleString()}`);
+      toast.success(`Reply scheduled for ${fmtDateTime(scheduleFor)}`);
     } finally {
       setScheduling(false);
     }
@@ -674,7 +675,7 @@ export function ReplyComposer({
                         <div className="font-medium truncate">{doc.title}</div>
                         <div className="text-faint">
                           Signed by {doc.recipientName} ·{' '}
-                          {new Date(doc.signedAt).toLocaleDateString('en-IN')}
+                          {fmtDate(doc.signedAt)}
                         </div>
                       </div>
                       <button
@@ -728,7 +729,7 @@ export function ReplyComposer({
         <div className="flex items-center justify-between border-t border-border-subtle px-3 py-2 text-[11px]">
           <span className="text-muted-foreground">
             Scheduled for{' '}
-            <strong className="text-foreground">{new Date(scheduledAt).toLocaleString()}</strong>
+            <strong className="text-foreground">{fmtDateTime(scheduledAt)}</strong>
           </span>
           <button onClick={cancelScheduled} className="rounded border border-destructive/50 px-2 py-0.5 text-destructive hover:bg-destructive/10">
             Cancel scheduled send

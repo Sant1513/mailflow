@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 
 /**
  * Contacts API: "Last emailed" on the list, the "recently emailed" filter (database filter on the email key, exact total and
@@ -22,7 +23,8 @@ vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<any>()), require
 vi.mock('@/lib/permissions/workspace', async (orig) => ({ ...(await orig<any>()), resolveWorkspaceId: vi.fn(async () => 'w1') }));
 const recent = {
   lastEmailed: vi.fn(async (_org: string, _emails: string[]) => new Map<string, any>()),
-  recentlyEmailedKeys: vi.fn(async (_org: string, _days: number) => new Map<string, any>()),
+  // The recently-emailed people are a SQL subquery now (the database matches them), not an array of keys (audit ADM-22).
+  recentlyEmailedKeysSql: vi.fn((_org: string, _days: number) => Prisma.sql`SELECT 'recent-key'`),
 };
 vi.mock('@/lib/recruiterSend/recent', () => recent);
 
@@ -36,7 +38,6 @@ beforeEach(() => {
   session.role = 'OPERATOR';
   session.viewingAs = null;
   recent.lastEmailed.mockImplementation(async () => new Map());
-  recent.recentlyEmailedKeys.mockImplementation(async () => new Map());
 });
 
 describe('GET /api/contacts', () => {
@@ -45,7 +46,7 @@ describe('GET /api/contacts', () => {
     db.contact.count.mockResolvedValueOnce(2);
     recent.lastEmailed.mockResolvedValueOnce(new Map([['ab@gmail.com', { at: new Date('2026-11-17T10:00:00Z'), subject: 'Hi', source: 'Inbox reply', from: 'me@x.com', kind: 'reply', pending: false, count: 1 }]]));
     const json = await (await get('q=a&page=1&pageSize=25')).json();
-    expect(recent.recentlyEmailedKeys).not.toHaveBeenCalled();
+    expect(recent.recentlyEmailedKeysSql).not.toHaveBeenCalled();
     expect(db.$queryRaw).not.toHaveBeenCalled();
     expect(json.total).toBe(2);
     expect(json.contacts[0].lastEmailed).toEqual({ at: '2026-11-17T10:00:00.000Z', subject: 'Hi', source: 'Inbox reply', from: 'me@x.com' });
@@ -54,17 +55,17 @@ describe('GET /api/contacts', () => {
   });
 
   it('within: filters in the database on the email key with search, paging and an exact total', async () => {
-    recent.recentlyEmailedKeys.mockResolvedValueOnce(new Map([['a@b.com', {}], ['c@d.com', {}]]));
     db.$queryRaw.mockResolvedValueOnce([{ id: 'c2' }, { id: 'c1' }]).mockResolvedValueOnce([{ n: BigInt(57) }]);
     db.contact.findMany.mockResolvedValueOnce([contact('c1', 'a@b.com'), contact('c2', 'c@d.com')]);
     const json = await (await get('q=b&page=2&pageSize=25&emailed=within&emailedDays=7')).json();
-    expect(recent.recentlyEmailedKeys).toHaveBeenCalledWith('org1', 7);
+    expect(recent.recentlyEmailedKeysSql).toHaveBeenCalledWith('org1', 7);
     expect(json.total).toBe(57);
     expect(json.pages).toBe(3);
     expect(json.page).toBe(2);
     expect(json.contacts.map((c: any) => c.id)).toEqual(['c2', 'c1']);
     const [idsSql, countSql] = db.$queryRaw.mock.calls.map((c) => c[0]);
     expect(idsSql.sql).toContain('mailflow_email_key("primaryEmail")');
+    expect(idsSql.sql).toContain("IN (SELECT 'recent-key')");
     expect(idsSql.sql).toContain('ILIKE');
     expect(idsSql.sql).toContain('OFFSET');
     expect(idsSql.values).toContain(25);
@@ -73,17 +74,19 @@ describe('GET /api/contacts', () => {
     expect(db.contact.count).not.toHaveBeenCalled();
   });
 
-  it('within with nobody emailed returns nothing; not with nobody emailed returns everyone through the plain path', async () => {
+  it('within with nobody emailed returns nothing; not with nobody emailed returns everyone (both in the database)', async () => {
     db.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ n: 0 }]);
     const none = await (await get('emailed=within')).json();
     expect(none.contacts).toEqual([]);
     expect(none.total).toBe(0);
 
+    db.$queryRaw.mockResolvedValueOnce([{ id: 'c1' }]).mockResolvedValueOnce([{ n: 1 }]);
     db.contact.findMany.mockResolvedValueOnce([contact('c1', 'a@b.com')]);
-    db.contact.count.mockResolvedValueOnce(1);
     const all = await (await get('emailed=not')).json();
     expect(all.total).toBe(1);
-    expect(db.contact.count).toHaveBeenCalled();
+    const notSql = db.$queryRaw.mock.calls[2]![0];
+    expect(notSql.sql).toContain('NOT COALESCE(mailflow_email_key("primaryEmail") IN');
+    expect(db.contact.count).not.toHaveBeenCalled();
   });
 });
 

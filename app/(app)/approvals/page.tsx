@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { ListPager } from '@/components/ui/ListPager';
 import { LoadGate } from '@/components/loading/LoadingScreen';
+import { fmtDateTime } from '@/lib/format';
 
 interface RequestRow {
   id: string;
@@ -437,7 +438,7 @@ function ApprovalsPageInner() {
                       <tr className="bg-elevated/40">
                         <td colSpan={6} className="px-4 py-3 text-xs">
                           <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
-                            <div><dt className="text-faint">Submitted</dt><dd>{r.submittedAt ? new Date(r.submittedAt).toLocaleString('en-IN') : '—'}</dd></div>
+                            <div><dt className="text-faint">Submitted</dt><dd>{r.submittedAt ? fmtDateTime(r.submittedAt) : '—'}</dd></div>
                             <div><dt className="text-faint">Template</dt><dd>{r.template}</dd></div>
                             <div><dt className="text-faint">Subject line</dt><dd>{r.subjectLine}</dd></div>
                             <div><dt className="text-faint">Request email</dt><dd>{r.requestEmail ?? 'not sent yet'}</dd></div>

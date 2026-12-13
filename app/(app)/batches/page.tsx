@@ -175,7 +175,7 @@ export default function BatchesPage() {
                         <div className="h-2 overflow-hidden rounded bg-muted">
                           <div className="flex h-full">
                             <div className="h-full bg-success transition-all" style={{ width: `${b.total ? (b.sentCount / b.total) * 100 : 0}%` }} />
-                            <div className="h-full bg-primary transition-all" style={{ width: `${b.total ? (b.failedCount / b.total) * 100 : 0}%` }} />
+                            <div className="h-full bg-destructive transition-all" style={{ width: `${b.total ? (b.failedCount / b.total) * 100 : 0}%` }} />
                             <div className="h-full bg-faint/60 transition-all" style={{ width: `${b.total ? (b.skippedCount / b.total) * 100 : 0}%` }} />
                           </div>
                         </div>

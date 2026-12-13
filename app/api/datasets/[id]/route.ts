@@ -9,9 +9,9 @@ import { Prisma, Role } from '@prisma/client';
 import { loadDatasetForSession as loadDatasetShared } from '@/lib/records/datasetAccess';
 import { parseViewQuery, type ViewQuery } from '@/lib/records/query';
 import { queryGrid } from '@/lib/records/gridQuery';
-import { lastEmailed, recentlyEmailedKeys } from '@/lib/recruiterSend/recent';
+import { lastEmailed, recentlyEmailedKeysSql } from '@/lib/recruiterSend/recent';
 import { emailKey } from '@/lib/recruiterSend/emailKey';
-import { emailedCondition, parseEmailedFilter, toLastEmailedInfo, type LastEmailedInfo } from '@/lib/contacts/recentEmailed';
+import { emailedConditionSql, parseEmailedFilter, toLastEmailedInfo, type LastEmailedInfo } from '@/lib/contacts/recentEmailed';
 
 async function loadDatasetForSession(session: Awaited<ReturnType<typeof requireSession>>, id: string) {
   const dataset = await prisma.dataset.findUnique({ where: { id } });
@@ -59,8 +59,7 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
   const emailed = parseEmailedFilter(url.searchParams);
   let extra: Prisma.Sql | null = null;
   if (emailColumnKey && emailed.mode !== 'any') {
-    const keys = [...(await recentlyEmailedKeys(dataset.organizationId, emailed.days)).keys()];
-    extra = emailedCondition(Prisma.sql`("data"->>${emailColumnKey}::text)`, emailed.mode, keys);
+    extra = emailedConditionSql(Prisma.sql`("data"->>${emailColumnKey}::text)`, emailed.mode, recentlyEmailedKeysSql(dataset.organizationId, emailed.days));
   }
   const result = await queryGrid(dataset.id, query, extra);
 

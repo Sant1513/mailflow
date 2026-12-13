@@ -6,6 +6,7 @@ import { resolveWorkspaceId } from '@/lib/permissions/workspace';
 import { EmailJobStatus, MessageDirection, Prisma } from '@prisma/client';
 import { blastScope } from '@/lib/orgs/scope';
 import { recipientOpens } from '@/lib/recruiterSend/openStats';
+import { intParam } from '@/lib/api/paging';
 
 /**
  * §61/§126 workspace email history. Two views over immutable rows:
@@ -23,8 +24,8 @@ export const GET = withErrorHandling(async (req) => {
   const q = url.searchParams.get('q')?.trim();
   const status = url.searchParams.get('status')?.trim();
   const campaignId = url.searchParams.get('campaignId')?.trim();
-  const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
-  const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get('pageSize') ?? '50')));
+  const page = intParam(url.searchParams.get('page'), 1);
+  const pageSize = intParam(url.searchParams.get('pageSize'), 50, 1, 100);
 
   // Recruiter Bulk Send keeps its recipients in its own tables, so a recruiter emailed that way has no contact, record or
   // campaign email: this view is where "what did we send to this address?" is answered for those sends.

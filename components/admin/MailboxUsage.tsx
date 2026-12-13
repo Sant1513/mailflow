@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Avatar } from '@/components/ui/Avatar';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { fmtTime } from '@/lib/format';
 
 interface Row {
   id: string;
@@ -102,7 +103,7 @@ export function MailboxUsage() {
                 {m.status !== 'CONNECTED' && <div className="text-xs text-red-600">{m.status.toLowerCase()}</div>}
                 {m.pausedUntil && (
                   <div className="text-xs text-amber-700 dark:text-amber-400">
-                    Paused by Gmail until {new Date(m.pausedUntil).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}
+                    Paused by Gmail until {fmtTime(m.pausedUntil)}
                   </div>
                 )}
                 </div>

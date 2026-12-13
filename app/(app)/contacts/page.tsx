@@ -9,6 +9,7 @@ import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { contextLine } from '@/lib/loading/pick';
 import { RecruitersTab } from '@/components/contacts/RecruitersTab';
 import { CoolOffBadge, LastEmailedCell, RecentlyEmailedFilter } from '@/components/contacts/EmailedBits';
+import { DefinitionChangedNote } from '@/components/ui/DefinitionChangedNote';
 import { DEFAULT_RECENT_DAYS, emailedQuery, isCoolingOff, type EmailedFilter, type LastEmailedInfo } from '@/lib/contacts/recentEmailed';
 
 interface ContactRow {
@@ -128,6 +129,11 @@ export default function ContactsPage() {
         />
         {view === 'contacts' && <RecentlyEmailedFilter value={emailed} onChange={setEmailed} />}
       </div>
+      {view === 'contacts' && emailed.mode !== 'any' && (
+        <DefinitionChangedNote date="2026-12-14" className="mb-4">
+          &ldquo;Emailed&rdquo; now includes recruiter sends that went out and later bounced (before, they counted as not emailed, so a bounced address could be emailed again too soon). Sends that failed before leaving still do not count.
+        </DefinitionChangedNote>
+      )}
       {view === 'contacts' && recruiterHits > 0 && (
         <p className="mb-4 rounded-lg border border-border bg-card px-3 py-2 text-sm" data-recruiter-hint>
           Also found in <b>Recruiter Bulk Send</b>: {recruiterHits.toLocaleString()} email{recruiterHits === 1 ? '' : 's'} matching “{q.trim()}”. Recruiters emailed that way are not saved as contacts.{' '}

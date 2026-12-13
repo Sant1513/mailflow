@@ -20,7 +20,7 @@ export const GET = withErrorHandling(async () => {
   const session = await requireSession();
   if (!session.workspaceId) return NextResponse.json({ sources: [], followUps: [] });
   const where = { workspaceId: session.workspaceId, description: QUICK_SEND_DESCRIPTION };
-  const [finished, followUps] = await Promise.all([
+  const [finished, followUps, finishedTotal, followUpsTotal] = await Promise.all([
     prisma.campaign.findMany({
       where: { ...where, status: { in: [...FINISHED] } },
       orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
@@ -33,6 +33,9 @@ export const GET = withErrorHandling(async () => {
       take: 100,
       select: { id: true, name: true, status: true, round: true, parentCampaignId: true, followUpAudience: true, createdAt: true, scheduledAt: true, templateVersion: { select: { subject: true } } },
     }),
+    // The lists are capped at 100; the totals let the page say so instead of older rows silently vanishing (CAMP-17)
+    prisma.campaign.count({ where: { ...where, status: { in: [...FINISHED] } } }),
+    prisma.campaign.count({ where: { ...where, parentCampaignId: { not: null } } }),
   ]);
   const ids = [...new Set([...finished.map((c) => c.id), ...followUps.map((c) => c.id)])];
   const parentIds = [...new Set(followUps.map((f) => f.parentCampaignId!))];
@@ -50,6 +53,7 @@ export const GET = withErrorHandling(async () => {
   const sent = asCounts(sentRows as never);
   const stats = (id: string) => ({ sent: sent.get(id) ?? 0, opened: engagement.get(id)?.opened ?? 0, replied: engagement.get(id)?.replied ?? 0 });
   return NextResponse.json({
+    totals: { sources: finishedTotal, followUps: followUpsTotal, cap: 100 },
     sources: finished
       .map((c) => ({ id: c.id, name: c.name, subject: c.templateVersion.subject, round: c.round, status: c.status, finishedAt: c.updatedAt, ...stats(c.id), followUps: childRows.find((r) => r.parentCampaignId === c.id)?._count._all ?? 0 }))
       .filter((c) => c.sent > 0),

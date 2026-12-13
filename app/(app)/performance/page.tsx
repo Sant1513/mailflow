@@ -7,6 +7,9 @@ import Link from 'next/link';
 import { LoadGate } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
+import { TrendChart, TREND_COLORS } from '@/components/analytics/TrendChart';
+import { ResponsiveTable } from '@/components/ui/ResponsiveTable';
+import { fmtNumber } from '@/lib/format';
 
 interface Kpis {
   total: number;
@@ -59,31 +62,22 @@ function KpiCard({ label, value, sub, tone, drill }: { label: string; value: str
   return drill ? <Drill spec={drill} block>{card}</Drill> : card;
 }
 
-// Tiny sparkline bar chart
-function MiniBarChart({ data }: { data: TrendPoint[] }) {
+// Conversations opened and resolved per day: axis, tooltip, swatch legend and a table view (audit VIS-17).
+function ConversationTrend({ data }: { data: TrendPoint[] }) {
   if (!data.length) return null;
-  const maxVal = Math.max(...data.map((d) => Math.max(d.opened, d.resolved)), 1);
+  const days = data.map((d) => d.day);
   return (
     <div className="mt-4 rounded-lg border bg-card p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-semibold">Conversation trend</span>
-        <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-primary/70" />Opened</span>
-          <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-success/70" />Resolved</span>
-        </div>
-      </div>
-      <div className="flex items-end gap-px overflow-x-auto" style={{ height: 80 }}>
-        {data.map((d) => (
-          <div key={d.day} className="group relative flex min-w-0 flex-1 flex-col items-center gap-px" title={`${d.day}: ${d.opened} opened, ${d.resolved} resolved`}>
-            <div className="w-full rounded-t-sm bg-primary/70" style={{ height: `${(d.opened / maxVal) * 70}px` }} />
-            <div className="w-full rounded-t-sm bg-success/70" style={{ height: `${(d.resolved / maxVal) * 70}px` }} />
-          </div>
-        ))}
-      </div>
-      <div className="mt-1 flex justify-between text-[10px] text-faint">
-        <span>{data[0]?.day}</span>
-        <span>{data[data.length - 1]?.day}</span>
-      </div>
+      <h2 className="mb-3 text-sm font-semibold">Conversation trend</h2>
+      <TrendChart
+        label="Conversations opened and resolved per day"
+        days={days}
+        series={[
+          { key: 'opened', name: 'Opened', color: TREND_COLORS.info, values: data.map((d) => d.opened) },
+          { key: 'resolved', name: 'Resolved', color: TREND_COLORS.success, values: data.map((d) => d.resolved) },
+        ]}
+        height={200}
+      />
     </div>
   );
 }
@@ -236,7 +230,7 @@ export default function PerformancePage() {
       )}
 
       {/* Trend chart */}
-      {trend.length > 0 && <MiniBarChart data={trend} />}
+      {trend.length > 0 && <ConversationTrend data={trend} />}
 
       {/* Per-agent table */}
       {agents.length > 0 && (
@@ -244,41 +238,24 @@ export default function PerformancePage() {
           <div className="border-b border-border-subtle px-4 py-3">
             <h2 className="text-sm font-semibold">Agent breakdown</h2>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted text-xs text-muted-foreground">
-                <tr>
-                  <th className="px-4 py-2 text-left">Agent</th>
-                  <th className="px-4 py-2 text-right">Assigned</th>
-                  <th className="px-4 py-2 text-right">Answered</th>
-                  <th className="px-4 py-2 text-right">Resolved</th>
-                  <th className="px-4 py-2 text-right">Resolution %</th>
-                  <th className="px-4 py-2 text-right" title="Median minutes from the person's first reply to our next message">First response (median)</th>
-                  <th className="px-4 py-2 text-right" title="The slowest tenth">P90</th>
-                </tr>
-              </thead>
-              <tbody>
-                {agents.map((a, i) => (
-                  <tr key={a.userId} className={`border-t border-border-subtle ${i % 2 === 1 ? 'bg-muted/30' : ''}`}>
-                    <td className="px-4 py-2">
-                      <div className="font-medium">{a.name}</div>
-                      <div className="text-xs text-muted-foreground">{a.email}</div>
-                    </td>
-                    <td className="px-4 py-2 text-right tabular-nums">{a.total ? <Drill spec={pd('total', `${a.name} · assigned`, { assigneeId: a.userId })}>{a.total}</Drill> : a.total}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{a.responded ? <Drill spec={pd('responded', `${a.name} · answered`, { assigneeId: a.userId })}>{a.responded}</Drill> : a.responded}<span className="ml-1 text-xs text-muted-foreground">of {a.withHumanInbound}</span></td>
-                    <td className="px-4 py-2 text-right tabular-nums text-success">{a.resolvedCount ? <Drill spec={pd('resolved', `${a.name} · resolved`, { assigneeId: a.userId })}>{a.resolvedCount}</Drill> : a.resolvedCount}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">
-                      <span className={a.resolutionRate >= 70 ? 'text-success' : a.resolutionRate >= 40 ? 'text-warning' : 'text-destructive'}>
-                        {a.resolvedCount ? <Drill spec={pd('resolved', `${a.name} · resolved`, { assigneeId: a.userId })}>{a.resolutionRate}%</Drill> : `${a.resolutionRate}%`}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">{a.responded ? <Drill spec={pd('responded', `${a.name} · answered`, { assigneeId: a.userId })}>{a.frtFormatted}</Drill> : a.frtFormatted}</td>
-                    <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">{a.frtP90Formatted}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ResponsiveTable
+            label="Agent breakdown"
+            rows={agents}
+            rowKey={(a) => a.userId}
+            columns={[
+              { key: 'agent', header: 'Agent', role: 'title', cell: (a) => (<><div className="font-medium">{a.name}</div><div className="text-xs text-muted-foreground">{a.email}</div></>) },
+              { key: 'total', header: 'Assigned', role: 'key', align: 'right', className: 'tabular-nums', cell: (a) => (a.total ? <Drill spec={pd('total', `${a.name} · assigned`, { assigneeId: a.userId })}>{fmtNumber(a.total)}</Drill> : fmtNumber(a.total)) },
+              { key: 'responded', header: 'Answered', role: 'key', align: 'right', className: 'tabular-nums', cell: (a) => (<>{a.responded ? <Drill spec={pd('responded', `${a.name} · answered`, { assigneeId: a.userId })}>{fmtNumber(a.responded)}</Drill> : fmtNumber(a.responded)}<span className="ml-1 text-xs text-muted-foreground">of {fmtNumber(a.withHumanInbound)}</span></>) },
+              { key: 'resolved', header: 'Resolved', role: 'key', align: 'right', className: 'tabular-nums text-success', cell: (a) => (a.resolvedCount ? <Drill spec={pd('resolved', `${a.name} · resolved`, { assigneeId: a.userId })}>{fmtNumber(a.resolvedCount)}</Drill> : fmtNumber(a.resolvedCount)) },
+              { key: 'rate', header: 'Resolution %', align: 'right', className: 'tabular-nums', cell: (a) => (
+                <span className={a.resolutionRate >= 70 ? 'text-success' : a.resolutionRate >= 40 ? 'text-warning' : 'text-destructive'}>
+                  {a.resolvedCount ? <Drill spec={pd('resolved', `${a.name} · resolved`, { assigneeId: a.userId })}>{a.resolutionRate}%</Drill> : `${a.resolutionRate}%`}
+                </span>
+              ) },
+              { key: 'frt', header: 'First response (median)', align: 'right', className: 'tabular-nums text-muted-foreground', cell: (a) => (a.responded ? <Drill spec={pd('responded', `${a.name} · answered`, { assigneeId: a.userId })}>{a.frtFormatted}</Drill> : a.frtFormatted) },
+              { key: 'p90', header: 'P90', align: 'right', className: 'tabular-nums text-muted-foreground', cell: (a) => a.frtP90Formatted },
+            ]}
+          />
         </div>
       )}
 

@@ -13,6 +13,7 @@ import { AiWriter } from '@/components/ai/AiWriter';
 import { formatHtml } from '@/lib/templates/format';
 import { PaneDivider, usePaneWidths } from '@/components/email-editor/PaneDivider';
 import { VisualEditor, type VisualEditorHandle } from '@/components/email-editor/VisualEditor';
+import { fmtDateTime } from '@/lib/format';
 
 // CodeMirror touches `document` on load, so it must not be server-rendered.
 const CodeEditor = dynamic(() => import('@/components/email-editor/CodeEditor').then((m) => m.CodeEditor), {
@@ -258,7 +259,7 @@ export default function TemplateEditorPage() {
           <div>
             <div className="text-sm font-semibold">{template.name}</div>
             <div className="text-xs text-muted-foreground">
-              {latest ? `v${latest.version} saved ${new Date(latest.createdAt).toLocaleString()}` : 'unsaved'}
+              {latest ? `v${latest.version} saved ${fmtDateTime(latest.createdAt)}` : 'unsaved'}
               {dirty && <span className="ml-2 text-warning">● unsaved changes</span>}
             </div>
           </div>
@@ -575,7 +576,7 @@ export default function TemplateEditorPage() {
                 toast.info(`Loaded v${v.version} into the editor — saving creates a new version, v${(latest?.version ?? 0) + 1}.`);
               }}
               className="shrink-0 rounded border px-2 py-1 hover:bg-elevated"
-              title={new Date(v.createdAt).toLocaleString()}
+              title={fmtDateTime(v.createdAt)}
             >
               v{v.version}
             </button>

@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { NO_REPLY, SEGMENTS, type Segment } from '@/components/recruiter-send/FollowUpPanel';
+import { fmtDate } from '@/lib/format';
 
 /** Pieces of the Quick Send screen in follow-up mode: the earlier email and who gets the follow-up. */
 
@@ -38,7 +39,7 @@ export function OriginalQuickEmail({ detail }: { detail: FollowUpDetail }) {
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-4 py-3 text-sm">
         <span className="font-semibold">The email you are following up</span>
         <span className="rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-900 dark:bg-sky-950 dark:text-sky-100">Round {p.round}</span>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">“{p.subject}” · sent {new Date(p.finishedAt).toLocaleDateString()}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">“{p.subject}” · sent {fmtDate(p.finishedAt)}</span>
       </summary>
       <div className="space-y-2 border-t px-4 pb-4 pt-3 text-sm">
         <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[auto_1fr]">
@@ -166,7 +167,7 @@ export function QuickFollowUpAudience({
                     : <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">no reply</span>}
                   {!r.undeliverable && !r.replied && (r.opened ? <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 dark:bg-amber-950 dark:text-amber-100">opened</span> : <span className="ml-1 text-muted-foreground">not opened</span>)}
                 </td>
-                <td className="whitespace-nowrap px-2 py-1.5 text-muted-foreground">{r.lastSentAt ? new Date(r.lastSentAt).toLocaleDateString() : '—'}</td>
+                <td className="whitespace-nowrap px-2 py-1.5 text-muted-foreground">{r.lastSentAt ? fmtDate(r.lastSentAt) : '—'}</td>
               </tr>
             ))}
           </tbody>

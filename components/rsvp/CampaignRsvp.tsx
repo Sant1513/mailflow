@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { RsvpEditor } from '@/components/rsvp/RsvpEditor';
 import type { RsvpConfig } from '@/lib/rsvp/config';
+import { fmtDateTime } from '@/lib/format';
 
 interface Results {
   sent: number;
@@ -115,7 +116,7 @@ export function CampaignRsvp({ campaignId, canEdit }: { campaignId: string; canE
                           {r.changes > 0 && <span className="ml-1 text-xs text-muted-foreground">(changed {r.changes}×)</span>}
                         </td>
                         <td className="px-2 py-1.5 text-xs text-muted-foreground">{r.note ?? ''}</td>
-                        <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">{new Date(r.updatedAt).toLocaleString()}</td>
+                        <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">{fmtDateTime(r.updatedAt)}</td>
                       </tr>
                     );
                   })}
