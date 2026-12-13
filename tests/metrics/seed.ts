@@ -210,3 +210,38 @@ export async function seedSuppression(db: Db, w: World, spec: { email: string; r
     });
   });
 }
+
+export interface BlastSpec {
+  key: string;
+  mode?: 'BCC' | 'INDIVIDUAL';
+  startedAt: Date | null;
+  /** a follow-up round of this send */
+  parent?: { id: string; rootId: string; round: number };
+  recipients: { email: string; status: 'PENDING' | 'QUEUED' | 'SENT' | 'SKIPPED' | 'FAILED' | 'BOUNCED'; sentAt?: Date; openCount?: number }[];
+  groups?: { seq: number; status: 'PENDING' | 'SENDING' | 'SENT' | 'FAILED'; recipientCount: number; sentAt?: Date }[];
+  workspaceId?: string;
+}
+
+/** Adds a Recruiter Bulk Send (or one follow-up round of it) with its recruiters and Gmail messages. Returns its id. */
+export async function seedBlast(db: Db, w: World, spec: BlastSpec): Promise<string> {
+  const id = `blast_${spec.key}_${w.tag}`;
+  const workspaceId = spec.workspaceId ?? w.ws;
+  await noFk(db, async (tx) => {
+    await tx.recruiterBlast.create({
+      data: {
+        id, organizationId: w.orgId, workspaceId, createdById: w.userId, name: `Send ${spec.key}`, mode: spec.mode ?? 'BCC', subject: `Subject ${spec.key}`, html: '<p>x</p>', plainText: 'x', body: 'x',
+        status: 'COMPLETED', startedAt: spec.startedAt, createdAt: spec.startedAt ?? new Date(),
+        ...(spec.parent ? { parentBlastId: spec.parent.id, rootBlastId: spec.parent.rootId, round: spec.parent.round } : {}),
+      },
+    });
+    for (const g of spec.groups ?? []) {
+      await tx.recruiterBlastGroup.create({ data: { id: `${id}_g${g.seq}`, blastId: id, seq: g.seq, status: g.status, recipientCount: g.recipientCount, sentAt: g.sentAt ?? null } });
+    }
+    for (const r of spec.recipients) {
+      await tx.recruiterBlastRecipient.create({
+        data: { blastId: id, email: r.email, status: r.status, groupId: spec.groups?.[0] && ['SENT', 'BOUNCED'].includes(r.status) ? `${id}_g${spec.groups[0].seq}` : null, sentAt: r.sentAt ?? (['SENT', 'BOUNCED'].includes(r.status) ? spec.startedAt : null), openCount: r.openCount ?? 0 },
+      });
+    }
+  });
+  return id;
+}
