@@ -1,0 +1,244 @@
+/**
+ * The pairing of the two MailFlow servers, as start.mjs uses it: the restricted SSH tunnel (laptop
+ * side) and the change-only sync (replication.mjs). Docs: docs/failover-sync-spec.md.
+ *
+ * Settings (app.env), all optional; without PAIR_ROLE nothing here runs:
+ *   PAIR_ROLE=publisher | subscriber     publisher = the server whose changes are copied (the laptop),
+ *                                        subscriber = the server that follows (the Linux server)
+ *   PAIR_REPL_PASSWORD=...               login password of the replication role, the same on both servers
+ *   PAIR_TUNNEL_TARGET=user@host         laptop only: the server to open the tunnel to
+ *   PAIR_TUNNEL_KEY=path                 laptop only: the tunnel-only private key
+ *   PAIR_REVERSE_PORT (55433)            on the server: loopback port that leads to the laptop's database
+ *   PAIR_FORWARD_PORT (55434)            on the laptop: loopback port that leads to the server's database
+ *   PAIR_PEER_DB_PORT (5433)             the server's database port
+ *
+ * Neither database ever listens on anything but 127.0.0.1: the laptop opens ONE outbound SSH
+ * tunnel with a key that can only forward those two loopback ports (no shell).
+ */
+import { spawn } from 'node:child_process';
+import pg from 'pg';
+import * as R from './replication.mjs';
+
+const MB = 1024 * 1024;
+
+export function pairConfig(env) {
+  const role = String(env.PAIR_ROLE || '').trim();
+  if (role !== 'publisher' && role !== 'subscriber') return null;
+  const password = String(env.PAIR_REPL_PASSWORD || '').trim();
+  if (!password) return { role, error: 'PAIR_REPL_PASSWORD is not set in app.env' };
+  return {
+    role,
+    password,
+    reversePort: Number(env.PAIR_REVERSE_PORT) || 55433,
+    forwardPort: Number(env.PAIR_FORWARD_PORT) || 55434,
+    peerDbPort: Number(env.PAIR_PEER_DB_PORT) || 5433,
+    tunnelTarget: String(env.PAIR_TUNNEL_TARGET || '').trim(),
+    tunnelKey: String(env.PAIR_TUNNEL_KEY || '').trim(),
+  };
+}
+
+/** Postgres settings both servers need for replication (they take effect at the next database start). */
+export function pairPostgresFlags() {
+  return [
+    '-c', 'wal_level=logical',
+    '-c', 'max_slot_wal_keep_size=10GB', // a peer that stays away for weeks cannot fill the disk; it re-seeds instead
+    '-c', 'wal_sender_timeout=30s',
+    '-c', 'wal_receiver_timeout=30s',
+    '-c', 'max_worker_processes=16',
+    '-c', 'max_logical_replication_workers=8',
+    '-c', 'max_sync_workers_per_subscription=4',
+  ];
+}
+
+/**
+ * Everything start.mjs needs from the pairing, in one object.
+ * @param {{cfg: object, log: Function, localUrl: string, dbName: string, pgPort: number, slackDm?: (text: string) => Promise<void>}} o
+ */
+export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
+  const url = localUrl.replace(/\?.*$/, '');
+  const open = async () => {
+    const c = new pg.Client({ connectionString: url });
+    c.on('error', () => {});
+    await c.connect();
+    return c;
+  };
+  const alerted = new Map();
+  const alertOnce = (kind, text) => {
+    log(`Warning: ${text}`);
+    if (Date.now() - (alerted.get(kind) ?? 0) < 6 * 3600_000) return;
+    alerted.set(kind, Date.now());
+    slackDm?.(`:warning: ${text}`).catch(() => {});
+  };
+  const state = { role: cfg.role, lastTickAt: 0, followerConnected: null, behindBytes: null, retainedBytes: null, silentSeconds: null, seeded: null, tablesReady: null, tablesTotal: null, note: '' };
+  let tunnel = null;
+
+  // ---------- the tunnel (laptop side) ----------
+  function startTunnel() {
+    if (tunnel || !cfg.tunnelTarget || !cfg.tunnelKey) return;
+    let child = null;
+    let stopped = false;
+    let delay = 5000;
+    let startedAt = 0;
+    let lastErr = '';
+    let down = false;
+    const launch = () => {
+      if (stopped) return;
+      const args = [
+        '-N', '-i', cfg.tunnelKey,
+        '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes',
+        '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'StrictHostKeyChecking=accept-new',
+        '-R', `127.0.0.1:${cfg.reversePort}:127.0.0.1:${pgPort}`,
+        '-L', `127.0.0.1:${cfg.forwardPort}:127.0.0.1:${cfg.peerDbPort}`,
+        cfg.tunnelTarget,
+      ];
+      startedAt = Date.now();
+      try {
+        child = spawn('ssh', args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+      } catch (err) {
+        lastErr = String(err?.message ?? err);
+        child = null;
+        setTimeout(launch, delay);
+        return;
+      }
+      child.stderr.on('data', (d) => { lastErr = String(d).trim().split(/\r?\n/).pop() || lastErr; });
+      child.on('error', (err) => { lastErr = String(err?.message ?? err); });
+      child.on('exit', (code) => {
+        child = null;
+        if (stopped) return;
+        if (!down) log(`Tunnel to the other server lost (exit ${code}${lastErr ? `: ${lastErr}` : ''}); retrying.`);
+        down = true;
+        if (Date.now() - startedAt > 60_000) delay = 5000; // it had been up: start over with short waits
+        setTimeout(launch, delay);
+        delay = Math.min(delay * 2, 60_000);
+      });
+      setTimeout(() => {
+        if (child && !stopped && Date.now() - startedAt >= 4500) {
+          if (down) log('Tunnel to the other server is up again.');
+          else if (delay === 5000) log('Tunnel to the other server is up.');
+          down = false;
+          delay = 5000;
+        }
+      }, 5000);
+    };
+    launch();
+    tunnel = { stop() { stopped = true; try { child?.kill(); } catch {} } };
+  }
+
+  // ---------- publisher side (the active server) ----------
+  async function publisherPrepare() {
+    const c = await open();
+    try {
+      const wal = (await c.query('show wal_level')).rows[0].wal_level;
+      if (wal !== 'logical') throw new Error(`wal_level is ${wal}, not logical (the database must be restarted with the pairing settings)`);
+      const r = await R.preparePublisher(c, cfg.password);
+      log(`Sync publisher ready (${(await R.replicatedTables(c)).length} tables${r.identity.length ? `; keys: ${r.identity.join(', ')}` : ''}).`);
+    } finally {
+      await c.end().catch(() => {});
+    }
+  }
+
+  let downSince = 0;
+  async function publisherTick() {
+    const c = await open();
+    try {
+      await R.ensureReplicaIdentity(c); // a table a migration added without a primary key needs one before its updates and deletes can be sent
+      await R.ensurePublication(c); // a table added by a migration joins the sync
+      const slot = await R.slotStatus(c);
+      state.lastTickAt = Date.now();
+      state.followerConnected = Boolean(slot.exists && slot.active);
+      state.behindBytes = slot.exists ? slot.behindBytes : null;
+      state.retainedBytes = slot.exists ? slot.retainedBytes : null;
+      if (state.followerConnected && slot.behindBytes < 4 * MB) {
+        await c.query(`update "SystemState" set "lastSyncAt" = now() at time zone 'UTC' where id = 'main'`).catch(() => {});
+      }
+      if (!state.followerConnected) {
+        if (!downSince) downSince = Date.now();
+        if (Date.now() - downSince > 10 * 60_000) alertOnce('sync-stopped', `The other server has not followed MailFlow's changes for ${Math.round((Date.now() - downSince) / 60_000)} minutes. Nothing is lost: the changes wait and are sent when it is back.`);
+      } else if (downSince) {
+        if (Date.now() - downSince > 10 * 60_000) log('The other server is following again.');
+        downSince = 0;
+      }
+      if (slot.exists && slot.retainedBytes > 5 * 1024 * MB) alertOnce('wal-retained', `Changes waiting for the other server take ${(slot.retainedBytes / 1024 / MB).toFixed(1)} GB of disk; if it stays away it will have to be seeded again at 10 GB.`);
+    } finally {
+      await c.end().catch(() => {});
+    }
+  }
+
+  // ---------- subscriber side (the standby) ----------
+  async function leaderReachable() {
+    const c = new pg.Client({ host: '127.0.0.1', port: cfg.reversePort, database: dbName, user: R.REPL_ROLE, password: cfg.password, connectionTimeoutMillis: 5000 });
+    c.on('error', () => {});
+    try {
+      await c.connect();
+      await c.query('select 1');
+      return true;
+    } catch {
+      return false;
+    } finally {
+      await c.end().catch(() => {});
+    }
+  }
+
+  let seeding = false;
+  let lastRefresh = 0;
+  async function subscriberTick() {
+    if (seeding) return;
+    const c = await open();
+    try {
+      // The follower applies an update or delete by the same key the leader sends, so its tables need the same
+      // replica identity (a table without a primary key, like VerificationToken, would otherwise stop the whole sync).
+      const identity = await R.ensureReplicaIdentity(c);
+      if (identity.length) log(`Sync: replica identity set (${identity.join(', ')}).`);
+      const st = await R.subscriptionStatus(c);
+      state.lastTickAt = Date.now();
+      if (!st.exists) {
+        if (!(await leaderReachable())) {
+          if (state.note !== 'waiting-tunnel') log(`Sync: waiting for the tunnel from the other server (port ${cfg.reversePort}).`);
+          state.note = 'waiting-tunnel';
+          return;
+        }
+        seeding = true;
+        state.note = 'seeding';
+        const emptied = await R.emptyReplicatedTables(c);
+        log(`Sync: seeding from the other server (${emptied} tables emptied first; this copies everything once and takes several minutes).`);
+        await R.createSubscription(c, { conninfo: R.connInfo({ port: cfg.reversePort, dbname: dbName, password: cfg.password, appName: 'mailflow_follower' }), copyData: true });
+        return;
+      }
+      Object.assign(state, { followerConnected: st.running, silentSeconds: st.silentSeconds, seeded: st.seeded, tablesReady: st.tablesReady, tablesTotal: st.tablesTotal });
+      if (state.note === 'seeding' && st.seeded) {
+        log(`Sync: seeded (${st.tablesReady} tables); now following changes.`);
+        state.note = '';
+      }
+      if (!st.enabled) {
+        alertOnce('sub-disabled', 'The sync from the other server is switched off on this server.');
+        return;
+      }
+      if (st.errorCount > (state.errorCount ?? st.errorCount)) alertOnce('apply-error', `The sync could not apply a change from the other server (error ${st.errorCount}); the changes behind it are waiting. Check the database log on this server.`);
+      state.errorCount = st.errorCount;
+      if (st.seeded && (!st.running || (st.silentSeconds ?? 0) > 120)) {
+        if (!downSince) downSince = Date.now();
+        if (Date.now() - downSince > 10 * 60_000) alertOnce('sync-stopped', `This server has not heard from the other one for ${Math.round((Date.now() - downSince) / 60_000)} minutes (the tunnel or the other server is down).`);
+      } else if (downSince) {
+        if (Date.now() - downSince > 10 * 60_000) log('Sync is following again.');
+        downSince = 0;
+      }
+      // A table added to the publication (a migration on the other server) joins here after this server has its own copy of the migration.
+      if (st.seeded && Date.now() - lastRefresh > 10 * 60_000) {
+        lastRefresh = Date.now();
+        await R.refreshSubscription(c).catch((err) => log('Sync: refresh failed:', String(err?.message ?? err).slice(0, 200)));
+      }
+    } finally {
+      seeding = false;
+      await c.end().catch(() => {});
+    }
+  }
+
+  return {
+    state,
+    startTunnel,
+    stop() { tunnel?.stop(); },
+    publisherPrepare,
+    publisherTick,
+    subscriberTick,
+  };
+}

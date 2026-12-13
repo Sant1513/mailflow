@@ -9,6 +9,7 @@ import { decorate, replyToHeader, type BlastMode } from '@/lib/recruiterSend/cor
 import { readVideo } from '@/lib/recruiterSend/video';
 import { personalize } from '@/lib/recruiterSend/personalize';
 import { sendViaUpload, UPLOAD_THRESHOLD_BYTES } from '@/lib/recruiterSend/gmailUpload';
+import { ByteBudget, ByteLruCache } from '@/lib/recruiterSend/memoryBudget';
 import { readRef } from '@/lib/storage/files';
 import { allowedMailboxIds } from '@/lib/recruiterSend/access';
 import { sendLockReasonOf } from '@/lib/orgs/access';
@@ -44,7 +45,12 @@ import { coolOffReason, coolOffs, recentContacts, repeatReason, repeatWindow, ty
 const MAX_ATTEMPTS = 3;
 const STUCK_MS = 10 * 60_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const videoCache = new Map<string, Buffer>();
+// Videos downloaded for this and recent sends, newest kept, within 48 MB (a video is at most 20 MB): not every video since the server started.
+const videoCache = new ByteLruCache<Buffer>(48 * 1024 * 1024);
+// Building an email copies its attachments about six times (base64, wrapping, the upload encoding), so only
+// MIME_BUDGET_MB worth of them are being built at once. Messages without a big attachment never wait.
+const MIME_COPIES = 6;
+const mimeBudget = new ByteBudget(Math.max(50, Number(process.env.MAILFLOW_MIME_BUDGET_MB) || 400) * 1024 * 1024);
 
 /**
  * Starts a fresh sender run. `wait: true` returns only once the request has had time to reach
@@ -375,7 +381,8 @@ async function deliver(blast: BlastRow, group: { id: string; attempts: number },
     };
     // Big messages (a video) go through Gmail's upload endpoint, which takes up to 35 MB.
     const bytes = attachments.reduce((n, a) => n + a.content.length, 0);
-    result = await send(account, input, bytes > UPLOAD_THRESHOLD_BYTES);
+    const big = bytes > UPLOAD_THRESHOLD_BYTES;
+    result = await mimeBudget.run(big ? bytes * MIME_COPIES : 0, () => send(account, input, big), { maxWaitMs: 20_000 });
   } catch (err) {
     const failedForGood = await recordFailure(blast.id, group, account.id, err);
     // Gmail refused the recruiter's address itself (individual copies name one person): it

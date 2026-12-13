@@ -62,6 +62,15 @@ if [ -f "$DATA_DIR/app.env" ] && [ -n "$CHROME_BIN" ] && ! grep -q '^CHROME_PATH
   printf '\nCHROME_PATH=%s\n' "$CHROME_BIN" >> "$DATA_DIR/app.env"
 fi
 
+say "Shared memory for Postgres"
+# systemd-logind deletes a user's POSIX shared memory when their last login session ends
+# (RemoveIPC=yes is the default). Postgres keeps its dynamic shared memory there, so logging out of
+# the last SSH session could make a running database fail with "could not open shared memory segment"
+# (seen on the first Oracle server: a migration step failed the moment an SSH session closed).
+sudo mkdir -p /etc/systemd/logind.conf.d
+printf '[Login]\nRemoveIPC=no\n' | sudo tee /etc/systemd/logind.conf.d/50-mailflow-no-removeipc.conf >/dev/null
+sudo systemctl restart systemd-logind
+
 say "systemd service"
 UNIT=/etc/systemd/system/mailflow.service
 sudo tee "$UNIT" >/dev/null <<EOF

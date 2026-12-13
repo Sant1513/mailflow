@@ -46,6 +46,7 @@ import pg from 'pg';
 import { writeBackup } from './backup.mjs';
 import { copyDatabase } from './copy-db.mjs';
 import { NOW, stateUpdate } from './switch-sql.mjs';
+import { createPair, pairConfig, pairPostgresFlags } from './pair.mjs';
 import { killTree, listenerPids, npmCliPath, pgBinDir, pgCtlName, tailscalePath } from './platform.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -143,6 +144,14 @@ const FILES_DIR = path.join(DATA, 'files');
 fs.mkdirSync(FILES_DIR, { recursive: true });
 APP_ENV.ARCHIVE_DIR = FILES_DIR;
 
+// Pairing with the other server (docs/failover-sync-spec.md): change-only sync through one outbound
+// SSH tunnel. Off unless PAIR_ROLE is set in app.env; the databases still listen on 127.0.0.1 only.
+const PAIR_CFG = pairConfig(APP_ENV);
+const PAIR = PAIR_CFG && !PAIR_CFG.error
+  ? createPair({ cfg: PAIR_CFG, log, localUrl: LOCAL_URL, dbName: db.database, pgPort: PG_PORT, slackDm })
+  : null;
+if (PAIR_CFG?.error) log(`Pairing not started: ${PAIR_CFG.error}.`);
+
 // ---------- helpers ----------
 const node = process.execPath;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -189,7 +198,7 @@ async function startDatabase() {
     initdbFlags: ['--encoding=UTF8', '--no-locale'],
     // PG_TIMEZONE (app.env) pins the database's time zone. The Linux server sets UTC, which is what
     // Prisma stores and what the cloud database always used; unset, Postgres follows the machine.
-    postgresFlags: ['-c', 'listen_addresses=127.0.0.1', ...(PG_TIMEZONE ? ['-c', `timezone=${PG_TIMEZONE}`, '-c', `log_timezone=${PG_TIMEZONE}`] : [])],
+    postgresFlags: ['-c', 'listen_addresses=127.0.0.1', ...(PG_TIMEZONE ? ['-c', `timezone=${PG_TIMEZONE}`, '-c', `log_timezone=${PG_TIMEZONE}`] : []), ...(PAIR_CFG ? pairPostgresFlags() : [])],
     onLog: () => {},
     onError: (e) => log('[postgres]', String(e).trim()),
   });
@@ -238,7 +247,10 @@ function startApp() {
   freeAppPort();
   log(`Starting the app on ${APP_LOCAL}…`);
   const out = fs.openSync(path.join(LOG_DIR, 'app.log'), 'a');
-  const child = spawn(node, [NEXT_BIN, 'start', '-p', String(APP_PORT), '-H', '127.0.0.1'], { cwd: APP_DIR, env: APP_ENV, stdio: ['ignore', out, out], windowsHide: true });
+  // A heap cap (default 3 GB; the app idles near 400 MB): a runaway request makes the app restart (the loop below does it
+  // within 5 s) instead of eating the machine's memory. MAILFLOW_HEAP_MB in app.env changes it.
+  const heapMb = Math.max(1024, Number(APP_ENV.MAILFLOW_HEAP_MB) || 3072);
+  const child = spawn(node, [`--max-old-space-size=${heapMb}`, NEXT_BIN, 'start', '-p', String(APP_PORT), '-H', '127.0.0.1'], { cwd: APP_DIR, env: APP_ENV, stdio: ['ignore', out, out], windowsHide: true });
   app = child;
   child.on('exit', (code) => {
     if (app === child) app = null;
@@ -1035,6 +1047,18 @@ async function watchDispatch(s) {
   });
 }
 
+/** A private Slack message to the person who looks after the servers (the same one as the timer warning above). */
+async function slackDm(text) {
+  const token = APP_ENV.SLACK_BOT_TOKEN?.trim();
+  if (!token) return;
+  const to = APP_ENV.SLACK_ALERT_USER_ID?.trim() || 'U04DRTCE9L4';
+  await fetch('https://slack.com/api/chat.postMessage', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=utf-8' },
+    body: JSON.stringify({ channel: to, text }),
+  });
+}
+
 async function controlTick() {
   if (handingOver) return;
   let s;
@@ -1066,6 +1090,22 @@ async function controlTick() {
 const RESTART_FILE = path.join(DATA, 'restart.request');
 
 // ---------- shutdown ----------
+/**
+ * On Windows the Postgres package ends the database with `taskkill /f /t`: a crash stop. The next
+ * start has to recover, and a paired server would not get the last changes (its sender never gets
+ * to hand them over). pg_ctl's fast shutdown flushes everything and lets the sender finish first.
+ * The package's own stop (SIGINT, which is already a fast shutdown) is the fallback and what Linux uses.
+ */
+async function stopDatabase() {
+  if (!pgServer) return;
+  if (process.platform === 'win32') {
+    const r = spawnSync(path.join(PG_BIN, pgCtlName()), ['stop', '-D', PG_DIR, '-m', 'fast', '-t', '60', '-w'], { stdio: 'ignore', windowsHide: true, timeout: 90_000 });
+    if (r.status === 0) return; // stopped cleanly; the package's own stop would wait for an exit that already happened
+    log(`pg_ctl stop did not finish cleanly (exit ${r.status}); stopping the database the package's way.`);
+  }
+  await pgServer.stop();
+}
+
 async function shutdown(signal) {
   if (stopping) return;
   stopping = true;
@@ -1074,8 +1114,9 @@ async function shutdown(signal) {
   // The recruiter sender finishes the message it is on and exits by itself.
   try { runner?.stdin.write('stop\n'); } catch {}
   try { scanRunner?.stdin.write('stop\n'); } catch {}
+  try { PAIR?.stop(); } catch {}
   await sleep(1500);
-  try { await pgServer?.stop(); } catch (e) { log('Database stop:', String(e)); }
+  try { await stopDatabase(); } catch (e) { log('Database stop:', String(e)); }
   try { fs.rmSync(LOCK_FILE, { force: true }); } catch {}
   process.exit(0);
 }
@@ -1167,7 +1208,20 @@ if (APP_ENV.MAILFLOW_PASSIVE === '1') {
     fs.rmSync(RESTART_FILE, { force: true });
     shutdown('restart requested');
   }, 5000);
+  if (PAIR?.state.role === 'subscriber') {
+    // The standby follows the active server's changes (and seeds itself once, when it has no subscription yet).
+    const follow = () => PAIR.subscriberTick().catch((err) => log('Sync:', String(err?.message ?? err).slice(0, 300)));
+    log('Sync: following the other server (change-only).');
+    setTimeout(follow, 5_000);
+    setInterval(follow, 30_000);
+  }
   await new Promise(() => {}); // stay up (the database keeps running)
+}
+if (PAIR?.state.role === 'publisher') {
+  // The active server publishes its changes; the tunnel is opened from here, outbound only.
+  PAIR.startTunnel();
+  await PAIR.publisherPrepare().catch((err) => log('Sync publisher not ready:', String(err?.message ?? err).slice(0, 300)));
+  setInterval(() => PAIR.publisherTick().catch((err) => log('Sync check failed:', String(err?.message ?? err).slice(0, 300))), 30_000);
 }
 if (control) {
   log(`Server switch: following the cloud database${LAPTOP_PUBLIC_URL ? `; public address ${LAPTOP_PUBLIC_URL}` : ' (LAPTOP_PUBLIC_URL not set in app.env!)'}.`);
