@@ -203,6 +203,21 @@ export function pickGlobalQuery(source: URLSearchParams | { get(name: string): s
   return p.toString();
 }
 
+/** Pages that open on the whole organization for a Super Admin when the address says nothing (the Dashboard opens on their workspace). */
+const ORG_BY_DEFAULT = ['/home', '/deliverability-health'];
+
+/**
+ * What the sidebar appends when you leave `pathname`: the filter keys of the address, plus, for a Super Admin, the scope you are
+ * actually looking at even when the address leaves it out (Home opens on the organization, the Dashboard on the workspace), so the
+ * next page shows the same thing. Nothing from a page that does not read the filters.
+ */
+export function carryQuery(pathname: string | null | undefined, source: URLSearchParams | { get(name: string): string | null }, o: { canSeeOrg: boolean }): string {
+  if (!pathname || !FILTERABLE_PATHS.includes(pathname)) return '';
+  const p = new URLSearchParams(pickGlobalQuery(source));
+  if (o.canSeeOrg && !p.has('scope')) p.set('scope', ORG_BY_DEFAULT.includes(pathname) ? 'org' : 'ws');
+  return p.toString();
+}
+
 /** Appends the filters to a path, unless the page does not read them or there are none. */
 export function withFilterQuery(href: string, query: string): string {
   if (!query) return href;

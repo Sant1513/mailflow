@@ -13,7 +13,7 @@ import { ProductSwitcher } from '@/components/nav/ProductSwitcher';
 import { FALLBACK_ICON, MAIL_GROUPS, NAV_ICON } from '@/components/nav/navMeta';
 import { PRODUCT_NAV, PRODUCTS, activeNavHref, productForPath, type NavItem, type Product } from '@/lib/products';
 import { rememberVisit } from '@/lib/products-client';
-import { FILTERABLE_PATHS, pickGlobalQuery, withFilterQuery } from '@/lib/home/filters';
+import { carryQuery, withFilterQuery } from '@/lib/home/filters';
 
 // Admins (ADMIN, SUPER_ADMIN): approvals, recruiter bulk sends and every mailbox's sending today.
 export const REVIEWER_ITEMS: NavItem[] = [
@@ -81,7 +81,7 @@ export function AppNav({
   const pathname = usePathname();
   // The global filters (period, compare, scope, channel) stay on the address when you move between the pages that read them (DASH-13).
   const search = useSearchParams();
-  const carry = pathname && FILTERABLE_PATHS.includes(pathname) ? pickGlobalQuery(search) : '';
+  const carry = carryQuery(pathname, search, { canSeeOrg: user.role === 'SUPER_ADMIN' });
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const isSuperAdmin = user.role === 'SUPER_ADMIN';

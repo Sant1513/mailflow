@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAIL_NAV, activeNavHref, productForPath } from '@/lib/products';
-import { FILTERABLE_PATHS, pickGlobalQuery, withFilterQuery } from '@/lib/home/filters';
+import { FILTERABLE_PATHS, carryQuery, pickGlobalQuery, withFilterQuery } from '@/lib/home/filters';
 import { MAIL_GROUPS, NAV_ICON } from '@/components/nav/navMeta';
 import { agoText, fmtPct, istStamp } from '@/components/home/format';
 
@@ -37,6 +37,25 @@ describe('Home and Deliverability & Health in the navigation', () => {
     expect(withFilterQuery('/campaigns', q)).toBe('/campaigns');
     expect(withFilterQuery('/home?days=30', q)).toBe('/home?days=30');
     expect(withFilterQuery('/home', '')).toBe('/home');
+  });
+});
+
+describe('what the sidebar carries', () => {
+  const sp = (s: string) => new URLSearchParams(s);
+  it('carries only the filters, and only from a page that reads them', () => {
+    expect(carryQuery('/home', sp('days=7&channel=quick&tab=x'), { canSeeOrg: false })).toBe('days=7&channel=quick');
+    expect(carryQuery('/inbox', sp('days=7'), { canSeeOrg: false })).toBe('');
+    expect(carryQuery(null, sp('days=7'), { canSeeOrg: false })).toBe('');
+    expect(carryQuery('/home', sp(''), { canSeeOrg: false })).toBe('');
+  });
+  it('a Super Admin keeps the scope they are looking at, even when the address leaves it out', () => {
+    // Home opens on the organization; the Dashboard on the workspace: leaving either must not change what the next page shows.
+    expect(carryQuery('/home', sp(''), { canSeeOrg: true })).toBe('scope=org');
+    expect(carryQuery('/deliverability-health', sp('days=7'), { canSeeOrg: true })).toBe('days=7&scope=org');
+    expect(carryQuery('/dashboard', sp(''), { canSeeOrg: true })).toBe('scope=ws');
+    expect(carryQuery('/dashboard', sp('scope=org&days=90'), { canSeeOrg: true })).toBe('days=90&scope=org');
+    expect(carryQuery('/home', sp('scope=ws'), { canSeeOrg: true })).toBe('scope=ws');
+    expect(carryQuery('/inbox', sp(''), { canSeeOrg: true })).toBe('');
   });
 });
 
