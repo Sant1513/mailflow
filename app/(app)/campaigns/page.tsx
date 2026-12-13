@@ -354,22 +354,22 @@ export default function CampaignsPage() {
                 return (
                   <Fragment key={c.id}>
                     <tr className={`border-t hover:bg-elevated/60 ${isEditingThis ? 'bg-elevated/40' : ''}`}>
-                      <td className="px-4 py-2">
+                      <td data-col="name" className="px-4 py-2">
                         <Link href={`/campaigns/${c.id}`} className="font-medium text-primary hover:underline">
                           {c.name}
                         </Link>
                         <div className="text-xs text-muted-foreground">by {c.createdBy.name}</div>
                       </td>
-                      <td className="px-4 py-2">
+                      <td data-col="status" className="px-4 py-2">
                         <span className={`rounded px-1.5 py-0.5 text-xs ${STATUS_STYLES[c.status] ?? 'bg-muted'}`}>
                           {c.status.replace(/_/g, ' ')}
                         </span>
                       </td>
-                      <td className="px-4 py-2">
+                      <td data-col="dataset" className="px-4 py-2">
                         {c.dataset.name}
                         <span className="ml-1 text-xs text-muted-foreground">({c.dataset._count.records})</span>
                       </td>
-                      <td className="px-4 py-2">
+                      <td data-col="template" className="px-4 py-2">
                         {c.template.name} <span className="text-xs text-muted-foreground">v{c.templateVersion.version}</span>
                         {c._count?.documents ? (
                           <span className="ml-1 text-xs text-muted-foreground" title="Personalised PDFs attached">
@@ -377,10 +377,10 @@ export default function CampaignsPage() {
                           </span>
                         ) : null}
                       </td>
-                      <td className="px-4 py-2 text-xs">
+                      <td data-col="sent" className="px-4 py-2 text-xs">
                         {batch ? `${batch.sentCount} sent · ${batch.failedCount} failed of ${batch.total}` : '—'}
                       </td>
-                      <td className="px-4 py-2 text-right text-xs text-muted-foreground">
+                      <td data-col="opens" className="px-4 py-2 text-right text-xs text-muted-foreground">
                         {c.tracking && c.tracking.opens > 0 ? (
                           <span title={`${c.tracking.openRate ?? 0}% open rate`}>
                             {c.tracking.opens}
@@ -388,19 +388,19 @@ export default function CampaignsPage() {
                           </span>
                         ) : '—'}
                       </td>
-                      <td className="px-4 py-2 text-right text-xs tabular-nums text-muted-foreground" title="Every open, repeats included">
+                      <td data-col="totalOpens" className="px-4 py-2 text-right text-xs tabular-nums text-muted-foreground" title="Every open, repeats included">
                         {(c.tracking?.totalOpens ?? 0) > 0 ? c.tracking!.totalOpens : '—'}
                       </td>
-                      <td className="px-4 py-2 text-xs text-muted-foreground whitespace-nowrap">
-                        {new Date(c.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-                      </td>
-                      <td className="px-4 py-2 text-right text-xs text-muted-foreground">
+                      <td data-col="clicks" className="px-4 py-2 text-right text-xs text-muted-foreground">
                         {c.tracking && c.tracking.clicks > 0 ? (
                           <span title={`${c.tracking.clickRate ?? 0}% click rate`}>
                             {c.tracking.clicks}
                             {c.tracking.clickRate !== null && <span className="ml-1 text-faint">{c.tracking.clickRate}%</span>}
                           </span>
                         ) : '—'}
+                      </td>
+                      <td data-col="createdAt" className="px-4 py-2 text-xs text-muted-foreground whitespace-nowrap">
+                        {new Date(c.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
                       </td>
                       <td className="px-4 py-2">
                         {isDraft && (
