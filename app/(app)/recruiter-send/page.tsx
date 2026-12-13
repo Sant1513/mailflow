@@ -8,6 +8,7 @@ import { MailboxUsage } from '@/components/admin/MailboxUsage';
 import { STATUS_STYLE } from '@/lib/recruiterSend/ui';
 import { ListPager } from '@/components/ui/ListPager';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 
 interface Row {
   id: string;
@@ -87,6 +88,8 @@ export default function RecruiterSendList() {
           {busy ? 'Starting…' : 'New bulk send'}
         </button>
       </div>
+
+      <DefinitionChanges page="recruiter" />
 
       {error && <p className="text-sm text-red-600">{error}</p>}
       {!rows && !error && <LoadingScreen />}

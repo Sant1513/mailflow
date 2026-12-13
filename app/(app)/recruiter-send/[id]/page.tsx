@@ -17,6 +17,7 @@ import { RecentNotice, RecentReview, RecentWindow, type RecentSummary } from '@/
 import { ExportMenu } from '@/components/ui/ExportMenu';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 import { estimateRemaining, formatCountdown, formatDuration, formatIst, formatIstSeconds, type EtaBasis } from '@/lib/recruiterSend/eta';
 
 type Mode = 'BCC' | 'INDIVIDUAL';
@@ -521,6 +522,7 @@ export default function RecruiterSendPage({ params }: { params: { id: string } }
 
       {!draft && isFollowUp && detail.followUp && <OriginalEmail context={detail.followUp} />}
       {!draft && <Progress detail={detail} page={recipientPage} onPage={setRecipientPage} eta={eta} />}
+      {!draft && <DefinitionChanges page="recruiter" />}
 
       {draft && (
         <>

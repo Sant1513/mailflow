@@ -108,7 +108,7 @@ export default async function AdminOrganizationPage({
       </div>
 
       <div className="mt-3">
-        <DefinitionChanges page="organization" ids={['conversations']} />
+        <DefinitionChanges page="organization" />
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
