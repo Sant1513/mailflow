@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { DateInput } from '@/components/ui/DateInput';
 import { LoadGate } from '@/components/loading/LoadingScreen';
+import { istYmd } from '@/lib/dates/istRange';
+import { fmtDateTime, fmtNumber } from '@/lib/format';
+import { AUDIT_CATEGORIES, actionCategory, actionLabel, describeAudit } from '@/lib/audit/actions';
 
 const PAGE_SIZE = 50;
 
@@ -33,12 +36,15 @@ function badge(action: string) {
 }
 
 export default function AuditLogsPage() {
-  const today = new Date().toISOString().slice(0, 10);
-  const thirtyAgo = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+  const today = istYmd();
+  const thirtyAgo = istYmd(new Date(Date.now() - 30 * 86_400_000));
 
   const [logs, setLogs] = useState<Log[]>([]);
   const [meta, setMeta] = useState<Meta>({ actions: [], users: [], workspaces: [] });
   const [total, setTotal] = useState(0);
+  const [hidden, setHidden] = useState(0);
+  // important = decisions and changes (the default); the automatic housekeeping rows are two thirds of the log (ADM-17)
+  const [view, setView] = useState('important');
   const [loading, setLoading] = useState(true);
   const [settled, setSettled] = useState(false);
   const [page, setPage] = useState(1);
@@ -60,6 +66,7 @@ export default function AuditLogsPage() {
     if (action) p.set('action', action);
     if (targetType) p.set('targetType', targetType);
     if (workspaceId) p.set('workspaceId', workspaceId);
+    p.set('view', view);
 
     const res = await fetch(`/api/admin/audit-logs?${p}`);
     setLoading(false);
@@ -68,11 +75,12 @@ export default function AuditLogsPage() {
     const json = await res.json();
     setLogs(json.logs ?? []);
     setTotal(json.total ?? 0);
+    setHidden(json.hidden ?? 0);
     if (json.meta) setMeta(json.meta);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to, actorId, action, targetType, workspaceId, page]);
+  }, [from, to, actorId, action, targetType, workspaceId, view, page]);
 
-  useEffect(() => { load(page); }, [from, to, actorId, action, targetType, workspaceId, page]); // eslint-disable-line
+  useEffect(() => { load(page); }, [from, to, actorId, action, targetType, workspaceId, view, page]); // eslint-disable-line
 
   function reset() {
     setFrom(thirtyAgo);
@@ -81,17 +89,18 @@ export default function AuditLogsPage() {
     setAction('');
     setTargetType('');
     setWorkspaceId('');
+    setView('important');
     setPage(1);
   }
 
   function applyPreset(days: number) {
-    setFrom(new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10));
-    setTo(new Date().toISOString().slice(0, 10));
+    setFrom(istYmd(new Date(Date.now() - days * 86_400_000)));
+    setTo(istYmd());
     setPage(1);
   }
 
   const totalPages = Math.ceil(total / PAGE_SIZE);
-  const fmt = (d: string) => new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+  const fmt = fmtDateTime;
 
   return (
     <LoadGate loading={!settled} context={[`Looking at ${from} to ${to}…`]}>
@@ -154,15 +163,30 @@ export default function AuditLogsPage() {
             </div>
           )}
 
+          {/* What to show: decisions and changes by default, everything on request */}
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Show</label>
+            <select value={view} onChange={(e) => { setView(e.target.value); setPage(1); }} className="!py-1 text-sm min-w-[170px]">
+              <option value="important">Decisions and changes</option>
+              <option value="all">Everything</option>
+              {AUDIT_CATEGORIES.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+            </select>
+          </div>
+
           {/* Action */}
           <div>
             <label className="mb-1 block text-xs font-medium text-muted-foreground">Action</label>
             {meta.actions.length > 0 ? (
               <select value={action} onChange={(e) => { setAction(e.target.value); setPage(1); }} className="!py-1 text-sm min-w-[160px]">
                 <option value="">All actions</option>
-                {meta.actions.map((a) => (
-                  <option key={a} value={a}>{a}</option>
-                ))}
+                {AUDIT_CATEGORIES.map((c) => {
+                  const codes = meta.actions.filter((a) => actionCategory(a) === c.key).sort((a, b) => actionLabel(a).localeCompare(actionLabel(b)));
+                  return codes.length ? (
+                    <optgroup key={c.key} label={c.label}>
+                      {codes.map((a) => <option key={a} value={a}>{actionLabel(a)}</option>)}
+                    </optgroup>
+                  ) : null;
+                })}
               </select>
             ) : (
               <input value={action} onChange={(e) => { setAction(e.target.value); setPage(1); }}
@@ -181,7 +205,12 @@ export default function AuditLogsPage() {
         </div>
 
         <div className="mt-2 text-xs text-muted-foreground">
-          {total.toLocaleString()} event{total !== 1 ? 's' : ''} matched
+          {fmtNumber(total)} event{total !== 1 ? 's' : ''} matched
+          {hidden > 0 && (
+            <> · {fmtNumber(hidden)} automatic housekeeping row{hidden !== 1 ? 's' : ''} (mailbox syncs, list edits, notification emails) hidden.{' '}
+              <button type="button" className="underline" onClick={() => { setView('all'); setPage(1); }}>Show everything</button>
+            </>
+          )}
         </div>
       </div>
 
@@ -216,15 +245,17 @@ export default function AuditLogsPage() {
                       )}
                     </td>
                     <td className="px-4 py-2">
-                      <span className={`font-mono text-xs ${badge(log.action)}`}>{log.action}</span>
+                      <span className={`text-xs ${badge(log.action)}`} title={log.action}>{actionLabel(log.action)}</span>
+                      <div className="mt-0.5 font-mono text-[10px] text-faint">{log.action}</div>
                     </td>
                     <td className="px-4 py-2 text-xs text-muted-foreground">
+                      {describeAudit(log.action, log.metadata) && <div className="text-foreground">{describeAudit(log.action, log.metadata)}</div>}
                       {log.targetType ? (
                         <>
                           <span className="font-medium text-foreground">{log.targetType}</span>
-                          {log.targetId && <span className="ml-1 font-mono text-[10px] text-faint">{log.targetId.slice(-8)}</span>}
+                          {log.targetId && <span className="ml-1 font-mono text-[10px] text-faint" title={log.targetId}>{log.targetId.slice(-8)}</span>}
                         </>
-                      ) : '—'}
+                      ) : (describeAudit(log.action, log.metadata) ? null : '—')}
                     </td>
                     <td className="px-4 py-2 font-mono text-xs text-muted-foreground">{log.ip ?? '—'}</td>
                   </tr>
@@ -239,7 +270,7 @@ export default function AuditLogsPage() {
               <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}
                 className="btn-secondary !px-3 !py-1 text-xs disabled:opacity-40">← Prev</button>
               <span className="text-muted-foreground">
-                Page {page} of {totalPages} · {total.toLocaleString()} total
+                Page {page} of {totalPages} · {fmtNumber(total)} total
               </span>
               <button disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}
                 className="btn-secondary !px-3 !py-1 text-xs disabled:opacity-40">Next →</button>

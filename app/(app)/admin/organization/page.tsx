@@ -16,6 +16,7 @@ import { SendLedger } from '@/components/admin/SendLedger';
 import { Suspense } from 'react';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { windowStart } from '@/lib/analytics/series';
+import { DefinitionChangedNote } from '@/components/ui/DefinitionChangedNote';
 
 export const dynamic = 'force-dynamic';
 
@@ -176,8 +177,11 @@ export default async function AdminOrganizationPage({
       <div className="panel mt-4 overflow-hidden">
         <div className="border-b border-border px-4 py-3">
           <div className="font-heading text-sm font-semibold">User activity</div>
-          <div className="text-xs text-muted-foreground">Audited actions and emails sent in the last {days} days</div>
+          <div className="text-xs text-muted-foreground">Audited decisions and changes, and emails sent, in the last {days} days</div>
         </div>
+        <DefinitionChangedNote date="2026-12-14" className="m-3">
+          &ldquo;Actions&rdquo; used to count every audit row, and automatic ones (mailbox syncs, recruiter list edits, approval and notification emails) were most of them, so the busiest people were the ones who edit lists. It now counts decisions and changes only; the audit log has the same default view.
+        </DefinitionChangedNote>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-left text-[11px] uppercase tracking-wider text-muted-foreground">
@@ -185,7 +189,7 @@ export default async function AdminOrganizationPage({
                 <th className="px-4 py-2">User</th>
                 <th className="px-4 py-2">Role</th>
                 <th className="px-4 py-2">Last login</th>
-                <th className="px-4 py-2 text-right">Actions</th>
+                <th className="px-4 py-2 text-right" title="Decisions and changes by this person. Automatic housekeeping (mailbox syncs, list edits, notification emails) is not counted.">Actions</th>
                 <th className="px-4 py-2 text-right">Emails sent</th>
                 <th className="px-4 py-2" />
               </tr>

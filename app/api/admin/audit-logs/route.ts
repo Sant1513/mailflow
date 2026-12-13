@@ -3,11 +3,14 @@ import { prisma } from '@/lib/db/client';
 import { requireRole } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { Role } from '@prisma/client';
+import { intParam } from '@/lib/api/paging';
+import { istRange } from '@/lib/dates/istRange';
+import { actionFilter, HOUSEKEEPING_ACTIONS } from '@/lib/audit/actions';
 
 export const GET = withErrorHandling(async (req) => {
   const session = await requireRole([Role.SUPER_ADMIN]);
   const url = new URL(req.url);
-  const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
+  const page = intParam(url.searchParams.get('page'), 1);
   const pageSize = 50;
 
   // Filters
@@ -17,20 +20,17 @@ export const GET = withErrorHandling(async (req) => {
   const action     = url.searchParams.get('action');
   const targetType = url.searchParams.get('targetType');
   const workspaceId = url.searchParams.get('workspaceId');
+  // important (default) hides the automatic housekeeping rows, all shows everything, or one group (lib/audit/actions.ts)
+  const view = url.searchParams.get('view');
 
   const where: any = { organizationId: session.organizationId };
-  if (from || to) {
-    where.createdAt = {};
-    if (from) where.createdAt.gte = new Date(from);
-    if (to) {
-      const toDate = new Date(to);
-      toDate.setHours(23, 59, 59, 999);
-      where.createdAt.lte = toDate;
-    }
-  }
+  // India days, the To day in full (it used the server's own midnight before)
+  if (from || to) where.createdAt = istRange(from, to);
   if (actorId === 'system') where.actorId = null;
   else if (actorId) where.actorId = actorId;
+  // Choosing or typing an action shows exactly that action, even a housekeeping one; otherwise the view decides.
   if (action) where.action = { contains: action, mode: 'insensitive' };
+  else { const f = actionFilter(view); if (f) where.action = f; }
   if (targetType) where.targetType = { contains: targetType, mode: 'insensitive' };
   // Workspace filter: scope to logs whose actor belongs to that workspace
   if (workspaceId) {
@@ -42,7 +42,9 @@ export const GET = withErrorHandling(async (req) => {
     where.actorId = { in: ids };
   }
 
-  const [logs, total] = await Promise.all([
+  // How many rows the default view leaves out (same filters), so the page can say so and offer them.
+  const hiddenWhere = !action && (!view || view === 'important') ? { ...where, action: { in: HOUSEKEEPING_ACTIONS } } : null;
+  const [logs, total, hidden] = await Promise.all([
     prisma.auditLog.findMany({
       where,
       orderBy: { createdAt: 'desc' },
@@ -51,16 +53,13 @@ export const GET = withErrorHandling(async (req) => {
       include: { actor: { select: { name: true, email: true } } },
     }),
     prisma.auditLog.count({ where }),
+    hiddenWhere ? prisma.auditLog.count({ where: hiddenWhere }) : Promise.resolve(0),
   ]);
 
   // Also return distinct action types and users for filter dropdowns
   const [actions, users, workspaces] = await Promise.all([
-    prisma.auditLog.findMany({
-      where: { organizationId: session.organizationId },
-      distinct: ['action'],
-      select: { action: true },
-      orderBy: { action: 'asc' },
-    }),
+    // grouped in SQL (Prisma's `distinct` would read every audit row into memory)
+    prisma.auditLog.groupBy({ by: ['action'], where: { organizationId: session.organizationId }, orderBy: { action: 'asc' } }),
     prisma.user.findMany({
       where: { organizationId: session.organizationId },
       select: { id: true, name: true, email: true },
@@ -76,6 +75,7 @@ export const GET = withErrorHandling(async (req) => {
   return NextResponse.json({
     logs,
     total,
+    hidden,
     page,
     pageSize,
     meta: {

@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { EmailJobStatus, MessageDirection, MessageClassification, Prisma } from '@prisma/client';
+import { HOUSEKEEPING_ACTIONS } from '@/lib/audit/actions';
 import {
   barWidth,
   bucketByDay,
@@ -422,7 +423,8 @@ export async function userActivity(organizationId: string, days: number, now = n
     }),
     prisma.auditLog.groupBy({
       by: ['actorId'],
-      where: { organizationId, createdAt: { gte: since }, actorId: { not: null } },
+      // Decisions and changes only: mailbox syncs, list edits and notification emails are not "actions by this person" (ADM-18)
+      where: { organizationId, createdAt: { gte: since }, actorId: { not: null }, action: { notIn: HOUSEKEEPING_ACTIONS } },
       _count: { _all: true },
     }),
     prisma.emailJob.groupBy({

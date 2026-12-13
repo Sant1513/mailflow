@@ -4,6 +4,7 @@ import { requireRole } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { audit } from '@/lib/audit/log';
 import { ConversationStatus, Prisma, Role } from '@prisma/client';
+import { intParam } from '@/lib/api/paging';
 
 /**
  * §9 "All Conversations" — every conversation in the organisation for a
@@ -16,8 +17,8 @@ export const GET = withErrorHandling(async (req) => {
   const q = url.searchParams.get('q')?.trim();
   const workspaceId = url.searchParams.get('workspaceId')?.trim();
   const status = url.searchParams.get('status')?.trim();
-  const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
-  const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get('pageSize') ?? '40')));
+  const page = intParam(url.searchParams.get('page'), 1);
+  const pageSize = intParam(url.searchParams.get('pageSize'), 40, 1, 100);
 
   const where: Prisma.ConversationWhereInput = {
     organizationId: session.organizationId,

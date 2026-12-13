@@ -5,6 +5,7 @@ import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/
 import { istRange } from '@/lib/dates/istRange';
 import { htmlToText } from '@/lib/editor/convert';
 import { conversationScope, type Scope } from '@/lib/analytics/metrics';
+import { HOUSEKEEPING_ACTIONS } from '@/lib/audit/actions';
 import { ledgerOpenedPeople, ledgerReplyIds, ledgerReport, ledgerRows, parseLedgerFilters, type LedgerRow, type LedgerSource, type OpenedPerson } from '@/lib/analytics/sendLedger';
 
 /**
@@ -885,7 +886,8 @@ async function aiCalls(c: DrillQuery): Promise<Loaded> {
 async function auditActions(c: DrillQuery): Promise<Loaded> {
   const orgId = requireOrg(c);
   const range = istRange(c.since, c.until);
-  const where: Prisma.AuditLogWhereInput = { organizationId: orgId, ...(c.userId ? { actorId: c.userId } : {}), ...(range.gte || range.lt ? { createdAt: range } : {}), ...(c.q ? { OR: [{ action: ci(c.q) }, { targetType: ci(c.q) }] } : {}) };
+  // Same rule as the "Actions" count it opens: automatic housekeeping rows are left out (ADM-18).
+  const where: Prisma.AuditLogWhereInput = { organizationId: orgId, action: { notIn: HOUSEKEEPING_ACTIONS }, ...(c.userId ? { actorId: c.userId } : {}), ...(range.gte || range.lt ? { createdAt: range } : {}), ...(c.q ? { OR: [{ action: ci(c.q) }, { targetType: ci(c.q) }] } : {}) };
   const [total, list] = await Promise.all([
     prisma.auditLog.count({ where }),
     prisma.auditLog.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take, select: { id: true, action: true, targetType: true, targetId: true, metadata: true, createdAt: true, actor: { select: { name: true, email: true } } } }),
