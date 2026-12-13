@@ -39,7 +39,7 @@ export interface LedgerFilter {
 const QUICK = [QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL];
 
 /** The ledger as a SQL CTE (organization + time window), then the filters. */
-function ledgerSql(f: LedgerFilter): Prisma.Sql {
+export function ledgerSql(f: LedgerFilter): Prisma.Sql {
   const conds: Prisma.Sql[] = [Prisma.sql`TRUE`];
   if (f.workspaceIds?.length) conds.push(Prisma.sql`l.ws = ANY(${f.workspaceIds}::text[])`);
   if (f.userIds?.length) conds.push(Prisma.sql`l.launched_by = ANY(${f.userIds}::text[])`);

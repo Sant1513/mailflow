@@ -7,6 +7,8 @@ import { activeUsersWhere } from '@/lib/analytics/activeUsers';
 import { htmlToText } from '@/lib/editor/convert';
 import { conversationScope, type Scope } from '@/lib/analytics/metrics';
 import { ledgerOpenedPeople, ledgerReplyIds, ledgerReport, ledgerRows, parseLedgerFilters, type LedgerRow, type LedgerSource, type OpenedPerson } from '@/lib/analytics/sendLedger';
+import type { DrillLevels } from '@/lib/analytics/drillLevels';
+import { outreachLoaders } from '@/lib/outreach/drillKinds';
 
 /**
  * "Click a number, see everything behind it." Every number on every dashboard has a `kind` here that
@@ -43,6 +45,8 @@ export interface DrillResult {
   pageSize: number;
   rows: DrillRow[];
   note?: string;
+  /** The levels around the list (breadcrumb, breakdown, causes): only the Outreach kind sets it. lib/analytics/drillLevels.ts */
+  levels?: DrillLevels;
 }
 
 export interface DrillQuery {
@@ -1311,6 +1315,7 @@ const LOADERS: Record<string, (c: DrillQuery) => Promise<Loaded>> = {
   'recruiter-recipients': recruiterRecipients,
   'recruiter-messages': recruiterMessages,
   'recruiter-emails-sent': recruiterEmailsSent,
+  ...outreachLoaders(DrillError),
 };
 
 export const DRILL_KINDS = Object.keys(LOADERS);
