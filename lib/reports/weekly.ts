@@ -1,6 +1,6 @@
 import { EmailJobStatus, MessageClassification, MessageDirection } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
-import { responseTimeMetrics, responseTimesByUser } from '@/lib/analytics/metrics';
+import { responseTimes, responseTimesByAssignee } from '@/lib/metrics/responseTimes';
 import { appBaseUrl } from '@/lib/app-url';
 import { escapeHtml } from '@/lib/templates/variables';
 import { systemEmailShell } from '@/lib/notify/system';
@@ -30,8 +30,11 @@ export interface WeeklyReport {
   thisWeek: WeekNumbers;
   lastWeek: WeekNumbers;
   documentsAwaitingSignature: number;
+  /** First response on the human-inbound definition (lib/metrics/responseTimes.ts): the median, P90 and the sample behind them. */
   frtMinutes: number | null;
-  artMinutes: number | null;
+  frtP90Minutes: number | null;
+  answered: number;
+  withHumanInbound: number;
   topCampaigns: { name: string; sent: number; opens: number; clicks: number; replies: number }[];
   responders: { name: string; responded: number; frtMinutes: number | null }[];
 }
@@ -95,8 +98,8 @@ export async function buildWeeklyReport(organizationId: string, now: Date = new 
     weekNumbers(organizationId, from, to),
     weekNumbers(organizationId, prevFrom, from),
     prisma.signingRequest.count({ where: { workspace: { organizationId }, status: { in: ['SENT', 'VIEWED'] } } }),
-    responseTimeMetrics({ organizationId }, 7, now),
-    responseTimesByUser(organizationId, 7, now),
+    responseTimes({ organizationId }, { from, to }),
+    responseTimesByAssignee({ organizationId }, { from, to }),
     prisma.campaign.findMany({
       where: { organizationId, emailJobs: { some: { sentAt: { gte: from, lt: to } } } },
       select: { id: true, name: true },
@@ -122,14 +125,16 @@ export async function buildWeeklyReport(organizationId: string, now: Date = new 
     thisWeek,
     lastWeek,
     documentsAwaitingSignature: awaiting,
-    frtMinutes: rt.frtMinutes,
-    artMinutes: rt.artMinutes,
+    frtMinutes: rt.medianMinutes,
+    frtP90Minutes: rt.p90Minutes,
+    answered: rt.answered,
+    withHumanInbound: rt.withHumanInbound,
     topCampaigns: topCampaigns.sort((a, b) => b.sent - a.sent).slice(0, 5),
     responders: byUser
-      .filter((u) => u.respondedConversations > 0)
-      .sort((a, b) => b.respondedConversations - a.respondedConversations)
+      .filter((u) => u.answered > 0)
+      .sort((a, b) => b.answered - a.answered)
       .slice(0, 8)
-      .map((u) => ({ name: u.userName ?? u.userEmail, responded: u.respondedConversations, frtMinutes: u.frtMinutes })),
+      .map((u) => ({ name: u.userName ?? u.userEmail, responded: u.answered, frtMinutes: u.medianMinutes })),
   };
 }
 
@@ -182,8 +187,8 @@ export function renderWeeklyReportEmail(r: WeeklyReport): { subject: string; htm
       metricRow('Awaiting signature now', String(r.documentsAwaitingSignature), ''),
   );
   const inbox = table(
-    metricRow('First response time (avg)', duration(r.frtMinutes), '') +
-      metricRow('Response time (avg)', duration(r.artMinutes), '') +
+    metricRow('First response time (median)', duration(r.frtMinutes), r.answered ? `P90 ${duration(r.frtP90Minutes)}` : '') +
+      metricRow('Answered', `${r.answered} of ${r.withHumanInbound}`, 'people who wrote in this week') +
       metricRow('Conversations resolved', String(t.conversationsResolved), delta(t.conversationsResolved, l.conversationsResolved)),
   );
   const top = r.topCampaigns.length
@@ -192,7 +197,7 @@ export function renderWeeklyReportEmail(r: WeeklyReport): { subject: string; htm
         .join('')}</table>`
     : '<p style="margin:0;color:#718096;font-size:13px">No campaigns sent this week.</p>';
   const people = r.responders.length
-    ? `<table style="border-collapse:collapse;font-size:13px;margin:4px 0"><tr style="color:#718096;text-align:left"><th style="padding:4px 12px 4px 0">Person</th><th style="padding:4px 12px 4px 0">Conversations answered</th><th style="padding:4px 0">First response</th></tr>${r.responders
+    ? `<table style="border-collapse:collapse;font-size:13px;margin:4px 0"><tr style="color:#718096;text-align:left"><th style="padding:4px 12px 4px 0">Person</th><th style="padding:4px 12px 4px 0">Conversations answered</th><th style="padding:4px 0">First response (median)</th></tr>${r.responders
         .map((p) => `<tr><td style="padding:4px 12px 4px 0">${escapeHtml(p.name)}</td><td style="padding:4px 12px 4px 0">${p.responded}</td><td style="padding:4px 0">${duration(p.frtMinutes)}</td></tr>`)
         .join('')}</table>`
     : '<p style="margin:0;color:#718096;font-size:13px">No replies were answered this week.</p>';
@@ -218,7 +223,7 @@ export function renderWeeklyReportSlack(r: WeeklyReport): string {
     ':bar_chart: *MailFlow weekly report*',
     `• Emails sent *${t.emailsSent}* (open ${pct(t.uniqueOpens, t.emailsSent)}, click ${pct(t.uniqueClicks, t.emailsSent)}), replies *${t.replies}*`,
     `• Documents sent *${t.documentsSent}*, signed *${t.documentsSigned}*, awaiting *${r.documentsAwaitingSignature}*`,
-    `• First response *${duration(r.frtMinutes)}*, resolved *${t.conversationsResolved}*`,
+    `• First response (median) *${duration(r.frtMinutes)}*, answered *${r.answered}/${r.withHumanInbound}*, resolved *${t.conversationsResolved}*`,
     `<${appBaseUrl()}/reports|Full report>`,
   ].join('\n');
 }

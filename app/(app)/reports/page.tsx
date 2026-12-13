@@ -5,6 +5,7 @@ import { DateInput } from '@/components/ui/DateInput';
 import { istYmd } from '@/lib/dates/istRange';
 import { LoadGate } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -28,15 +29,20 @@ interface ReportData {
   campaigns: {
     total: number;
     emailsSent: number;
+    delivered: number;
     openRate: number;
     clickRate: number;
     failureRate: number;
+    bounceRate: number;
+    channels: { channel: 'campaign' | 'quick-send' | 'recruiter'; label: string; unit: 'emails' | 'recruiters'; messages: number; sent: number; bounced: number }[];
   };
   inbox: {
     totalConversations: number;
     openCount: number;
+    awaitingCount: number;
     resolvedCount: number;
     resolutionRate: number;
+    withHumanReply: number;
   };
 }
 
@@ -361,9 +367,23 @@ export default function ReportsPage() {
             Array.from({ length: 3 }).map((_, i) => <SkeletonTile key={i} />)
           ) : data ? (
             <>
-              <KpiTile title="Emails Sent" value={data.campaigns.emailsSent.toLocaleString('en-IN')} drill={rd('emails-sent', 'Campaign emails sent')} subtitle={<Drill spec={rd('campaigns', 'Campaigns created')}>{`${data.campaigns.total} campaign${data.campaigns.total === 1 ? '' : 's'}`}</Drill>} />
-              <KpiTile title="Open Rate" value={`${data.campaigns.openRate}%`} drill={rd('opens', 'Email opens')} />
-              <KpiTile title="Click Rate" value={`${data.campaigns.clickRate}%`} drill={rd('clicks', 'Link clicks')} subtitle={data.campaigns.failureRate > 0 ? <Drill spec={rd('emails-failed', 'Failed emails')}>{`${data.campaigns.failureRate}% failure rate`}</Drill> : undefined} />
+              <KpiTile title="Emails Sent (all channels)" value={data.campaigns.emailsSent.toLocaleString('en-IN')} subtitle={<Drill spec={rd('campaigns', 'Campaigns created')}>{`${data.campaigns.total} campaign${data.campaigns.total === 1 ? '' : 's'} created`}</Drill>} />
+              {data.campaigns.channels.map((c) => {
+                const recruiter = c.channel === 'recruiter';
+                const spec = recruiter ? rd('recruiter-emails-sent', 'Recruiter Bulk Send: recruiters emailed') : rd('emails-sent', `${c.label}: emails sent`, { channel: c.channel === 'quick-send' ? 'QUICK_SEND' : 'CAMPAIGN' });
+                return (
+                  <KpiTile
+                    key={c.channel}
+                    title={recruiter ? 'Recruiter Bulk Send messages' : `${c.label} emails`}
+                    value={c.messages.toLocaleString('en-IN')}
+                    drill={c.sent > 0 ? spec : undefined}
+                    subtitle={recruiter ? `reaching ${c.sent.toLocaleString('en-IN')} recruiters (a Bcc message reaches many)` : c.bounced > 0 ? `${c.bounced.toLocaleString('en-IN')} bounced` : undefined}
+                  />
+                );
+              })}
+              <KpiTile title="Open Rate" value={`${data.campaigns.openRate}%`} drill={rd('emails-sent', 'Emails a person opened', { outcome: 'opened' })} subtitle="of delivered campaign and Quick Send emails" />
+              <KpiTile title="Click Rate" value={`${data.campaigns.clickRate}%`} drill={rd('emails-sent', 'Emails with a link clicked', { outcome: 'clicked' })} subtitle={data.campaigns.failureRate > 0 ? <Drill spec={rd('emails-failed', 'Failed emails')}>{`${data.campaigns.failureRate}% failure rate`}</Drill> : 'of delivered campaign and Quick Send emails'} />
+              <KpiTile title="Bounce Rate (all channels)" value={`${data.campaigns.bounceRate}%`} subtitle="bounced ÷ sent, each channel on its own sends: see Deliverability" />
             </>
           ) : null}
         </div>
@@ -381,12 +401,15 @@ export default function ReportsPage() {
           ) : data ? (
             <>
               <KpiTile title="Total Conversations" value={data.inbox.totalConversations} drill={rd('conversations', 'Conversations started')} />
-              <KpiTile title="Open" value={data.inbox.openCount} drill={rd('conversations', 'Open conversations', { view: 'open' })} />
-              <KpiTile title="Resolution Rate" value={`${data.inbox.resolutionRate}%`} drill={rd('conversations', 'Resolved conversations', { view: 'resolved' })} subtitle={`${data.inbox.resolvedCount} resolved`} />
+              <KpiTile title="Needs reply" value={data.inbox.openCount} drill={rd('conversations', 'Conversations that need a reply', { view: 'needs-reply' })} subtitle="open or in progress (the Inbox Open list)" />
+              <KpiTile title="Awaiting reply" value={data.inbox.awaitingCount} drill={rd('conversations', 'Conversations awaiting a reply', { view: 'awaiting-reply' })} subtitle="we wrote, they have not answered" />
+              <KpiTile title="Resolution Rate" value={`${data.inbox.resolutionRate}%`} drill={rd('conversations', 'Resolved conversations', { view: 'resolved' })} subtitle={`${data.inbox.resolvedCount} resolved · of conversations a person wrote in`} />
             </>
           ) : null}
         </div>
       </div>
+
+      <DefinitionChanges page="reports" />
     </div>
     </LoadGate>
   );

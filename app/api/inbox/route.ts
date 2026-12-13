@@ -3,7 +3,8 @@ import { prisma } from '@/lib/db/client';
 import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { resolveWorkspaceId } from '@/lib/permissions/workspace';
-import { ConversationStatus, MessageClassification, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import { AWAITING_REPLY_STATUSES, NEEDS_REPLY_STATUSES, RESOLVED_STATUSES, VISIBLE_CONVERSATION } from '@/lib/metrics/conversations';
 import { checkSlaBreach } from '@/lib/sla';
 import { ownersSharingWith, teamScope } from '@/lib/conversations/access';
 import { accountScope, replySyncHealth } from '@/lib/gmail/health';
@@ -43,15 +44,9 @@ export const GET = withErrorHandling(async (req) => {
         ? { OR: [{ workspaceId }, { assigneeId: session.userId }] }
         : { workspaceId };
   // A conversation that only holds delivery reports (a bounce that was stored as a thread before bounces were kept
-  // out of the inbox) is not a conversation: hidden, and left out of every count.
-  const REPORTS = [MessageClassification.BOUNCE, MessageClassification.DELIVERY_FAILURE];
-  const onlyReports: Prisma.ConversationWhereInput = {
-    AND: [
-      { messages: { some: { classification: { in: REPORTS } } } },
-      { messages: { none: { OR: [{ direction: 'OUTBOUND' }, { classification: { notIn: REPORTS } }] } } },
-    ],
-  };
-  const visible: Prisma.ConversationWhereInput = { NOT: onlyReports };
+  // out of the inbox) is not a conversation: hidden, and left out of every count. The rule, and what "open", "waiting" and
+  // "resolved" mean, live in lib/metrics/conversations.ts so the dashboard, Admin, Performance and this list agree.
+  const visible: Prisma.ConversationWhereInput = VISIBLE_CONVERSATION;
   const where: Prisma.ConversationWhereInput = {};
 
   switch (filter) {
@@ -62,13 +57,13 @@ export const GET = withErrorHandling(async (req) => {
       where.assigneeId = session.userId;
       break;
     case 'open':
-      where.status = { in: [ConversationStatus.OPEN, ConversationStatus.IN_PROGRESS] };
+      where.status = { in: NEEDS_REPLY_STATUSES };
       break;
     case 'waiting':
-      where.status = ConversationStatus.WAITING_FOR_STUDENT;
+      where.status = { in: AWAITING_REPLY_STATUSES };
       break;
     case 'resolved':
-      where.status = { in: [ConversationStatus.RESOLVED, ConversationStatus.CLOSED] };
+      where.status = { in: RESOLVED_STATUSES };
       break;
     case 'all':
     default:
@@ -112,8 +107,8 @@ export const GET = withErrorHandling(async (req) => {
     Promise.all([
       prisma.conversation.count({ where: { AND: [scopeWhere, visible, { unread: true }] } }),
       prisma.conversation.count({ where: { AND: [scopeWhere, visible, { assigneeId: session.userId, status: { notIn: ['RESOLVED', 'CLOSED'] } }] } }),
-      prisma.conversation.count({ where: { AND: [scopeWhere, visible, { status: { in: ['OPEN', 'IN_PROGRESS'] } }] } }),
-      prisma.conversation.count({ where: { AND: [scopeWhere, visible, { status: 'WAITING_FOR_STUDENT' }] } }),
+      prisma.conversation.count({ where: { AND: [scopeWhere, visible, { status: { in: NEEDS_REPLY_STATUSES } }] } }),
+      prisma.conversation.count({ where: { AND: [scopeWhere, visible, { status: { in: AWAITING_REPLY_STATUSES } }] } }),
     ]),
     // Active SLA rules for breach detection.
     prisma.slaRule.findMany({

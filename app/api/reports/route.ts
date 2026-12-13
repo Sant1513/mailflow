@@ -3,6 +3,9 @@ import { istDayEndExclusive, istDayStart } from '@/lib/dates/istRange';
 import { prisma } from '@/lib/db/client';
 import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
+import { conversationBuckets } from '@/lib/metrics/conversations';
+import { deliverabilityByChannel } from '@/lib/metrics/deliverability';
+import { campaignEngagement } from '@/lib/metrics/engagement';
 
 /** Returns the Monday (UTC) that starts the ISO week containing `date`. */
 function isoWeekStart(date: Date): Date {
@@ -38,7 +41,10 @@ export const GET = withErrorHandling(async (req) => {
   const from = url.searchParams.get('from') ? istDayStart(url.searchParams.get('from')!) : defaultFrom;
   const to = url.searchParams.get('to') ? new Date(istDayEndExclusive(url.searchParams.get('to')!).getTime() - 1) : now;
 
-  const [signingRequests, campaignCount, emailJobs, trackingEvents, conversations] = await Promise.all([
+  // Recruiter Bulk Send is part of the sending numbers for admins only (nobody else can open those sends).
+  const canSeeRecruiter = session.role === 'SUPER_ADMIN' || session.role === 'ADMIN';
+  const win = { from, to: new Date(to.getTime() + 1) }; // the To day counts in full
+  const [signingRequests, campaignCount, emailJobs, byChannel, engagement, buckets] = await Promise.all([
     prisma.signingRequest.findMany({
       where: {
         workspaceId,
@@ -63,17 +69,14 @@ export const GET = withErrorHandling(async (req) => {
       _count: { _all: true },
     }),
 
-    prisma.emailTrackingEvent.groupBy({
-      by: ['type'],
-      where: { automated: false, campaign: { workspaceId }, createdAt: { gte: from, lte: to } },
-      _count: { _all: true },
-    }),
+    // Every channel's sends in one place (Campaign, Quick Send, and Recruiter Bulk Send for admins), as the send ledger counts them (lib/metrics/deliverability.ts).
+    deliverabilityByChannel({ workspaceId }, win, { includeRecruiter: canSeeRecruiter }),
 
-    prisma.conversation.groupBy({
-      by: ['status'],
-      where: { workspaceId, createdAt: { gte: from, lte: to } },
-      _count: { _all: true },
-    }),
+    // Opened and clicked: one definition everywhere (lib/metrics/engagement.ts), per delivered email.
+    campaignEngagement({ workspaceId }, win),
+
+    // Conversations started in the period, in the Inbox's buckets (lib/metrics/conversations.ts).
+    conversationBuckets({ workspaceId }, { createdAt: { gte: from, lte: to } }),
   ]);
 
   // --- Signing metrics ---
@@ -122,21 +125,21 @@ export const GET = withErrorHandling(async (req) => {
   // --- Campaign metrics ---
   const countOf = <K extends string>(rows: { _count: { _all: number } }[], key: K, values: string[]) =>
     rows.filter((r) => values.includes((r as unknown as Record<K, string>)[key])).reduce((n, r) => n + r._count._all, 0);
-  const emailsSent = countOf(emailJobs, 'status', ['SENT']);
   const emailsFailed = countOf(emailJobs, 'status', ['FAILED']);
   const totalEmails = emailJobs.reduce((n, r) => n + r._count._all, 0);
-  const opens = countOf(trackingEvents, 'type', ['OPEN']);
-  const clicks = countOf(trackingEvents, 'type', ['CLICK']);
-  const openRate = emailsSent > 0 ? Math.round((opens / emailsSent) * 100) : 0;
-  const clickRate = emailsSent > 0 ? Math.round((clicks / emailsSent) * 100) : 0;
+  // Emails sent = Gmail messages across every channel; Open / Click rate = delivered campaign and Quick Send emails a person opened / clicked ÷ delivered.
+  const emailsSent = byChannel.total.messages;
+  const rate = (r: { rate: number | null }) => (r.rate === null ? 0 : Math.round(r.rate * 1000) / 10);
+  const openRate = rate(engagement.openRate);
+  const clickRate = rate(engagement.clickRate);
   const failureRate = totalEmails > 0 ? Math.round((emailsFailed / totalEmails) * 100) : 0;
 
   // --- Inbox metrics ---
-  const totalConversations = conversations.reduce((n, r) => n + r._count._all, 0);
-  const openCount = countOf(conversations, 'status', ['OPEN', 'IN_PROGRESS', 'WAITING_FOR_STUDENT']);
-  const resolvedCount = countOf(conversations, 'status', ['RESOLVED', 'CLOSED']);
-  const resolutionRate =
-    totalConversations > 0 ? Math.round((resolvedCount / totalConversations) * 100) : 0;
+  // Needs reply (the Inbox Open list), Awaiting reply and Resolved are separate; the resolution rate is among conversations a person wrote in.
+  const totalConversations = buckets.total;
+  const openCount = buckets.needsReply;
+  const resolvedCount = buckets.resolved;
+  const resolutionRate = buckets.withHumanReply > 0 ? Math.round((buckets.resolvedWithHumanReply / buckets.withHumanReply) * 100) : 0;
 
   return NextResponse.json({
     period: { from: from.toISOString(), to: to.toISOString() },
@@ -152,15 +155,21 @@ export const GET = withErrorHandling(async (req) => {
     campaigns: {
       total: campaignCount,
       emailsSent,
+      delivered: engagement.delivered,
       openRate,
       clickRate,
       failureRate,
+      bounceRate: rate(byChannel.total.bounceRate),
+      /** Each channel's messages and the people or addresses they reached (a Recruiter Bcc message reaches many). */
+      channels: byChannel.channels.map((c) => ({ channel: c.channel, label: c.label, unit: c.unit, messages: c.messages, sent: c.sent, bounced: c.bounced })),
     },
     inbox: {
       totalConversations,
       openCount,
+      awaitingCount: buckets.awaitingReply,
       resolvedCount,
       resolutionRate,
+      withHumanReply: buckets.withHumanReply,
     },
   });
 });

@@ -39,7 +39,7 @@ export interface LedgerFilter {
 const QUICK = [QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL];
 
 /** The ledger as a SQL CTE (organization + time window), then the filters. */
-function ledgerSql(f: LedgerFilter): Prisma.Sql {
+export function ledgerSql(f: LedgerFilter): Prisma.Sql {
   const conds: Prisma.Sql[] = [Prisma.sql`TRUE`];
   if (f.workspaceIds?.length) conds.push(Prisma.sql`l.ws = ANY(${f.workspaceIds}::text[])`);
   if (f.userIds?.length) conds.push(Prisma.sql`l.launched_by = ANY(${f.userIds}::text[])`);
@@ -207,14 +207,22 @@ async function openedEmails(f: LedgerFilter): Promise<OpenedEmail[]> {
   const L = ledgerSql(f);
   const tooFast = Prisma.raw(String(OPEN_TOO_FAST_MS / 1000));
   const [campaign, recruiters] = await Promise.all([
-    prisma.$queryRaw<any[]>`${L}
+    // The open rule of lib/metrics/engagement.ts: a hit by a person (not flagged automated) at least OPEN_TOO_FAST_MS after the send, on an email that was
+    // delivered (its address is not on the bounced list from the send onwards). Scanner hits in the first minute and bounced emails no longer count as opened (INS-03).
+    prisma.$queryRaw<any[]>`${L}, bounced_addr AS (
+        SELECT lower(btrim(sp."email")) AS email, MIN(sp."createdAt") AS at
+        FROM "EmailSuppression" sp JOIN "Workspace" w ON w."id" = sp."workspaceId"
+        WHERE sp."reason" = 'BOUNCED' AND w."organizationId" = ${f.organizationId} GROUP BY 1
+      )
       SELECT f.source, lower(btrim(f.to_email)) AS email, f.ref_id, f.ref_name, f.subject, f.account_id, f.at AS sent_at, o.hits, o.first_at, o.last_at
       FROM f
+      LEFT JOIN bounced_addr b ON b.email = lower(btrim(f.to_email))
       JOIN LATERAL (
         SELECT COUNT(*) AS hits, MIN(e."createdAt") AS first_at, MAX(e."createdAt") AS last_at
         FROM "EmailTrackingEvent" e WHERE e."emailJobId" = f.item_id AND e."type" = 'OPEN' AND e."automated" = false
+          AND e."createdAt" >= f.at + make_interval(secs => ${tooFast})
       ) o ON o.hits > 0
-      WHERE f.source IN ('CAMPAIGN', 'QUICK_SEND') AND f.sent = 1 AND f.to_email IS NOT NULL`,
+      WHERE f.source IN ('CAMPAIGN', 'QUICK_SEND') AND f.sent = 1 AND f.to_email IS NOT NULL AND (b.at IS NULL OR b.at < f.at)`,
     prisma.$queryRaw<any[]>`
       SELECT r."groupId" AS group_id, lower(btrim(r."email")) AS email, r."name" AS name, r."openCount"::int AS hits,
              COALESCE(r."openedAt", g."lastOpenedAt") AS first_at, COALESCE(g."lastOpenedAt", r."openedAt") AS last_at

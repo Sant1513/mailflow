@@ -154,9 +154,13 @@ describe('the chain', () => {
       { email: 'c@c.com', name: null, data: null, status: 'SENT', groupId: 'g2', sentAt: t('2026-11-01'), repliedAt: null, openCount: 0, blast: { mode: 'BCC' } },
       { email: 'c@c.com', name: null, data: null, status: 'BOUNCED', groupId: 'g3', sentAt: t('2026-11-05'), repliedAt: null, openCount: 0, blast: { mode: 'INDIVIDUAL' } },
       { email: 'd@c.com', name: null, data: null, status: 'SKIPPED', groupId: null, sentAt: null, repliedAt: null, openCount: 0, blast: { mode: 'BCC' } },
+      { email: 'e@c.com', name: null, data: null, status: 'BOUNCED', groupId: 'g4', sentAt: t('2026-11-01'), repliedAt: null, openCount: 0, blast: { mode: 'BCC' } },
     ]);
     const list = await fu.chainCandidates('root');
-    expect(list.map((c) => c.email)).toEqual(['a@c.com', 'b@c.com', 'c@c.com']); // d was never sent anything
+    // d was never sent anything; e only ever bounced but is still a recruiter of the chain, so the panel counts it as bounced (REC-08)
+    expect(list.map((c) => c.email)).toEqual(['a@c.com', 'b@c.com', 'c@c.com', 'e@c.com']);
+    expect(list[3]).toMatchObject({ bounced: true, sourceGroupId: null });
+    expect(fu.segmentCounts(list)).toMatchObject({ bounced: 2, total: 4 }); // c and e
     expect(list[0]).toMatchObject({ sourceGroupId: 'g9', opened: true, replied: false, data: { Company: 'Acme' } });
     expect(list[1]).toMatchObject({ replied: true, opened: null });
     expect(list[2]).toMatchObject({ bounced: true });

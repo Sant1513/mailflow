@@ -12,9 +12,7 @@ import {
   dailySeries,
   jobScope,
   parseDays,
-  periodCounts,
   recruiterSentByDay,
-  responseTimeMetrics,
   totals,
   trackingStats,
   type Scope,
@@ -26,6 +24,11 @@ import { BarTrend, Donut, Greeting, HeroCard, QuickAction, StatCard, type TrendD
 import { Reveal, Stagger, StaggerItem } from '@/components/motion/Motion';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { plural, windowStart } from '@/lib/analytics/series';
+import { campaignFunnel } from '@/lib/metrics/funnel';
+import { repliesByChannel } from '@/lib/metrics/replies';
+import { formatMinutes, responseTimes } from '@/lib/metrics/responseTimes';
+import { pct } from '@/lib/metrics/types';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,18 +43,10 @@ const STATUS_BADGE: Record<string, string> = {
   CANCELLED: 'badge-neutral',
 };
 
-function fmtDuration(minutes: number | null): string {
-  if (minutes === null) return '—';
-  if (minutes < 60) return `${minutes}m`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (h < 24) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-  const d = Math.floor(h / 24);
-  const rh = h % 24;
-  return rh > 0 ? `${d}d ${rh}h` : `${d}d`;
-}
-
 const n = (v: number) => v.toLocaleString('en-IN');
+
+// The delivery funnel's slices, worst to best.
+const FUNNEL_COLOR = { bounced: 'hsl(var(--destructive))', replied: 'hsl(var(--accent-to))', opened: 'hsl(var(--success))', delivered: 'hsl(var(--info))' } as const;
 
 // The sending chart's colours: campaigns and Quick Send in the brand pink, Recruiter Bulk blue, follow-ups green.
 const CAMPAIGN_COLOR = 'hsl(var(--primary) / 0.5)';
@@ -109,9 +104,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
 
   // Admins also see the Recruiter Bulk Send emails and follow-ups on the sending chart (nobody else can open those sends).
   const canSeeRecruiter = session.role === 'SUPER_ADMIN' || session.role === 'ADMIN';
-  const [t, prev, series, batches, conversations, activity, approvals, rt, campaigns, tracking, recruiter] = await Promise.all([
+  const [t, replyNow, replyBefore, funnel, prevSent, series, batches, conversations, activity, approvals, rt, campaigns, tracking, recruiter] = await Promise.all([
     totals(scope, new Date(), since),
-    periodCounts(scope, before, since),
+    // Replies and the reply rate: one cohort per channel (lib/metrics/replies.ts), this period and the one before it.
+    repliesByChannel(scope, { from: since }, { includeRecruiter: canSeeRecruiter }),
+    repliesByChannel(scope, { from: before, to: since }),
+    campaignFunnel(scope, { from: since }),
+    prisma.emailJob.count({ where: { ...jobScope(scope), status: 'SENT', sentAt: { gte: before, lt: since } } }),
     dailySeries(scope, days),
     prisma.batch.findMany({
       where: jobScope(scope),
@@ -132,7 +131,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
       select: { id: true, action: true, targetType: true, createdAt: true, actor: { select: { name: true } } },
     }),
     approvalStats(scope, days),
-    responseTimeMetrics(scope, days),
+    // First response and answer rate on the human-inbound definition (lib/metrics/responseTimes.ts).
+    responseTimes(scope, { from: since }),
     campaignPerformance(scope, 8),
     trackingStats(scope, since),
     canSeeRecruiter
@@ -149,10 +149,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
   const recruiterDetail: TrendDetail | undefined = recruiter?.sendsDetail ? { counts: recruiter.sendsDetail, people: ['recruiter', 'recruiters'], refs: ['send', 'sends'] } : undefined;
   const followUpDetail: TrendDetail | undefined = recruiter?.followUpsDetail ? { counts: recruiter.followUpsDetail, people: ['recruiter', 'recruiters'], refs: ['follow-up', 'follow-ups'] } : undefined;
 
-  const replyRate = t.emailsSent > 0 ? Math.round((t.replies / t.emailsSent) * 100) : null;
-  const prevReplyRate = prev.emailsSent > 0 ? Math.round((prev.replies / prev.emailsSent) * 100) : null;
-  const resolutionRate =
-    t.openConversations + t.resolvedConversations > 0 ? Math.round((t.resolvedConversations / (t.openConversations + t.resolvedConversations)) * 100) : null;
+  const prev = { emailsSent: prevSent, replies: replyBefore.received.campaign };
+  const replies = replyNow.received.campaign;
+  const replyRate = replyNow.campaign.replyRate.rate;
+  const prevReplyRate = replyBefore.campaign.replyRate.rate;
+  const resolutionRate = t.resolutionRate !== null ? Math.round(t.resolutionRate * 100) : null;
   const firstName = session.viewingAs ? session.viewingAs.ownerName : session.name.split(' ')[0] ?? session.name;
   const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
   const todo = [t.unread ? `${n(t.unread)} unread repl${t.unread === 1 ? 'y' : 'ies'}` : null, t.followUpsDue ? `${n(t.followUpsDue)} follow-up${t.followUpsDue === 1 ? '' : 's'} due` : null].filter(Boolean);
@@ -193,8 +194,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
             valueDrill={drill('emails-sent', 'Campaign & Quick Send emails sent')}
             pct={changePct(t.emailsSent, prev.emailsSent)}
             rows={[
-              { label: 'Replies', value: n(t.replies), drill: drill('replies', 'Replies received', {}, true, '/inbox') },
-              { label: 'Reply rate', value: replyRate !== null ? `${replyRate}%` : '—', drill: drill('replies', 'Replies behind the reply rate') },
+              { label: 'Replies', value: n(replies), drill: drill('replies', 'Replies received', { channel: 'campaign' }, true, '/inbox') },
+              { label: 'Reply rate', value: pct(replyRate), drill: drill('emails-sent', 'Emails that got a reply', { outcome: 'replied' }) },
             ]}
             actions={[
               { href: '/quick-send', label: 'Quick Send', icon: 'zap' },
@@ -203,29 +204,33 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
           />
         </StaggerItem>
         <StaggerItem className="grid grid-cols-2 gap-4 lg:col-span-4" lift={false}>
-          <StatCard icon="reply" label="Replies received" value={n(t.replies)} pct={changePct(t.replies, prev.replies)} note="vs the period before" href="/inbox" drill={drill('replies', 'Replies received')} />
-          <StatCard icon="percent" label="Reply rate" value={replyRate !== null ? `${replyRate}%` : '—'} pct={replyRate !== null && prevReplyRate !== null ? replyRate - prevReplyRate : undefined} note="replies per campaign / Quick Send email (Recruiter Bulk Send is under Recruiter Bulk Send and Organization)" drill={drill('replies', 'Replies behind the reply rate')} />
-          <StatCard icon="eye" label="Unique opens" value={n(tracking.uniqueOpens)} note={tracking.openRate !== null ? `${tracking.openRate}% open rate` : 'no tracked sends yet'} drill={drill('unique-opens', 'People who opened')} />
-          <StatCard icon="click" label="Unique clicks" value={n(tracking.uniqueClicks)} note={tracking.clickRate !== null ? `${tracking.clickRate}% click rate` : 'no tracked links yet'} drill={drill('unique-clicks', 'People who clicked')} />
+          <StatCard icon="reply" label="Replies received" value={n(replies)} pct={changePct(replies, prev.replies)} note={canSeeRecruiter ? `campaign & Quick Send · Recruiter Bulk: ${n(replyNow.received.recruiter)}` : 'campaign & Quick Send, vs the period before'} href="/inbox" drill={drill('replies', 'Replies received', { channel: 'campaign' })} />
+          <StatCard icon="percent" label="Reply rate" value={pct(replyRate)} pct={replyRate !== null && prevReplyRate !== null ? Math.round((replyRate - prevReplyRate) * 1000) / 10 : undefined} note={`${n(replyNow.campaign.replied)} of ${n(replyNow.campaign.delivered)} delivered emails got a reply`} drill={drill('emails-sent', 'Emails that got a reply', { outcome: 'replied' })} />
+          <StatCard icon="eye" label="Emails opened" value={n(tracking.uniqueOpens)} note={tracking.openRate !== null ? `${tracking.openRate}% of delivered` : 'no delivered emails yet'} drill={drill('emails-sent', 'Emails a person opened', { outcome: 'opened' })} />
+          <StatCard icon="click" label="Emails clicked" value={n(tracking.uniqueClicks)} note={tracking.clickRate !== null ? `${tracking.clickRate}% of delivered` : 'no delivered emails yet'} drill={drill('emails-sent', 'Emails with a link clicked', { outcome: 'clicked' })} />
         </StaggerItem>
         <StaggerItem className="lg:col-span-4">
           <div className="panel h-full p-5">
             <div className="mb-3 flex items-baseline justify-between gap-2">
               <div>
-                <div className="font-heading text-sm font-semibold text-foreground">Email outcomes</div>
-                <div className="text-xs text-faint">Last {days} days, plus what&apos;s queued now</div>
+                <div className="font-heading text-sm font-semibold text-foreground">Delivery funnel</div>
+                <div className="text-xs text-faint">Where the {n(funnel.sent)} emails sent in the last {days} days ended up</div>
               </div>
               <Link href="/batches" className="text-xs text-faint hover:text-foreground">Batches</Link>
             </div>
             <Donut
-              centerLabel="emails"
-              slices={[
-                { label: 'Sent', value: t.emailsSent, color: 'hsl(var(--success))', drill: drill('emails-sent', 'Emails sent') },
-                { label: 'Failed', value: t.emailsFailed, color: 'hsl(var(--destructive))', drill: drill('emails-failed', 'Failed emails') },
-                { label: 'Queued', value: t.emailsPending, color: 'hsl(var(--info))', drill: drill('emails-pending', 'Queued emails', {}, false) },
-                { label: 'Replied', value: t.replies, color: 'hsl(var(--accent-to))', drill: drill('replies', 'Replies received') },
-              ]}
+              centerLabel="emails sent"
+              slices={funnel.slices.map((sl) => ({
+                label: sl.label,
+                value: sl.value,
+                color: FUNNEL_COLOR[sl.key],
+                drill: drill('emails-sent', `${sl.label} · emails`, { outcome: sl.outcome }),
+              }))}
             />
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-subtle pt-3 text-xs text-muted-foreground">
+              <span>Not sent: <Drill spec={drill('emails-failed', 'Failed emails')}>{n(t.emailsFailed)}</Drill> failed</span>
+              <span><Drill spec={drill('emails-pending', 'Queued emails', {}, false)}>{n(t.emailsPending)}</Drill> queued now</span>
+            </div>
           </div>
         </StaggerItem>
       </Stagger>
@@ -292,16 +297,20 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
         <StaggerItem><StatCard icon="alert" label="Failed emails" value={n(t.emailsFailed)} tone={t.emailsFailed > 0 ? 'warn' : undefined} note={`last ${days} days`} href="/batches" drill={drill('emails-failed', 'Failed emails')} /></StaggerItem>
         <StaggerItem><StatCard icon="hourglass" label="Pending sends" value={n(t.emailsPending)} note="queued or sending" drill={drill('emails-pending', 'Pending sends', {}, false)} /></StaggerItem>
         <StaggerItem><StatCard icon="inbox" label="Unread" value={n(t.unread)} tone={t.unread > 0 ? 'warn' : undefined} note="conversations" href="/inbox?filter=unread" drill={drill('conversations', 'Unread conversations', { view: 'unread' }, false)} /></StaggerItem>
-        <StaggerItem><StatCard icon="mail" label="Open conversations" value={n(t.openConversations)} note="open or waiting" href="/inbox" drill={drill('conversations', 'Open conversations', { view: 'open' }, false)} /></StaggerItem>
-        <StaggerItem><StatCard icon="check" label="Resolution rate" value={resolutionRate !== null ? `${resolutionRate}%` : '—'} tone="good" note="resolved of all" drill={drill('conversations', 'Resolved conversations', { view: 'resolved' }, false)} /></StaggerItem>
+        <StaggerItem><StatCard icon="mail" label="Needs reply" value={n(t.openConversations)} tone={t.openConversations > 0 ? 'warn' : undefined} note="open or in progress (the Inbox Open list)" href="/inbox" drill={drill('conversations', 'Conversations that need a reply', { view: 'needs-reply' }, false)} /></StaggerItem>
+        <StaggerItem><StatCard icon="hourglass" label="Awaiting reply" value={n(t.awaitingConversations)} note="we wrote, they have not answered" href="/inbox?filter=waiting" drill={drill('conversations', 'Conversations awaiting a reply', { view: 'awaiting-reply' }, false)} /></StaggerItem>
+        <StaggerItem><StatCard icon="check" label="Resolution rate" value={resolutionRate !== null ? `${resolutionRate}%` : '—'} tone="good" note="of conversations a person wrote in" drill={drill('conversations', 'Resolved conversations', { view: 'resolved' }, false)} /></StaggerItem>
         <StaggerItem><StatCard icon="bell" label="Follow-ups due" value={n(t.followUpsDue)} tone={t.followUpsDue > 0 ? 'warn' : undefined} note="due now" drill={drill('follow-ups', 'Follow-ups due', {}, false)} /></StaggerItem>
-        <StaggerItem><StatCard icon="timer" label="First response" value={fmtDuration(rt.frtMinutes)} note="avg time to first reply" drill={drill('conversations', 'Conversations behind the first-response time', { view: 'responded' })} /></StaggerItem>
-        <StaggerItem><StatCard icon="clock" label="Avg response" value={fmtDuration(rt.artMinutes)} note="avg across all replies" drill={drill('conversations', 'Conversations behind the response time', { view: 'responded' })} /></StaggerItem>
-        <StaggerItem><StatCard icon="reply" label="Conversations replied" value={`${rt.respondedConversations}/${rt.totalConversations}`} note={rt.replyRate !== null ? `${rt.replyRate}% responded` : 'no data'} drill={drill('conversations', 'Conversations replied', { view: 'responded' })} /></StaggerItem>
-        <StaggerItem><StatCard icon="eye" label="Open rate" value={tracking.openRate !== null ? `${tracking.openRate}%` : '—'} note="of tracked emails" drill={drill('unique-opens', 'People who opened')} /></StaggerItem>
-        <StaggerItem><StatCard icon="click" label="Click rate" value={tracking.clickRate !== null ? `${tracking.clickRate}%` : '—'} note="of tracked emails" drill={drill('unique-clicks', 'People who clicked')} /></StaggerItem>
-        <StaggerItem><StatCard icon="unsub" label="Unsubscribes" value={n(tracking.unsubscribes)} tone={tracking.unsubscribes > 0 ? 'warn' : undefined} note={`last ${days} days`} href="/suppressions" drill={drill('suppressions', 'Unsubscribes and blocked addresses')} /></StaggerItem>
+        <StaggerItem><StatCard icon="timer" label="First response (median)" value={formatMinutes(rt.medianMinutes)} note={rt.answered ? `P90 ${formatMinutes(rt.p90Minutes)} · ${n(rt.answered)} answered` : 'nobody answered yet'} drill={drill('conversations', 'Conversations we answered', { view: 'responded' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="reply" label="Answer rate" value={pct(rt.answerRate.rate, 0)} note={`we answered ${n(rt.answered)} of ${n(rt.withHumanInbound)} people who wrote`} drill={drill('conversations', 'Conversations nobody has answered', { view: 'unanswered' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="inbox" label="People who wrote back" value={n(rt.withHumanInbound)} note="conversations with a real reply" drill={drill('conversations', 'Conversations a person wrote in', { view: 'with-inbound' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="eye" label="Open rate" value={tracking.openRate !== null ? `${tracking.openRate}%` : '—'} note="of delivered emails" drill={drill('emails-sent', 'Emails a person opened', { outcome: 'opened' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="click" label="Click rate" value={tracking.clickRate !== null ? `${tracking.clickRate}%` : '—'} note="of delivered emails" drill={drill('emails-sent', 'Emails with a link clicked', { outcome: 'clicked' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="unsub" label="Unsubscribes" value={n(tracking.unsubscribes)} tone={tracking.unsubscribes > 0 ? 'warn' : undefined} note={`people who opted out, last ${days} days`} href="/suppressions" drill={drill('suppressions', 'People who unsubscribed', { view: 'unsubscribed' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="alert" label="Bounced addresses blocked" value={n(tracking.bouncedBlocked)} note={`last ${days} days`} href="/suppressions" drill={drill('suppressions', 'Bounced addresses blocked', { view: 'bounced-blocked' })} /></StaggerItem>
       </Stagger>
+
+      <DefinitionChanges page="dashboard" />
 
       {/* Approvals */}
       <Reveal>
@@ -329,14 +338,15 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
               <Link href="/campaigns" className="text-xs text-faint hover:text-foreground">View all</Link>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-sm">
+              <table className="w-full min-w-[720px] text-sm">
                 <thead className="text-left text-[11px] uppercase tracking-wide text-faint">
                   <tr className="border-y border-border-subtle">
                     <th className="px-5 py-2 font-medium">Campaign</th>
                     <th className="px-4 py-2 font-medium">Status</th>
                     <th className="px-4 py-2 text-right font-medium">Sent</th>
-                    <th className="px-4 py-2 text-right font-medium">Opens</th>
-                    <th className="px-4 py-2 text-right font-medium">Clicks</th>
+                    <th className="px-4 py-2 text-right font-medium" title="Delivered emails a person opened, once per email">Opened</th>
+                    <th className="px-4 py-2 text-right font-medium" title="Delivered emails a person clicked a link in, once per email">Clicked</th>
+                    <th className="px-4 py-2 text-right font-medium" title="Delivered emails with a reply in their thread">Replied</th>
                     <th className="px-4 py-2 text-right font-medium">Failed</th>
                     <th className="px-5 py-2 text-right font-medium">Failure %</th>
                   </tr>
@@ -351,10 +361,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
                       <td className="px-4 py-2.5"><span className={`badge rounded-full ${STATUS_BADGE[c.status] ?? 'badge-neutral'}`}>{c.status.replace(/_/g, ' ').toLowerCase()}</span></td>
                       <td className="px-4 py-2.5 text-right">{c.sent > 0 ? <Drill spec={drill('emails-sent', `${c.name} · emails sent`, { campaignId: c.id }, false, `/campaigns/${c.id}`)}>{n(c.sent)}</Drill> : n(c.sent)}</td>
                       <td className="px-4 py-2.5 text-right text-muted-foreground">
-                        {c.opens > 0 ? <span title={`${c.openRate ?? 0}% open rate`}><Drill spec={drill('opens', `${c.name} · opens`, { campaignId: c.id }, false, `/campaigns/${c.id}`)}>{n(c.opens)}</Drill>{c.openRate !== null && <span className="ml-1 text-xs text-faint">{c.openRate}%</span>}</span> : '—'}
+                        {c.opens > 0 ? <span title={`${c.openRate ?? 0}% of ${n(c.delivered)} delivered · ${n(c.totalOpens)} total opens including repeats`}><Drill spec={drill('emails-sent', `${c.name} · emails opened`, { campaignId: c.id, outcome: 'opened' }, false, `/campaigns/${c.id}`)}>{n(c.opens)}</Drill>{c.openRate !== null && <>{' '}<span className="ml-1 text-xs text-faint">{c.openRate}%</span></>}</span> : '—'}
                       </td>
                       <td className="px-4 py-2.5 text-right text-muted-foreground">
-                        {c.clicks > 0 ? <span title={`${c.clickRate ?? 0}% click rate`}><Drill spec={drill('clicks', `${c.name} · link clicks`, { campaignId: c.id }, false, `/campaigns/${c.id}`)}>{n(c.clicks)}</Drill>{c.clickRate !== null && <span className="ml-1 text-xs text-faint">{c.clickRate}%</span>}</span> : '—'}
+                        {c.clicks > 0 ? <span title={`${c.clickRate ?? 0}% of ${n(c.delivered)} delivered`}><Drill spec={drill('emails-sent', `${c.name} · emails with a link clicked`, { campaignId: c.id, outcome: 'clicked' }, false, `/campaigns/${c.id}`)}>{n(c.clicks)}</Drill>{c.clickRate !== null && <>{' '}<span className="ml-1 text-xs text-faint">{c.clickRate}%</span></>}</span> : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right text-muted-foreground">
+                        {c.replied > 0 ? <span title={`${c.replyRate ?? 0}% of ${n(c.delivered)} delivered`}><Drill spec={drill('emails-sent', `${c.name} · emails that got a reply`, { campaignId: c.id, outcome: 'replied' }, false, `/campaigns/${c.id}`)}>{n(c.replied)}</Drill>{c.replyRate !== null && <>{' '}<span className="ml-1 text-xs text-faint">{c.replyRate}%</span></>}</span> : '—'}
                       </td>
                       <td className={`px-4 py-2.5 text-right ${c.failed > 0 ? 'text-warning' : ''}`}>{c.failed > 0 ? <Drill spec={drill('emails-failed', `${c.name} · failed emails`, { campaignId: c.id }, false, `/campaigns/${c.id}`)}>{c.failed}</Drill> : c.failed}</td>
                       <td className={`px-5 py-2.5 text-right ${c.failurePct !== null && c.failurePct > 5 ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>{c.failurePct !== null && c.failed > 0 ? <Drill spec={drill('emails-failed', `${c.name} · failed emails`, { campaignId: c.id }, false, `/campaigns/${c.id}`)}>{c.failurePct}%</Drill> : c.failurePct !== null ? `${c.failurePct}%` : '—'}</td>

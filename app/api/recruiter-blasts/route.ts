@@ -10,6 +10,7 @@ import { nudgeStuckSends } from '@/lib/recruiterSend/worker';
 import { getRecruiterRepeatDays } from '@/lib/settings/org';
 import { DEFAULT_GAP } from '@/lib/recruiterSend/core';
 import { blastsOpenTotals } from '@/lib/recruiterSend/openStats';
+import { recruiterCountsByBlast, type RecruiterCounts } from '@/lib/metrics/recruiter';
 
 /** Mail → Recruiter Bulk Send: the list of sends (GET) and a new draft (POST). Admins only. */
 export const dynamic = 'force-dynamic';
@@ -32,13 +33,15 @@ export const GET = withErrorHandling(async (req) => {
   const ids = blasts.map((b) => b.id);
   // Opens are tracked per recruiter only in individual-copy sends; a BCC group has one message for many people, so there is nothing to count.
   // Counted by lib/recruiterSend/opens.ts like everywhere else: bounced and scanner hits are not opens.
-  const [recipientCounts, groupStats, openTotals] = ids.length
+  const [recipientCounts, groupStats, openTotals, vocabulary] = ids.length
     ? await Promise.all([
         prisma.recruiterBlastRecipient.groupBy({ by: ['blastId', 'status'], where: { blastId: { in: ids } }, _count: { _all: true } }),
-        prisma.recruiterBlastGroup.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, status: 'SENT' }, _count: { _all: true } }),
+        prisma.recruiterBlastGroup.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, status: 'SENT', recipientCount: { gt: 0 } }, _count: { _all: true } }),
         blastsOpenTotals(blasts),
+        // Accepted / Delivered so far / Bounced / Skipped and thread-based replies: one definition for every Recruiter screen (lib/metrics/recruiter.ts).
+        recruiterCountsByBlast(ids),
       ])
-    : [[], [], new Map<string, { opens: number; openedRecruiters: number }>()];
+    : [[], [], new Map<string, { opens: number; openedRecruiters: number }>(), new Map<string, RecruiterCounts>()];
   return NextResponse.json({
     ...pageInfo(total, paging),
     blasts: blasts.map((b) => {
@@ -50,6 +53,14 @@ export const GET = withErrorHandling(async (req) => {
         sent: counts.SENT ?? 0,
         skipped: (counts.SKIPPED ?? 0) + (counts.FAILED ?? 0),
         messagesSent: g?._count._all ?? 0,
+        // The vocabulary: accepted = delivered so far + bounced; replies found by Gmail thread, credited to the round before the reply.
+        accepted: vocabulary.get(b.id)?.accepted ?? 0,
+        delivered: vocabulary.get(b.id)?.delivered ?? 0,
+        bounced: vocabulary.get(b.id)?.bounced ?? 0,
+        failed: vocabulary.get(b.id)?.failed ?? 0,
+        waiting: vocabulary.get(b.id)?.waiting ?? 0,
+        replied: vocabulary.get(b.id)?.replied ?? 0,
+        repliedFromOtherAddress: vocabulary.get(b.id)?.repliedFromOtherAddress ?? 0,
         opens: openTotals.get(b.id)?.opens ?? 0,
         openedRecruiters: b.mode === 'INDIVIDUAL' ? openTotals.get(b.id)?.openedRecruiters ?? 0 : null,
       };

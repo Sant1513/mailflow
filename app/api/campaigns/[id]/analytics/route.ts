@@ -3,6 +3,8 @@ import { prisma } from '@/lib/db/client';
 import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { EmailJobStatus, Prisma } from '@prisma/client';
+import { OPEN_TOO_FAST_MS } from '@/lib/email/botDetect';
+import { campaignEngagementByCampaign, campaignOpenHits, engagementCohortSql, repliedConversationIds } from '@/lib/metrics/engagement';
 import {
   SORTS, parseSort, sortInMemory, summariseOpeners, summariseClickers, topLinks, hourBuckets, median, countBy, deviceOf, mailClientOf, speedBands,
   type AnalyticsTab,
@@ -39,14 +41,32 @@ export const GET = withErrorHandling(async (req, { params }) => {
   if (!campaign) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   // ── Aggregate stats ───────────────────────────────────────────────────────
-  const [jobGroups, bouncedCount, openEvents, clickEvents, sentJobs, failedJobs] = await Promise.all([
+  // The numbers come from the metric dictionary (lib/metrics/engagement.ts): one cohort of SENT emails, bounced = the address is on the bounced list,
+  // delivered = sent minus bounced, opened / clicked / replied = a person did it on a delivered email, each email counted once.
+  const [jobGroups, cohortRows, rawOpenEvents, rawClickEvents, sentJobs, failedJobs, engagementMap, hitsMap] = await Promise.all([
     prisma.emailJob.groupBy({ by: ['status'], where: { campaignId: id }, _count: { _all: true } }),
-    prisma.emailSuppression.count({ where: { campaignId: id, source: 'BOUNCE' } }),
+    prisma.$queryRaw<{ email: string; opened: boolean; clicked: boolean; delivered: boolean }[]>`${engagementCohortSql(null, {}, { campaignId: id })} SELECT g.email, g.opened, g.clicked, g.delivered FROM g`,
     prisma.emailTrackingEvent.findMany({ where: { automated: false, campaignId: id, type: 'OPEN' }, select: { email: true, createdAt: true, userAgent: true } }),
     prisma.emailTrackingEvent.findMany({ where: { automated: false, campaignId: id, type: 'CLICK' }, select: { email: true, createdAt: true, url: true, userAgent: true } }),
     prisma.emailJob.findMany({ where: { campaignId: id, status: EmailJobStatus.SENT }, select: { toEmail: true, sentAt: true } }),
     prisma.emailJob.findMany({ where: { campaignId: id, status: EmailJobStatus.FAILED }, select: { lastAttemptAt: true } }),
+    campaignEngagementByCampaign([id]),
+    campaignOpenHits([id]),
   ]);
+  const eng = engagementMap.get(id)!;
+  const bouncedCount = eng.bounced;
+  // The people lists and insights below use only the people the numbers counted: a hit in the first minute (a link scanner) or on a bounced email is left out.
+  const lower = (s: string) => s.toLowerCase();
+  const openedEmails = new Set(cohortRows.filter((r) => r.opened).map((r) => lower(r.email)));
+  const clickedEmails = new Set(cohortRows.filter((r) => r.clicked).map((r) => lower(r.email)));
+  const sentAtOf = new Map<string, Date>();
+  for (const j of sentJobs) if (j.sentAt) sentAtOf.set(lower(j.toEmail), j.sentAt);
+  const slowEnough = (e: { email: string; createdAt: Date }) => {
+    const at = sentAtOf.get(lower(e.email));
+    return !at || e.createdAt.getTime() - at.getTime() >= OPEN_TOO_FAST_MS;
+  };
+  const openEvents = rawOpenEvents.filter((e) => openedEmails.has(lower(e.email)) && slowEnough(e));
+  const clickEvents = rawClickEvents.filter((e) => clickedEmails.has(lower(e.email)));
 
   const countJob = (status: EmailJobStatus) => jobGroups.find((g) => g.status === status)?._count._all ?? 0;
   const audience = jobGroups.reduce((s, g) => s + g._count._all, 0);
@@ -54,25 +74,22 @@ export const GET = withErrorHandling(async (req, { params }) => {
   const failed = countJob(EmailJobStatus.FAILED);
   const skipped = countJob(EmailJobStatus.SKIPPED);
 
-  // Replies via thread linkage
-  const threadJobs = await prisma.emailJob.findMany({
-    where: { campaignId: id, gmailThreadId: { not: null } },
-    select: { gmailThreadId: true },
-    distinct: ['gmailThreadId'],
-  });
-  const threadIds = threadJobs.map((j) => j.gmailThreadId!).filter(Boolean);
-  const repliedCount = threadIds.length ? await prisma.conversation.count({ where: { gmailThreadId: { in: threadIds } } }) : 0;
+  // Replies: a person wrote back (not a bounce or an out-of-office) in the email's own thread and mailbox. The old count was every conversation
+  // on those threads, which includes our own sent copy, so a campaign could show 100% replied.
+  const repliedIds = await repliedConversationIds(id);
+  const repliedCount = eng.replied;
 
-  const sentAtByEmail = new Map<string, Date>();
-  for (const j of sentJobs) if (j.sentAt) sentAtByEmail.set(j.toEmail.toLowerCase(), j.sentAt);
+  const sentAtByEmail = sentAtOf;
 
   const openers = summariseOpeners(openEvents, sentAtByEmail, clickEvents);
   const clickers = summariseClickers(clickEvents);
-  const uniqueOpeners = openers.length;
-  const uniqueClickers = clickers.length;
-  const rate = (n: number, of: number) => (of > 0 ? Math.round((n / of) * 100) : 0);
+  const uniqueOpeners = eng.opened;
+  const uniqueClickers = eng.clicked;
+  // Open, click and reply rates are of DELIVERED emails, the bounce rate of sent; one decimal, never above 100% (each is a subset of its own base).
+  const rate = (n: number, of: number) => (of > 0 ? Math.min(100, Math.round((n / of) * 1000) / 10) : 0);
   const secs = openers.map((o) => o.secondsToFirstOpen).filter((s): s is number => s !== null);
-  const delivered = Math.max(0, sent - bouncedCount);
+  const delivered = eng.delivered;
+  const totalOpens = hitsMap.get(id) ?? 0;
 
   const stats = {
     audience,
@@ -83,19 +100,20 @@ export const GET = withErrorHandling(async (req, { params }) => {
     clicks: uniqueClickers,
     bounced: bouncedCount,
     replied: repliedCount,
-    openRate: rate(uniqueOpeners, sent),
-    clickRate: rate(uniqueClickers, sent),
-    replyRate: rate(repliedCount, sent),
+    openRate: rate(uniqueOpeners, delivered),
+    clickRate: rate(uniqueClickers, delivered),
+    replyRate: rate(repliedCount, delivered),
     failureRate: rate(failed, audience),
     // Advanced
-    totalOpens: openEvents.length,
+    totalOpens,
     totalClicks: clickEvents.length,
     delivered,
-    unopened: Math.max(0, sent - uniqueOpeners),
-    avgOpensPerOpener: uniqueOpeners ? Math.round((openEvents.length / uniqueOpeners) * 10) / 10 : 0,
+    unopened: Math.max(0, delivered - uniqueOpeners),
+    avgOpensPerOpener: uniqueOpeners ? Math.round((totalOpens / uniqueOpeners) * 10) / 10 : 0,
     repeatOpeners: openers.filter((o) => o.opens > 1).length,
     clickToOpenRate: rate(uniqueClickers, uniqueOpeners),
     bounceRate: rate(bouncedCount, sent),
+    unsubscribed: eng.unsubscribed,
     medianSecondsToOpen: median(secs),
   };
 
@@ -144,9 +162,9 @@ export const GET = withErrorHandling(async (req, { params }) => {
       ]);
       tabData = { rows, total, page, pageSize, sort, q };
     } else if (t === 'replied') {
-      if (!threadIds.length) tabData = { rows: [], total: 0, page, pageSize, sort, q };
+      if (!repliedIds.length) tabData = { rows: [], total: 0, page, pageSize, sort, q };
       else {
-        const where: Prisma.ConversationWhereInput = { gmailThreadId: { in: threadIds }, ...(q ? { OR: [contains('recipientEmail'), contains('subject')] } : {}) };
+        const where: Prisma.ConversationWhereInput = { id: { in: repliedIds }, ...(q ? { OR: [contains('recipientEmail'), contains('subject')] } : {}) };
         const [rows, total] = await Promise.all([
           prisma.conversation.findMany({ where, orderBy: dbOrder, skip, take: pageSize, select: { id: true, recipientEmail: true, subject: true, createdAt: true, status: true } }),
           prisma.conversation.count({ where }),
@@ -160,8 +178,9 @@ export const GET = withErrorHandling(async (req, { params }) => {
       if (t === 'read') all = openers.filter((o) => match(o.email)) as unknown as Record<string, unknown>[];
       else if (t === 'clicked') all = clickers.filter((c) => match(c.email)) as unknown as Record<string, unknown>[];
       else {
-        const opened = new Set(openers.map((o) => o.email));
-        all = [...sentAtByEmail.entries()].filter(([email]) => !opened.has(email) && match(email)).map(([email, at]) => ({ email, sentAt: at }));
+        // Not opened: delivered emails nobody opened (a bounced email is not "not opened", it never arrived).
+        const deliveredEmails = new Set(cohortRows.filter((r) => r.delivered).map((r) => lower(r.email)));
+        all = [...sentAtByEmail.entries()].filter(([email]) => deliveredEmails.has(email) && !openedEmails.has(email) && match(email)).map(([email, at]) => ({ email, sentAt: at }));
       }
       const sorted = sortInMemory(all, sort.key, sort.dir as 'asc' | 'desc');
       tabData = { rows: sorted.slice(skip, skip + pageSize), total: sorted.length, page, pageSize, sort, q };

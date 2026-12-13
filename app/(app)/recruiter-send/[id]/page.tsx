@@ -17,6 +17,7 @@ import { RecentNotice, RecentReview, RecentWindow, type RecentSummary } from '@/
 import { ExportMenu } from '@/components/ui/ExportMenu';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 import { estimateRemaining, formatCountdown, formatDuration, formatIst, formatIstSeconds, type EtaBasis } from '@/lib/recruiterSend/eta';
 
 type Mode = 'BCC' | 'INDIVIDUAL';
@@ -521,6 +522,7 @@ export default function RecruiterSendPage({ params }: { params: { id: string } }
 
       {!draft && isFollowUp && detail.followUp && <OriginalEmail context={detail.followUp} />}
       {!draft && <Progress detail={detail} page={recipientPage} onPage={setRecipientPage} eta={eta} />}
+      {!draft && <DefinitionChanges page="recruiter" />}
 
       {draft && (
         <>
@@ -1113,10 +1115,10 @@ function Progress({ detail, page, onPage, eta }: { detail: Detail; page: number;
     <div className="space-y-4">
       <section className="rounded-lg border bg-card p-4">
         <div className={`grid grid-cols-2 gap-3 ${showOpens ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
-          <div><div className="text-xs text-muted-foreground">Recruiters sent</div><div className="text-xl font-semibold">{num(sentRecruiters, rd('recruiter-recipients', 'Recruiters who were sent the email', 'sent'))} / {((detail.counts.total ?? 0) - (detail.counts.SKIPPED ?? 0)).toLocaleString()}</div></div>
+          <div><div className="text-xs text-muted-foreground" title="Gmail took the email for these recruiters (delivered so far, plus those whose address bounced afterwards)">Recruiters accepted</div><div className="text-xl font-semibold">{num(detail.counts.ACCEPTED ?? 0, rd('recruiter-recipients', 'Recruiters accepted by Gmail', 'accepted'))} / {((detail.counts.total ?? 0) - (detail.counts.SKIPPED ?? 0)).toLocaleString()}</div><div className="text-xs text-muted-foreground" title="Accepted and not bounced (yet): a bounce can still arrive for a few days">{num(sentRecruiters, rd('recruiter-recipients', 'Recruiters delivered so far', 'delivered'))} delivered so far</div></div>
           <div><div className="text-xs text-muted-foreground">Emails sent</div><div className="text-xl font-semibold">{num(sentMessages, rd('recruiter-messages', 'Emails sent', 'sent'), String(sentMessages))} / {totalMessages}</div></div>
           {showOpens && <div><div className="text-xs text-muted-foreground">Recruiters who opened</div><div className="text-xl font-semibold">{num(openedRecruiters, rd('recruiter-recipients', 'Recruiters who opened', 'opened'), String(openedRecruiters))}</div></div>}
-          <div><div className="text-xs text-muted-foreground">Replied</div><div className="text-xl font-semibold">{num(detail.counts.REPLIED ?? 0, { ...rd('recruiter-recipients', 'Recruiters who replied', 'replied'), openHref: `/inbox?filter=all&q=${encodeURIComponent(b.subject.trim())}` })}</div></div>
+          <div><div className="text-xs text-muted-foreground">Replied</div><div className="text-xl font-semibold">{num(detail.counts.REPLIED ?? 0, { ...rd('recruiter-recipients', 'Recruiters who replied', 'replied'), openHref: `/inbox?filter=all&q=${encodeURIComponent(b.subject.trim())}` })}</div>{(detail.counts.REPLIED_OTHER_ADDRESS ?? 0) > 0 && <div className="text-xs text-muted-foreground" title="The reply came from an address that was not emailed (a colleague or an alias)">{detail.counts.REPLIED_OTHER_ADDRESS} from another address</div>}</div>
           <div><div className="text-xs text-muted-foreground">Skipped / failed / bounced</div><div className="text-xl font-semibold">{num(problems, rd('recruiter-recipients', 'Skipped, failed or bounced', 'problems'), String(problems))}{(detail.counts.BOUNCED ?? 0) > 0 && <span className="ml-1 text-xs font-normal text-muted-foreground">(<Drill spec={rd('recruiter-recipients', 'Bounced recruiters', 'bounced')}>{detail.counts.BOUNCED} bounced</Drill>)</span>}</div></div>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={sentMessages} aria-valuemax={totalMessages} aria-label="Emails sent">

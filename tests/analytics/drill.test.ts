@@ -156,7 +156,8 @@ describe('loadDrill: each list matches how its number is counted', () => {
     db.answers['recruiterBlast.findFirst'] = { id: 'r1', name: 'Fall drive', subject: 'Hello', mode: 'INDIVIDUAL', plainText: 'Hi {{Name}}' };
     for (const [view, expected] of [
       ['sent', { status: 'SENT' }],
-      ['replied', { repliedAt: { not: null } }],
+      ['accepted', { status: { in: ['SENT', 'BOUNCED'] } }],
+      ['delivered', { status: 'SENT' }],
       ['opened', { openCount: { gt: 0 } }],
       ['problems', { status: { in: ['SKIPPED', 'FAILED', 'BOUNCED'] } }],
     ] as const) {
@@ -164,6 +165,13 @@ describe('loadDrill: each list matches how its number is counted', () => {
       expect(last('recruiterBlast.findFirst')).toMatchObject({ id: 'r1', workspaceId: 'w1' });
       expect(last('recruiterBlastRecipient.count'), view).toMatchObject({ blastId: 'r1', ...expected });
     }
+  });
+
+  it('the Replied recruiters are the reply conversations found by Gmail thread (REC-05), not the recipient rows', async () => {
+    db.answers['recruiterBlast.findFirst'] = { id: 'r1', name: 'Fall drive', subject: 'Hello', mode: 'INDIVIDUAL', plainText: 'Hi', rootBlastId: null };
+    await loadDrill(query({ kind: 'recruiter-recipients', blastId: 'r1', view: 'replied' }));
+    expect(db.calls['recruiterBlastRecipient.count'] ?? []).toHaveLength(0);
+    expect(last('conversation.count')).toMatchObject({ id: { in: [] } });
   });
 
   it('a Recruiter send that is not in the workspace is not found', async () => {
