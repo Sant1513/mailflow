@@ -23,10 +23,11 @@ interface ResponseTimeRow {
   userId: string;
   userName: string | null;
   userEmail: string;
-  frtMinutes: number | null;
-  artMinutes: number | null;
-  respondedConversations: number;
-  totalAssignedConversations: number;
+  /** Conversations assigned to this person in which a person wrote in the window. */
+  withHumanInbound: number;
+  answered: number;
+  medianMinutes: number | null;
+  p90Minutes: number | null;
 }
 
 function fmtDuration(minutes: number | null): string {
@@ -219,7 +220,7 @@ export default function AdminUsersPage() {
           <div>
             <h2 className="text-lg font-semibold">Response Times by User</h2>
             <p className="text-sm text-muted-foreground">
-              FRT and ART for conversations assigned to each user. Excludes auto-replies, bounces, and OOO messages.
+              First response for the conversations assigned to each user in which a person wrote in. Bounces, out-of-office and auto-replies do not count as a person writing.
             </p>
           </div>
           <div className="flex items-center gap-1 rounded-lg border border-border bg-card p-1">
@@ -245,7 +246,7 @@ export default function AdminUsersPage() {
           <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">{rtError} <button type="button" onClick={() => loadRt(rtDays)} className="ml-2 underline">Try again</button></div>
         ) : rtRows.length === 0 ? (
           <div className="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
-            No assigned conversations in the last {rtDays} days.
+            No assigned conversation had a reply from a person in the last {rtDays} days.
           </div>
         ) : (
           <div className="overflow-hidden rounded-lg border bg-card">
@@ -253,42 +254,40 @@ export default function AdminUsersPage() {
               <thead className="bg-muted text-left text-xs uppercase text-muted-foreground">
                 <tr>
                   <th className="px-4 py-2">User</th>
-                  <th className="px-4 py-2 text-right">Assigned</th>
-                  <th className="px-4 py-2 text-right">Responded</th>
-                  <th className="px-4 py-2 text-right">FRT</th>
-                  <th className="px-4 py-2 text-right">ART</th>
+                  <th className="px-4 py-2 text-right">People who wrote</th>
+                  <th className="px-4 py-2 text-right">Answered</th>
+                  <th className="px-4 py-2 text-right">First response (median)</th>
+                  <th className="px-4 py-2 text-right">P90</th>
                 </tr>
               </thead>
               <tbody>
                 {rtRows
-                  .sort((a, b) => (a.frtMinutes ?? Infinity) - (b.frtMinutes ?? Infinity))
+                  .sort((a, b) => (a.medianMinutes ?? Infinity) - (b.medianMinutes ?? Infinity))
                   .map((r) => (
                     <tr key={r.userId} className="border-t">
                       <td className="px-4 py-2">
                         <div className="font-medium">{r.userName ?? '—'}</div>
                         <div className="text-xs text-faint">{r.userEmail}</div>
                       </td>
-                      <td className="px-4 py-2 text-right">{r.totalAssignedConversations}</td>
+                      <td className="px-4 py-2 text-right">{r.withHumanInbound}</td>
                       <td className="px-4 py-2 text-right">
-                        {r.respondedConversations}
-                        {r.totalAssignedConversations > 0 && (
+                        {r.answered}
+                        {r.withHumanInbound > 0 && (
                           <span className="ml-1 text-xs text-muted-foreground">
-                            ({Math.round((r.respondedConversations / r.totalAssignedConversations) * 100)}%)
+                            ({Math.round((r.answered / r.withHumanInbound) * 100)}%)
                           </span>
                         )}
                       </td>
-                      <td className={`px-4 py-2 text-right font-medium ${r.frtMinutes !== null && r.frtMinutes > 240 ? 'text-warning' : 'text-primary'}`}>
-                        {fmtDuration(r.frtMinutes)}
+                      <td className={`px-4 py-2 text-right font-medium ${r.medianMinutes !== null && r.medianMinutes > 240 ? 'text-warning' : 'text-primary'}`}>
+                        {fmtDuration(r.medianMinutes)}
                       </td>
-                      <td className={`px-4 py-2 text-right font-medium ${r.artMinutes !== null && r.artMinutes > 480 ? 'text-warning' : 'text-foreground'}`}>
-                        {fmtDuration(r.artMinutes)}
-                      </td>
+                      <td className="px-4 py-2 text-right text-muted-foreground">{fmtDuration(r.p90Minutes)}</td>
                     </tr>
                   ))}
               </tbody>
             </table>
             <div className="border-t border-border px-4 py-2 text-[11px] text-faint">
-              FRT = first response time (time from conversation start to first outbound reply). ART = average response time across all inbound→outbound pairs. Sorted by FRT ascending.
+              First response = minutes from the person's first reply to our next message after it (median; P90 = the slowest tenth). Answered = of the people who wrote, how many we answered. Sorted by median ascending. Changed definition on 14 Dec 2026: it used to measure the time to our own first (campaign) email and showed almost nothing.
             </div>
           </div>
         )}

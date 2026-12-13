@@ -5,7 +5,8 @@ import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/
 import { istRange } from '@/lib/dates/istRange';
 import { htmlToText } from '@/lib/editor/convert';
 import { conversationScope, type Scope } from '@/lib/analytics/metrics';
-import { conversationBucketWhere, VISIBLE_CONVERSATION } from '@/lib/metrics/conversations';
+import { AWAITING_REPLY_STATUSES, conversationBucketWhere, NEEDS_REPLY_STATUSES, VISIBLE_CONVERSATION } from '@/lib/metrics/conversations';
+import { responseConversationIds, type ResponseView } from '@/lib/metrics/responseTimes';
 import { campaignOutcomeIds, ENGAGEMENT_OUTCOMES, type EngagementChannel, type EngagementOutcome } from '@/lib/metrics/engagement';
 import { replyMessageWhere, type ReplyChannelFilter } from '@/lib/metrics/replies';
 import { suppressionWhere } from '@/lib/metrics/unsubscribes';
@@ -431,60 +432,18 @@ async function conversationRows(convs: ConvRow[], withBody: boolean): Promise<Dr
   });
 }
 
-/** Conversations that were answered: a person wrote, and someone replied afterwards (noise ignored) — the dashboard's "Conversations replied". */
-async function respondedIdsFirstReply(where: Prisma.ConversationWhereInput): Promise<string[]> {
-  const NOISE = [MessageClassification.BOUNCE, MessageClassification.DELIVERY_FAILURE, MessageClassification.OUT_OF_OFFICE, MessageClassification.AUTO_REPLY];
-  const rows = await prisma.conversation.findMany({
-    where,
-    select: { id: true, messages: { orderBy: { sentAt: 'asc' }, where: { classification: { notIn: NOISE } }, select: { direction: true, sentAt: true, receivedAt: true } } },
-  });
-  return rows
-    .filter((r) => {
-      const inbound = r.messages.find((m) => m.direction === MessageDirection.INBOUND);
-      const outbound = r.messages.find((m) => m.direction === MessageDirection.OUTBOUND);
-      const at = inbound ? inbound.receivedAt ?? inbound.sentAt : null;
-      return !!(at && outbound?.sentAt && outbound.sentAt > at);
-    })
-    .map((r) => r.id);
+/** The response-time views (lib/metrics/responseTimes.ts): who wrote, who was answered, who was not. 'responded' is the answered ones. */
+function responseViewOf(view: string): ResponseView | null {
+  return view === 'responded' ? 'answered' : view === 'unanswered' ? 'unanswered' : view === 'with-inbound' ? 'with-inbound' : null;
 }
 
-/** Team Performance's "Reply rate": conversations where an inbound message was directly followed by an outbound one. */
-async function respondedIdsPairs(where: Prisma.ConversationWhereInput): Promise<string[]> {
-  const NOISE = [MessageClassification.OUT_OF_OFFICE, MessageClassification.AUTO_REPLY, MessageClassification.BOUNCE, MessageClassification.DELIVERY_FAILURE];
-  const msgs = await prisma.conversationMessage.findMany({
-    where: { classification: { notIn: NOISE }, conversation: { AND: [where, { messages: { some: { direction: MessageDirection.INBOUND, classification: { notIn: NOISE } } } }] } },
-    orderBy: { sentAt: 'asc' },
-    select: { conversationId: true, direction: true, sentAt: true, receivedAt: true },
-  });
-  const by = new Map<string, typeof msgs>();
-  for (const m of msgs) by.set(m.conversationId, [...(by.get(m.conversationId) ?? []), m]);
-  const out: string[] = [];
-  for (const [id, list] of by) {
-    for (let i = 0; i < list.length - 1; i++) {
-      const a = list[i]!;
-      const b = list[i + 1]!;
-      const at = a.receivedAt ?? a.sentAt;
-      if (a.direction === MessageDirection.INBOUND && b.direction === MessageDirection.OUTBOUND && at && b.sentAt && b.sentAt > at) {
-        out.push(id);
-        break;
-      }
-    }
-  }
-  return out;
-}
-
-const OPEN_STATUSES = [ConversationStatus.OPEN, ConversationStatus.IN_PROGRESS, ConversationStatus.WAITING_FOR_STUDENT];
 const DONE_STATUSES = [ConversationStatus.RESOLVED, ConversationStatus.CLOSED];
 
-async function conversationList(where: Prisma.ConversationWhereInput, c: DrillQuery, pairs = false, responded = false): Promise<{ total: number; rows: DrillRow[] }> {
+async function conversationList(where: Prisma.ConversationWhereInput, c: DrillQuery): Promise<{ total: number; rows: DrillRow[] }> {
   const full: Prisma.ConversationWhereInput = {
     ...where,
     ...(c.q ? { AND: [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), { OR: [{ subject: ci(c.q) }, { recipientEmail: ci(c.q) }, { contact: { name: ci(c.q) } }] }] } : {}),
   };
-  if (responded) {
-    const ids = await (pairs ? respondedIdsPairs(full) : respondedIdsFirstReply(full));
-    full.id = { in: ids };
-  }
   const [total, convs] = await Promise.all([
     prisma.conversation.count({ where: full }),
     prisma.conversation.findMany({ where: full, orderBy: [{ lastMessageAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }], skip: c.skip, take: c.take, select: CONV_SELECT }),
@@ -498,25 +457,34 @@ async function conversations(c: DrillQuery): Promise<Loaded> {
   // filters the dashboard tiles and the Inbox rail use. The old view=open meant "open, in progress or waiting": it is now needs-reply.
   const view = c.view === 'open' ? 'needs-reply' : c.view ?? 'all';
   const bucket = view === 'needs-reply' || view === 'awaiting-reply' || view === 'resolved' ? view : null;
-  const extra: Prisma.ConversationWhereInput = { ...(range.gte || range.lt ? { createdAt: range } : {}), ...(view === 'unread' ? { unread: true } : {}) };
+  // The response views (first response, answer rate) are windowed by when the person FIRST WROTE, not by when the thread was created.
+  const responseView = responseViewOf(view);
+  const extra: Prisma.ConversationWhereInput = { ...(range.gte || range.lt ? (responseView ? {} : { createdAt: range }) : {}), ...(view === 'unread' ? { unread: true } : {}) };
   const where: Prisma.ConversationWhereInput = bucket ? conversationBucketWhere(c.scope, bucket, extra) : { AND: [conversationScope(c.scope), VISIBLE_CONVERSATION, extra] };
   if (c.campaignId) {
     // One campaign's conversations: the email threads its sends started (what the campaign page counts as replied).
     const ok = await prisma.campaign.findFirst({ where: campaignWhere(c), select: { id: true } });
     where.id = { in: ok ? await conversationIdsOfCampaign(c.campaignId) : [] };
   }
+  if (responseView) {
+    const ids = await responseConversationIds(c.scope, { from: range.gte, to: range.lt }, responseView);
+    const have = where.id && typeof where.id === 'object' && 'in' in where.id ? (where.id.in as string[]) : null;
+    where.id = { in: have ? ids.filter((id) => have.includes(id)) : ids };
+  }
   // "Replied": a person answered in the thread (not a bounce or auto-reply) — how Quick Send counts replies.
   if (c.params.get('engagement') === 'replied') where.messages = { some: { direction: MessageDirection.INBOUND, classification: MessageClassification.HUMAN_REPLY } };
-  const { total, rows } = await conversationList(where, c, false, view === 'responded');
+  const { total, rows } = await conversationList(where, c);
   const what: Record<string, string> = {
     all: 'Conversations (an email thread with one person; threads that only hold bounce notices are left out)',
     'needs-reply': 'Conversations that need a reply: someone wrote back and nobody has resolved it (open or in progress) — the Inbox\'s Open list',
     'awaiting-reply': 'Conversations awaiting a reply: we wrote, the other person has not answered yet',
     resolved: 'Resolved or closed conversations',
     unread: 'Conversations with a reply nobody has read yet',
-    responded: 'Conversations where a person wrote and someone replied afterwards',
+    responded: 'Conversations where a person wrote in and we answered afterwards (first response = our next message after the person\'s first reply)',
+    unanswered: 'Conversations where a person wrote in and nobody has answered yet',
+    'with-inbound': 'Conversations in which a person wrote in (a reply, not a bounce, out-of-office or auto-reply) — the sample the response times are taken from',
   };
-  return { title: view === 'unread' ? 'Unread conversations' : view === 'needs-reply' ? 'Conversations that need a reply' : view === 'awaiting-reply' ? 'Conversations awaiting a reply' : view === 'resolved' ? 'Resolved conversations' : view === 'responded' ? 'Conversations replied' : 'Conversations', description: `${what[view] ?? what.all}${range.gte || range.lt ? ` — started ${windowText(c)}` : ''}.`, total, rows };
+  return { title: view === 'unread' ? 'Unread conversations' : view === 'needs-reply' ? 'Conversations that need a reply' : view === 'awaiting-reply' ? 'Conversations awaiting a reply' : view === 'resolved' ? 'Resolved conversations' : view === 'responded' ? 'Conversations we answered' : view === 'unanswered' ? 'Conversations nobody has answered' : view === 'with-inbound' ? 'Conversations a person wrote in' : 'Conversations', description: `${what[view] ?? what.all}${range.gte || range.lt ? (responseView ? ` — the person first wrote ${windowText(c)}` : ` — started ${windowText(c)}`) : ''}.`, total, rows };
 }
 
 /** Team Performance: the same conversations its tiles count (its date range, agent, status and tag filters). */
@@ -524,7 +492,8 @@ async function performance(c: DrillQuery): Promise<Loaded> {
   if (!('workspaceId' in c.scope)) throw new DrillError('Team Performance is per workspace.');
   const range = istRange(c.since, c.until);
   const p = c.params;
-  const base: Prisma.ConversationWhereInput = { workspaceId: c.scope.workspaceId, ...(range.gte || range.lt ? { createdAt: range } : {}) };
+  // The same conversations the Inbox lists: threads that only hold bounce notices are left out (lib/metrics/conversations.ts).
+  const base: Prisma.ConversationWhereInput = { workspaceId: c.scope.workspaceId, ...VISIBLE_CONVERSATION, ...(range.gte || range.lt ? { createdAt: range } : {}) };
   const assignee = p.get('assigneeId');
   if (assignee === 'none') base.assigneeId = null;
   else if (assignee) base.assigneeId = assignee;
@@ -535,11 +504,17 @@ async function performance(c: DrillQuery): Promise<Loaded> {
   if (p.get('tag')) base.tags = { some: { tag: { name: p.get('tag')! } } };
   const view = c.view ?? 'total';
   const where: Prisma.ConversationWhereInput = { ...base };
-  if (view === 'open') where.status = { notIn: DONE_STATUSES, ...(typeof base.status === 'object' && base.status && 'in' in base.status ? { in: base.status.in } : {}) };
-  if (view === 'resolved') where.status = { in: DONE_STATUSES };
+  // Open = needs reply (the Inbox Open list), Awaiting = we wrote and they have not answered; the page's own status filter still applies on top.
+  const statusAnd = (statuses: ConversationStatus[]): Prisma.ConversationWhereInput => ({ AND: [{ status: { in: statuses } }] });
+  if (view === 'open') Object.assign(where, statusAnd(NEEDS_REPLY_STATUSES));
+  if (view === 'awaiting') Object.assign(where, statusAnd(AWAITING_REPLY_STATUSES));
+  if (view === 'resolved') Object.assign(where, statusAnd(DONE_STATUSES));
   if (view === 'unread') where.unread = true;
-  const { total, rows } = await conversationList(where, c, true, view === 'responded');
-  const names: Record<string, string> = { total: 'Total conversations', open: 'Open', resolved: 'Resolved', unread: 'Unread', responded: 'Replied' };
+  const responseView = responseViewOf(view);
+  // The response views take the page's own conversations (its date range, agent, status and tag) as their sample.
+  if (responseView) where.id = { in: await responseConversationIds(c.scope, {}, responseView, base) };
+  const { total, rows } = await conversationList(where, c);
+  const names: Record<string, string> = { total: 'Total conversations', open: 'Needs reply', awaiting: 'Awaiting reply', resolved: 'Resolved', unread: 'Unread', responded: 'Answered', unanswered: 'Not answered yet', 'with-inbound': 'A person wrote in' };
   return { title: names[view] ?? 'Conversations', description: `Conversations started ${windowText(c)}${assignee ? (assignee === 'none' ? ', not assigned to anyone' : ', assigned to the chosen agent') : ''}${status ? `, status ${status}` : ''}${p.get('tag') ? `, tagged ${p.get('tag')}` : ''} — the same ones Team Performance counted.`, total, rows };
 }
 

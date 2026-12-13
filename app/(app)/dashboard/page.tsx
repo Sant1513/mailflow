@@ -13,7 +13,6 @@ import {
   jobScope,
   parseDays,
   recruiterSentByDay,
-  responseTimeMetrics,
   totals,
   trackingStats,
   type Scope,
@@ -27,6 +26,7 @@ import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { plural, windowStart } from '@/lib/analytics/series';
 import { campaignFunnel } from '@/lib/metrics/funnel';
 import { repliesByChannel } from '@/lib/metrics/replies';
+import { formatMinutes, responseTimes } from '@/lib/metrics/responseTimes';
 import { pct } from '@/lib/metrics/types';
 import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 
@@ -42,17 +42,6 @@ const STATUS_BADGE: Record<string, string> = {
   FAILED: 'badge-danger',
   CANCELLED: 'badge-neutral',
 };
-
-function fmtDuration(minutes: number | null): string {
-  if (minutes === null) return '—';
-  if (minutes < 60) return `${minutes}m`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (h < 24) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-  const d = Math.floor(h / 24);
-  const rh = h % 24;
-  return rh > 0 ? `${d}d ${rh}h` : `${d}d`;
-}
 
 const n = (v: number) => v.toLocaleString('en-IN');
 
@@ -142,7 +131,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
       select: { id: true, action: true, targetType: true, createdAt: true, actor: { select: { name: true } } },
     }),
     approvalStats(scope, days),
-    responseTimeMetrics(scope, days),
+    // First response and answer rate on the human-inbound definition (lib/metrics/responseTimes.ts).
+    responseTimes(scope, { from: since }),
     campaignPerformance(scope, 8),
     trackingStats(scope, since),
     canSeeRecruiter
@@ -311,9 +301,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
         <StaggerItem><StatCard icon="hourglass" label="Awaiting reply" value={n(t.awaitingConversations)} note="we wrote, they have not answered" href="/inbox?filter=waiting" drill={drill('conversations', 'Conversations awaiting a reply', { view: 'awaiting-reply' }, false)} /></StaggerItem>
         <StaggerItem><StatCard icon="check" label="Resolution rate" value={resolutionRate !== null ? `${resolutionRate}%` : '—'} tone="good" note="of conversations a person wrote in" drill={drill('conversations', 'Resolved conversations', { view: 'resolved' }, false)} /></StaggerItem>
         <StaggerItem><StatCard icon="bell" label="Follow-ups due" value={n(t.followUpsDue)} tone={t.followUpsDue > 0 ? 'warn' : undefined} note="due now" drill={drill('follow-ups', 'Follow-ups due', {}, false)} /></StaggerItem>
-        <StaggerItem><StatCard icon="timer" label="First response" value={fmtDuration(rt.frtMinutes)} note="avg time to first reply" drill={drill('conversations', 'Conversations behind the first-response time', { view: 'responded' })} /></StaggerItem>
-        <StaggerItem><StatCard icon="clock" label="Avg response" value={fmtDuration(rt.artMinutes)} note="avg across all replies" drill={drill('conversations', 'Conversations behind the response time', { view: 'responded' })} /></StaggerItem>
-        <StaggerItem><StatCard icon="reply" label="Conversations replied" value={`${rt.respondedConversations}/${rt.totalConversations}`} note={rt.replyRate !== null ? `${rt.replyRate}% responded` : 'no data'} drill={drill('conversations', 'Conversations replied', { view: 'responded' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="timer" label="First response (median)" value={formatMinutes(rt.medianMinutes)} note={rt.answered ? `P90 ${formatMinutes(rt.p90Minutes)} · ${n(rt.answered)} answered` : 'nobody answered yet'} drill={drill('conversations', 'Conversations we answered', { view: 'responded' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="reply" label="Answer rate" value={pct(rt.answerRate.rate, 0)} note={`we answered ${n(rt.answered)} of ${n(rt.withHumanInbound)} people who wrote`} drill={drill('conversations', 'Conversations nobody has answered', { view: 'unanswered' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="inbox" label="People who wrote back" value={n(rt.withHumanInbound)} note="conversations with a real reply" drill={drill('conversations', 'Conversations a person wrote in', { view: 'with-inbound' })} /></StaggerItem>
         <StaggerItem><StatCard icon="eye" label="Open rate" value={tracking.openRate !== null ? `${tracking.openRate}%` : '—'} note="of delivered emails" drill={drill('emails-sent', 'Emails a person opened', { outcome: 'opened' })} /></StaggerItem>
         <StaggerItem><StatCard icon="click" label="Click rate" value={tracking.clickRate !== null ? `${tracking.clickRate}%` : '—'} note="of delivered emails" drill={drill('emails-sent', 'Emails with a link clicked', { outcome: 'clicked' })} /></StaggerItem>
         <StaggerItem><StatCard icon="unsub" label="Unsubscribes" value={n(tracking.unsubscribes)} tone={tracking.unsubscribes > 0 ? 'warn' : undefined} note={`people who opted out, last ${days} days`} href="/suppressions" drill={drill('suppressions', 'People who unsubscribed', { view: 'unsubscribed' })} /></StaggerItem>

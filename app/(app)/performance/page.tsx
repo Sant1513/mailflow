@@ -6,16 +6,22 @@ import { istYmd } from '@/lib/dates/istRange';
 import Link from 'next/link';
 import { LoadGate } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 
 interface Kpis {
   total: number;
   openCount: number;
   resolvedCount: number;
   unreadCount: number;
-  resolutionRate: number;
-  replyRate: number;
+  awaitingCount: number;
+  resolutionRate: number | null;
+  resolvedWhereWrote: number;
+  /** Conversations in which a person wrote in, how many we answered, and the median / P90 minutes to our first answer. */
+  withHumanInbound: number;
+  answered: number;
+  answerRate: number | null;
   frtFormatted: string;
-  artFormatted: string;
+  frtP90Formatted: string;
   resolutionFormatted: string;
 }
 
@@ -27,8 +33,9 @@ interface AgentRow {
   responded: number;
   resolvedCount: number;
   resolutionRate: number;
+  withHumanInbound: number;
   frtFormatted: string;
-  artFormatted: string;
+  frtP90Formatted: string;
 }
 
 interface TrendPoint {
@@ -209,19 +216,23 @@ export default function PerformancePage() {
       {kpis && (
         <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           <KpiCard label="Total conversations" value={kpis.total} drill={pd('total', 'Total conversations')} />
-          <KpiCard label="Open" value={kpis.openCount} tone={kpis.openCount > 0 ? 'warn' : 'good'} drill={pd('open', 'Open conversations')} />
-          <KpiCard label="Resolved" value={kpis.resolvedCount} tone="good" sub={`${kpis.resolutionRate}% rate`} drill={pd('resolved', 'Resolved conversations')} />
+          <KpiCard label="Needs reply" value={kpis.openCount} tone={kpis.openCount > 0 ? 'warn' : 'good'} sub="open or in progress (the Inbox Open list)" drill={pd('open', 'Conversations that need a reply')} />
+          <KpiCard label="Awaiting reply" value={kpis.awaitingCount} sub="we wrote, they have not answered" drill={pd('awaiting', 'Conversations awaiting a reply')} />
+          <KpiCard label="Resolved" value={kpis.resolvedCount} tone="good" sub={kpis.resolutionRate === null ? 'no replies yet' : `${kpis.resolutionRate}% of people who wrote`} drill={pd('resolved', 'Resolved conversations')} />
           <KpiCard label="Unread" value={kpis.unreadCount} tone={kpis.unreadCount > 0 ? 'warn' : 'neutral'} drill={pd('unread', 'Unread conversations')} />
-          <KpiCard label="Reply rate" value={`${kpis.replyRate}%`} tone={kpis.replyRate >= 80 ? 'good' : 'warn'} drill={pd('responded', 'Conversations that were replied to')} />
         </div>
       )}
 
       {kpis && (
-        <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <KpiCard label="Avg first response (FRT)" value={kpis.frtFormatted} sub="Inbound → first reply" tone="neutral" drill={pd('responded', 'Conversations behind the first-response time')} />
-          <KpiCard label="Avg reply time (ART)" value={kpis.artFormatted} sub="Across all reply pairs" tone="neutral" drill={pd('responded', 'Conversations behind the reply time')} />
-          <KpiCard label="Avg resolution time" value={kpis.resolutionFormatted} sub="Created → resolved" tone="neutral" drill={pd('resolved', 'Conversations behind the resolution time')} />
+        <>
+        <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-4">
+          <KpiCard label="First response (median)" value={kpis.frtFormatted} sub={kpis.answered ? `P90 ${kpis.frtP90Formatted} · ${kpis.answered} answered` : 'nobody answered yet'} tone="neutral" drill={pd('responded', 'Conversations we answered')} />
+          <KpiCard label="Answer rate" value={kpis.answerRate === null ? '—' : `${kpis.answerRate}%`} sub={`we answered ${kpis.answered} of ${kpis.withHumanInbound} people who wrote`} tone={kpis.answerRate !== null && kpis.answerRate >= 80 ? 'good' : 'warn'} drill={pd('unanswered', 'Conversations nobody has answered')} />
+          <KpiCard label="People who wrote" value={kpis.withHumanInbound} sub="conversations with a real reply" tone="neutral" drill={pd('with-inbound', 'Conversations a person wrote in')} />
+          <KpiCard label="Avg resolution time" value={kpis.resolutionFormatted} sub="Created → last change (approximate)" tone="neutral" drill={pd('resolved', 'Conversations behind the resolution time')} />
         </div>
+        <div className="mb-6"><DefinitionChanges page="performance" /></div>
+        </>
       )}
 
       {/* Trend chart */}
@@ -239,11 +250,11 @@ export default function PerformancePage() {
                 <tr>
                   <th className="px-4 py-2 text-left">Agent</th>
                   <th className="px-4 py-2 text-right">Assigned</th>
-                  <th className="px-4 py-2 text-right">Responded</th>
+                  <th className="px-4 py-2 text-right">Answered</th>
                   <th className="px-4 py-2 text-right">Resolved</th>
                   <th className="px-4 py-2 text-right">Resolution %</th>
-                  <th className="px-4 py-2 text-right">FRT</th>
-                  <th className="px-4 py-2 text-right">ART</th>
+                  <th className="px-4 py-2 text-right" title="Median minutes from the person's first reply to our next message">First response (median)</th>
+                  <th className="px-4 py-2 text-right" title="The slowest tenth">P90</th>
                 </tr>
               </thead>
               <tbody>
@@ -254,15 +265,15 @@ export default function PerformancePage() {
                       <div className="text-xs text-muted-foreground">{a.email}</div>
                     </td>
                     <td className="px-4 py-2 text-right tabular-nums">{a.total ? <Drill spec={pd('total', `${a.name} · assigned`, { assigneeId: a.userId })}>{a.total}</Drill> : a.total}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{a.responded ? <Drill spec={pd('responded', `${a.name} · replied to`, { assigneeId: a.userId })}>{a.responded}</Drill> : a.responded}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{a.responded ? <Drill spec={pd('responded', `${a.name} · answered`, { assigneeId: a.userId })}>{a.responded}</Drill> : a.responded}<span className="ml-1 text-xs text-muted-foreground">of {a.withHumanInbound}</span></td>
                     <td className="px-4 py-2 text-right tabular-nums text-success">{a.resolvedCount ? <Drill spec={pd('resolved', `${a.name} · resolved`, { assigneeId: a.userId })}>{a.resolvedCount}</Drill> : a.resolvedCount}</td>
                     <td className="px-4 py-2 text-right tabular-nums">
                       <span className={a.resolutionRate >= 70 ? 'text-success' : a.resolutionRate >= 40 ? 'text-warning' : 'text-destructive'}>
                         {a.resolvedCount ? <Drill spec={pd('resolved', `${a.name} · resolved`, { assigneeId: a.userId })}>{a.resolutionRate}%</Drill> : `${a.resolutionRate}%`}
                       </span>
                     </td>
-                    <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">{a.responded ? <Drill spec={pd('responded', `${a.name} · replied to`, { assigneeId: a.userId })}>{a.frtFormatted}</Drill> : a.frtFormatted}</td>
-                    <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">{a.responded ? <Drill spec={pd('responded', `${a.name} · replied to`, { assigneeId: a.userId })}>{a.artFormatted}</Drill> : a.artFormatted}</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">{a.responded ? <Drill spec={pd('responded', `${a.name} · answered`, { assigneeId: a.userId })}>{a.frtFormatted}</Drill> : a.frtFormatted}</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">{a.frtP90Formatted}</td>
                   </tr>
                 ))}
               </tbody>
