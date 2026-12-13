@@ -4,6 +4,7 @@ import { prisma } from '@/lib/db/client';
 import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { QUICK_SEND_DESCRIPTION } from '@/lib/quickSend/stats';
+import { campaignEngagementByCampaign } from '@/lib/metrics/engagement';
 
 /**
  * Quick Send Follow-up tab. GET: your finished Quick Sends (any round) that can be followed up,
@@ -36,24 +37,18 @@ export const GET = withErrorHandling(async () => {
   const ids = [...new Set([...finished.map((c) => c.id), ...followUps.map((c) => c.id)])];
   const parentIds = [...new Set(followUps.map((f) => f.parentCampaignId!))];
   const asCounts = (rows: { campaignId: string; n: bigint | number }[]) => new Map(rows.map((r) => [r.campaignId, Number(r.n)]));
-  const [sentRows, openRows, replyRows, childRows, parents] = ids.length
+  // Opened and replied are the metric dictionary's (lib/metrics/engagement.ts): per delivered email, no scanner hit in the first minute, and a reply is a person
+  // writing in the email's own thread, the same numbers the campaign page and Quick Send show.
+  const [sentRows, engagement, childRows, parents] = ids.length
     ? await Promise.all([
         prisma.$queryRaw<{ campaignId: string; n: bigint }[]>(Prisma.sql`SELECT "campaignId", COUNT(*) AS n FROM "EmailJob" WHERE "campaignId" = ANY(${ids}::text[]) AND "status" = 'SENT' GROUP BY "campaignId"`),
-        prisma.$queryRaw<{ campaignId: string; n: bigint }[]>(Prisma.sql`SELECT "campaignId", COUNT(DISTINCT lower("email")) AS n FROM "EmailTrackingEvent" WHERE "campaignId" = ANY(${ids}::text[]) AND "type" = 'OPEN' AND "automated" = false GROUP BY "campaignId"`),
-        prisma.$queryRaw<{ campaignId: string; n: bigint }[]>(Prisma.sql`
-          SELECT j."campaignId", COUNT(DISTINCT j."gmailThreadId") AS n
-          FROM "EmailJob" j JOIN "Conversation" c ON c."gmailThreadId" = j."gmailThreadId"
-          WHERE j."campaignId" = ANY(${ids}::text[]) AND j."status" = 'SENT'
-            AND EXISTS (SELECT 1 FROM "ConversationMessage" m WHERE m."conversationId" = c."id" AND m."direction" = 'INBOUND' AND m."classification" = 'HUMAN_REPLY')
-          GROUP BY j."campaignId"`),
+        campaignEngagementByCampaign(ids),
         prisma.campaign.groupBy({ by: ['parentCampaignId'], where: { parentCampaignId: { in: ids } }, _count: { _all: true } }),
         prisma.campaign.findMany({ where: { id: { in: parentIds } }, select: { id: true, name: true } }),
       ])
-    : [[], [], [], [], []];
+    : [[], new Map<string, { opened: number; replied: number }>(), [], []];
   const sent = asCounts(sentRows as never);
-  const opened = asCounts(openRows as never);
-  const replied = asCounts(replyRows as never);
-  const stats = (id: string) => ({ sent: sent.get(id) ?? 0, opened: opened.get(id) ?? 0, replied: replied.get(id) ?? 0 });
+  const stats = (id: string) => ({ sent: sent.get(id) ?? 0, opened: engagement.get(id)?.opened ?? 0, replied: engagement.get(id)?.replied ?? 0 });
   return NextResponse.json({
     sources: finished
       .map((c) => ({ id: c.id, name: c.name, subject: c.templateVersion.subject, round: c.round, status: c.status, finishedAt: c.updatedAt, ...stats(c.id), followUps: childRows.find((r) => r.parentCampaignId === c.id)?._count._all ?? 0 }))

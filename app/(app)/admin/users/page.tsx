@@ -287,7 +287,7 @@ export default function AdminUsersPage() {
               </tbody>
             </table>
             <div className="border-t border-border px-4 py-2 text-[11px] text-faint">
-              First response = minutes from the person's first reply to our next message after it (median; P90 = the slowest tenth). Answered = of the people who wrote, how many we answered. Sorted by median ascending. Changed definition on 14 Dec 2026: it used to measure the time to our own first (campaign) email and showed almost nothing.
+              First response = minutes from the person&apos;s first reply to our next message after it (median; P90 = the slowest tenth). Answered = of the people who wrote, how many we answered. Sorted by median ascending. Changed definition on 14 Dec 2026: it used to measure the time to our own first (campaign) email and showed almost nothing.
             </div>
           </div>
         )}

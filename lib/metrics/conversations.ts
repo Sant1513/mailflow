@@ -47,7 +47,7 @@ export interface ConversationBuckets {
   needsReply: number;
   awaitingReply: number;
   resolved: number;
-  /** Needs-reply conversations with a reply nobody has read. */
+  /** Conversations (any status) with a message nobody has read. */
   unread: number;
   /** needs-reply + awaiting-reply + resolved. */
   total: number;

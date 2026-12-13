@@ -16,6 +16,7 @@ const { loadDrill } = await import('@/lib/analytics/drill');
 const route = await import('@/app/api/campaigns/[id]/analytics/route');
 const { campaignStats } = await import('@/lib/quickSend/stats');
 const ledger = await import('@/lib/analytics/sendLedger');
+const followUpRoute = await import('@/app/api/quick-send-follow-up/route');
 
 describeDb('campaign analytics reconcile with their drills', () => {
   let w: World;
@@ -84,5 +85,25 @@ describeDb('campaign analytics reconcile with their drills', () => {
     // the ledger's "people who opened": no scanner hit in the first minute, no bounced email
     const opened = await ledger.ledgerOpenTotals({ organizationId: w.orgId, from: new Date(now.getTime() - days(30)), to: new Date(now.getTime() + 3_600_000), status: 'SENT' });
     expect(opened).toEqual({ people: stats.opens, emails: stats.opens });
+  });
+
+  it('the Quick Send follow-up list shows the same opened and replied counts (CAMP-14)', async () => {
+    // the follow-up list joins the template version for the subject line: give the seeded campaign one (a shared row, left in the scratch database)
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      await tx.templateVersion.createMany({ data: [{ id: 'tv', templateId: 'tpl', version: 1, subject: 'Subject', html: '<p>Hi</p>', variables: [], createdById: w.userId }], skipDuplicates: true });
+    });
+    const quick = await seedCampaign(prisma, w, { quick: true });
+    await seedEmail(prisma, w, quick, { who: 'q1', sentAt: sent, opens: [[600]] });
+    await seedEmail(prisma, w, quick, { who: 'q2', sentAt: sent, opens: [[4]] });
+    await seedEmail(prisma, w, quick, { who: 'q3', sentAt: sent, reply: 'human' });
+    await seedEmail(prisma, w, quick, { who: 'q4', sentAt: sent, bouncedAfterMin: 3, opens: [[300]] });
+    const res = await (followUpRoute.GET as any)(new Request('http://localhost/api/quick-send-follow-up'), { params: {} });
+    const { sources } = await res.json();
+    const mine = sources.find((x: any) => x.id === quick.id);
+    const q = await campaignStats(quick.id);
+    // sent 4 (the bounced one was accepted), opened 1 (the scanner's 4-second hit and the bounced email do not count), replied 1
+    expect(mine).toMatchObject({ sent: 4, opened: 1, replied: 1 });
+    expect(mine).toMatchObject({ opened: q!.opened, replied: q!.replied });
   });
 });
