@@ -1352,10 +1352,10 @@ model ReportRun {
   kind           String
   /// What the run is about: an IST day (2026-12-14), or the Sunday that ends a week.
   period         String
-  /// SENT (something went out) | SKIPPED (nothing could go out: no recipient, no mailbox) | FAILED (an error) | TEST
+  /// SENT (it went out) | CLEAR (it ran and had nothing to report) | PARTIAL (one channel went out, another failed) | SKIPPED (nothing could go out: no recipient, no mailbox, no Slack) | FAILED (an error)
   status         String
-  /// schedule | manual | retry
-  trigger        String    @default("schedule")
+  /// How many times the run was tried for this period (a report that could not go out is tried again every 15 minutes).
+  attempts       Int       @default(1)
   startedAt      DateTime  @default(now())
   finishedAt     DateTime?
   /// How many things the report listed (rows needing attention, mailboxes over the line), when it counts them.
@@ -1366,6 +1366,8 @@ model ReportRun {
   /// When the failure notice for this run went out (a run notifies once).
   noticeAt       DateTime?
 
+  /// One row per report and period: a retry updates the row instead of adding one.
+  @@unique([organizationId, kind, period])
   @@index([organizationId, kind, startedAt])
   @@index([organizationId, startedAt])
 }

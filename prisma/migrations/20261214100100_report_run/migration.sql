@@ -6,7 +6,7 @@ CREATE TABLE "ReportRun" (
     "kind" TEXT NOT NULL,
     "period" TEXT NOT NULL,
     "status" TEXT NOT NULL,
-    "trigger" TEXT NOT NULL DEFAULT 'schedule',
+    "attempts" INTEGER NOT NULL DEFAULT 1,
     "startedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "finishedAt" TIMESTAMP(3),
     "items" INTEGER,
@@ -17,6 +17,8 @@ CREATE TABLE "ReportRun" (
 
     CONSTRAINT "ReportRun_pkey" PRIMARY KEY ("id")
 );
+
+CREATE UNIQUE INDEX "ReportRun_organizationId_kind_period_key" ON "ReportRun"("organizationId", "kind", "period");
 
 CREATE INDEX "ReportRun_organizationId_kind_startedAt_idx" ON "ReportRun"("organizationId", "kind", "startedAt");
 
