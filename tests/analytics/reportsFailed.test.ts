@@ -14,6 +14,11 @@ const db = {
   conversation: { groupBy: vi.fn(async () => []) },
 };
 vi.mock('@/lib/db/client', () => ({ prisma: db }));
+// The send, open and inbox numbers come from the metric dictionary (package B); this test is about the failed-email window only.
+const none = { count: 0, of: 0, rate: null };
+vi.mock('@/lib/metrics/deliverability', () => ({ deliverabilityByChannel: vi.fn(async () => ({ channels: [], total: { messages: 90, sent: 90, delivered: 90, bounced: 0, unsubscribed: 0, bounceRate: none, unsubscribeRate: none } })) }));
+vi.mock('@/lib/metrics/engagement', () => ({ campaignEngagement: vi.fn(async () => ({ sent: 90, bounced: 0, delivered: 90, opened: 0, clicked: 0, replied: 0, unsubscribed: 0, openRate: none, clickRate: none, replyRate: none, bounceRate: none, unsubscribeRate: none })) }));
+vi.mock('@/lib/metrics/conversations', () => ({ conversationBuckets: vi.fn(async () => ({ needsReply: 0, awaitingReply: 0, resolved: 0, unread: 0, total: 0, withHumanReply: 0, resolvedWithHumanReply: 0 })) }));
 vi.mock('@/lib/auth/session', () => ({ requireSession: vi.fn(async () => ({ workspaceId: 'w1', organizationId: 'o1', role: 'ADMIN' })) }));
 
 const { GET } = await import('@/app/api/reports/route');
@@ -40,7 +45,7 @@ describe('Reports: failed emails', () => {
     ]);
     const res = await GET(new Request('http://x/api/reports?from=2026-12-01&to=2026-12-07'), {} as never);
     const body = await res.json();
-    expect(body.campaigns.emailsSent).toBe(90);
+    expect(body.campaigns.emailsSent).toBe(90); // every channel's messages, from the dictionary
     expect(body.campaigns.emailsFailed).toBe(10);
     expect(body.campaigns.failureRate).toBe(10);
   });

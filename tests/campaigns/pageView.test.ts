@@ -3,7 +3,7 @@ import { hasResults, resolveTab, resolveView, showPreSendReview, viewQuery } fro
 
 describe('which campaigns have results', () => {
   it('finished campaigns always do', () => {
-    for (const s of ['COMPLETED', 'PARTIALLY_FAILED', 'FAILED']) expect(hasResults(s, 0)).toBe(true);
+    for (const s of ['COMPLETED', 'PARTIALLY_FAILED']) expect(hasResults(s, 0)).toBe(true);
   });
   it('running, paused and cancelled campaigns do once something has gone out (the rendered check: cp4, paused with 50 sent)', () => {
     expect(hasResults('PAUSED', 50)).toBe(true);

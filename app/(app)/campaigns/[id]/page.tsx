@@ -414,7 +414,7 @@ export default function CampaignDetailPage() {
   }, [results, campaign?.id, mainView, analyticsTab, analyticsPage, analyticsView]);
 
   // A campaign that is sending keeps its results current (once a minute, only while the tab is visible).
-  const sendingNow = campaign?.status === 'RUNNING' || campaign?.status === 'SENDING';
+  const sendingNow = campaign?.status === 'RUNNING';
   useEffect(() => {
     if (!results || !sendingNow) return;
     const t = setInterval(() => {

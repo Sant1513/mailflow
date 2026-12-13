@@ -9,8 +9,8 @@ export type CampaignView = 'details' | 'analytics';
 export const ANALYTICS_TAB_KEYS = ['overview', 'sent', 'read', 'clicked', 'replied', 'unopened', 'failed'] as const;
 export type AnalyticsTabKey = (typeof ANALYTICS_TAB_KEYS)[number];
 
-/** Statuses a campaign has when emails have been (or are being) sent. `SENDING` is a legacy value, not in the enum. */
-const FINISHED = ['COMPLETED', 'PARTIALLY_FAILED', 'FAILED', 'SENDING'];
+/** Statuses a campaign has when emails have been sent. Only values that exist in the CampaignStatus enum (CAMP-10: `SENDING` and `FAILED` never did). */
+const FINISHED = ['COMPLETED', 'PARTIALLY_FAILED'];
 const IN_PROGRESS = ['RUNNING', 'PAUSED', 'CANCELLED'];
 
 /**

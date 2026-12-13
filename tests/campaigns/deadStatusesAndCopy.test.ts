@@ -18,7 +18,8 @@ describe('campaign detail: Analytics toggle (CAMP-10)', () => {
   });
   it('the page uses it, and names only statuses that exist', () => {
     const page = src('app/(app)/campaigns/[id]/page.tsx');
-    expect(page).toContain('hasSentMail(campaign.batches)');
+    // The Analytics toggle follows lib/campaigns/pageView.ts hasResults (package F's results-first page), which takes the same rule.
+    expect(page).toContain('campaignHasResults(');
     expect(page).not.toMatch(/'SENDING'/);
     expect(page).not.toMatch(/'FAILED', 'PARTIALLY_FAILED'|'PARTIALLY_FAILED', 'FAILED'|'COMPLETED', 'FAILED'/);
     for (const s of STARTED_STATUSES) expect(Object.keys(CampaignStatus)).toContain(s);

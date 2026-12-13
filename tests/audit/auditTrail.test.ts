@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 const db = vi.hoisted(() => ({
-  auditLog: { create: vi.fn(async () => ({})), findMany: vi.fn(async () => []), count: vi.fn(async () => 0) },
+  auditLog: { create: vi.fn(async () => ({})), findMany: vi.fn(async () => []), count: vi.fn(async () => 0), groupBy: vi.fn(async () => []) },
   workspaceMember: { findMany: vi.fn(async () => [{ userId: 'u-in-w' }, { userId: 'u2' }]) },
   user: { findMany: vi.fn(async () => []) },
   workspace: { findMany: vi.fn(async () => []) },
@@ -98,6 +98,26 @@ describe('Audit logs filters (ADM-16)', () => {
     const and = whereOf().AND as any[];
     expect(and).toContainEqual({ actorId: null });
     expect(and).toContainEqual({ action: { contains: 'SUPPRESSION', mode: 'insensitive' } });
+  });
+  it('the default view hides housekeeping rows but every other filter still applies, and the hidden count uses the same filters (package F joined)', async () => {
+    db.auditLog.count.mockResolvedValue(7);
+    const body = await (await get('actorId=u-in-w&workspaceId=w1&page=2&meta=0')).json();
+    const where = whereOf();
+    expect(where.action).toEqual({ notIn: expect.any(Array) });
+    expect(where.AND).toContainEqual({ actorId: 'u-in-w' });
+    // the housekeeping count keeps the actor and workspace filters and swaps only the action filter
+    const hiddenWhere = (db.auditLog.count.mock.calls[1] as unknown as [{ where: any }])[0].where;
+    expect(hiddenWhere.action).toEqual({ in: expect.any(Array) });
+    expect(hiddenWhere.AND).toEqual(where.AND);
+    // a later page (meta=0) still says how many rows are hidden
+    expect(body.hidden).toBe(7);
+    expect(body.meta).toBeUndefined();
+  });
+  it('typing an action shows exactly that action, even a housekeeping one', async () => {
+    await get('action=GMAIL_SYNC');
+    const where = whereOf();
+    expect(where.action).toBeUndefined();
+    expect((where.AND as any[])).toContainEqual({ action: { contains: 'GMAIL_SYNC', mode: 'insensitive' } });
   });
   it('the dropdown lists are loaded once, not on every page turn', async () => {
     const first = await (await get('page=1')).json();
