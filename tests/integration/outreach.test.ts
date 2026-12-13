@@ -189,6 +189,17 @@ describe.skipIf(!hasScratch)('Outreach report and drill levels on the scratch da
     }
   });
 
+  it('an Outreach list downloads through the one shared CSV writer (A): one line per row, and the "first N of M" note when capped', async () => {
+    const r = await drill.loadDrill(query({ outcome: 'sent' }));
+    const csv = drill.drillCsv(r);
+    expect(csv.split('\r\n')[0]).toMatch(/^Item,Details,Status,When/);
+    expect(csv).not.toContain('NOTE:');
+    // a list longer than the file says so inside the file, with the same words the panel and the file name use
+    expect(drill.drillCsv({ ...r, total: r.rows.length + 7 })).toContain(`NOTE: this file has only the first ${r.rows.length} of ${r.rows.length + 7} rows`);
+    // the cap is the drill cap, not a number of E's own
+    expect(drill.DRILL_KINDS).toContain('outreach');
+  });
+
   it('a breakdown row opens a list of exactly its number (L2 -> L3 add-up)', async () => {
     const res = await drill.loadDrill(query({ outcome: 'bounced' }));
     const bd = res.levels!.breakdown!;
