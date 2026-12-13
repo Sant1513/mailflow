@@ -518,12 +518,14 @@ async function performance(c: DrillQuery): Promise<Loaded> {
   if (view === 'open') Object.assign(where, statusAnd(NEEDS_REPLY_STATUSES));
   if (view === 'awaiting') Object.assign(where, statusAnd(AWAITING_REPLY_STATUSES));
   if (view === 'resolved') Object.assign(where, statusAnd(DONE_STATUSES));
+  // The conversations behind "Avg resolution time": resolved, with the moment they were resolved on record (Conversation.resolvedAt).
+  if (view === 'resolution-timed') Object.assign(where, { AND: [{ status: { in: DONE_STATUSES } }, { resolvedAt: { not: null } }] });
   if (view === 'unread') where.unread = true;
   const responseView = responseViewOf(view);
   // The response views take the page's own conversations (its date range, agent, status and tag) as their sample.
   if (responseView) where.id = { in: await responseConversationIds(c.scope, {}, responseView, base) };
   const { total, rows } = await conversationList(where, c);
-  const names: Record<string, string> = { total: 'Total conversations', open: 'Needs reply', awaiting: 'Awaiting reply', resolved: 'Resolved', unread: 'Unread', responded: 'Answered', unanswered: 'Not answered yet', 'with-inbound': 'A person wrote in' };
+  const names: Record<string, string> = { total: 'Total conversations', open: 'Needs reply', awaiting: 'Awaiting reply', resolved: 'Resolved', 'resolution-timed': 'Resolved, with a recorded resolution time', unread: 'Unread', responded: 'Answered', unanswered: 'Not answered yet', 'with-inbound': 'A person wrote in' };
   return { title: names[view] ?? 'Conversations', description: `Conversations started ${windowText(c)}${assignee ? (assignee === 'none' ? ', not assigned to anyone' : ', assigned to the chosen agent') : ''}${status ? `, status ${status}` : ''}${p.get('tag') ? `, tagged ${p.get('tag')}` : ''} — the same ones Team Performance counted.`, total, rows };
 }
 

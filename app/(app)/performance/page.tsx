@@ -26,6 +26,8 @@ interface Kpis {
   frtFormatted: string;
   frtP90Formatted: string;
   resolutionFormatted: string;
+  /** Resolved conversations that have a recorded resolution moment (the average's sample). */
+  resolutionSample: number;
 }
 
 interface AgentRow {
@@ -223,7 +225,7 @@ export default function PerformancePage() {
           <KpiCard label="First response (median)" value={kpis.frtFormatted} sub={kpis.answered ? `P90 ${kpis.frtP90Formatted} · ${kpis.answered} answered` : 'nobody answered yet'} tone="neutral" drill={pd('responded', 'Conversations we answered')} />
           <KpiCard label="Answer rate" value={kpis.answerRate === null ? '—' : `${kpis.answerRate}%`} sub={`we answered ${kpis.answered} of ${kpis.withHumanInbound} people who wrote`} tone={kpis.answerRate !== null && kpis.answerRate >= 80 ? 'good' : 'warn'} drill={pd('unanswered', 'Conversations nobody has answered')} />
           <KpiCard label="People who wrote" value={kpis.withHumanInbound} sub="conversations with a real reply" tone="neutral" drill={pd('with-inbound', 'Conversations a person wrote in')} />
-          <KpiCard label="Avg resolution time" value={kpis.resolutionFormatted} sub="Created → last change (approximate)" tone="neutral" drill={pd('resolved', 'Conversations behind the resolution time')} />
+          <KpiCard label="Avg resolution time" value={kpis.resolutionFormatted} sub={kpis.resolvedCount === 0 ? 'nothing resolved yet' : `Created → resolved · ${fmtNumber(kpis.resolutionSample)} of ${fmtNumber(kpis.resolvedCount)} have a recorded time`} tone="neutral" drill={pd('resolution-timed', 'Conversations behind the resolution time')} />
         </div>
         <div className="mb-6"><DefinitionChanges page="performance" /></div>
         </>

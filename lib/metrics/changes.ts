@@ -68,6 +68,14 @@ export const DEFINITION_CHANGES: DefinitionChange[] = [
     findings: 'DASH-04, INS-04',
   },
   {
+    id: 'resolution-time',
+    pages: ['performance'],
+    what: 'Average resolution time',
+    was: 'Created to the conversation\u2019s last edit, labelled approximate (a conversation edited after it was resolved looked slower).',
+    now: 'Created to the moment it was resolved (recorded since 14 Dec 2026). A conversation resolved before that has no recorded moment and is left out of the average; the tile says how many of the resolved conversations are in it.',
+    findings: 'INS-16',
+  },
+  {
     id: 'response-times',
     pages: ['dashboard', 'performance', 'admin'],
     what: 'First response, Average response',

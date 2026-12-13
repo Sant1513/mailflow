@@ -63,7 +63,7 @@ export const GET = withErrorHandling(async (req) => {
   const [rows, records] = await Promise.all([
     prisma.conversation.findMany({
       where,
-      select: { id: true, status: true, assigneeId: true, createdAt: true, updatedAt: true, unread: true },
+      select: { id: true, status: true, assigneeId: true, createdAt: true, updatedAt: true, resolvedAt: true, unread: true },
     }),
     // The page's conversations (range, agent, status, tag) are the sample: the first response of the people who wrote in them.
     responseRecords({ workspaceId }, {}, where),
@@ -106,8 +106,9 @@ export const GET = withErrorHandling(async (req) => {
     if (resolved.has(conv.status)) {
       const rKey = istDayOf(conv.updatedAt)!;
       if (dayBuckets.has(rKey)) dayBuckets.get(rKey)!.resolved++;
-      const resMs = (conv.updatedAt.getTime() - conv.createdAt.getTime()) / 60_000;
-      resolutionValues.push(resMs);
+      // Resolution time = created → resolved, from the moment the conversation turned resolved (Conversation.resolvedAt, INS-16).
+      // One resolved before that was recorded has no such moment, so it is left out of the average, never guessed from its last edit.
+      if (conv.resolvedAt) resolutionValues.push(Math.max(0, conv.resolvedAt.getTime() - conv.createdAt.getTime()) / 60_000);
     }
 
     // Per-agent tracking
@@ -169,6 +170,8 @@ export const GET = withErrorHandling(async (req) => {
       frtFormatted: fmtMinutes(response.medianMinutes),
       frtP90Formatted: fmtMinutes(response.p90Minutes),
       resolutionMinutes: avgMinutes(resolutionValues),
+      /** How many of the resolved conversations have a recorded resolution moment (the average's sample). */
+      resolutionSample: resolutionValues.length,
       resolutionFormatted: fmtMinutes(avgMinutes(resolutionValues)),
     },
     agents,

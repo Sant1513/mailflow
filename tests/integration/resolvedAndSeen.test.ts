@@ -125,6 +125,51 @@ describe.skipIf(!hasScratch)('resolvedAt and lastSeenAt on the scratch database'
     expect(Date.now() - (await prisma.user.findUnique({ where: { id: U.e } }))!.lastSeenAt!.getTime()).toBeLessThan(10_000);
   });
 
+  it('Performance "Avg resolution time" is created → resolvedAt (INS-16): the sample, the tile and the drill list agree, and an unrecorded one is left out, not guessed', async () => {
+    session.current = { userId: U.a, organizationId: ORG, orgUnitId: null, workspaceId: W1, homeWorkspaceId: W1, role: 'SUPER_ADMIN', status: 'ACTIVE', email: 'a@e2e71.example.com', name: 'a' };
+    const at = (hhmm: string) => new Date(`2026-11-10T${hhmm}:00Z`);
+    const ids = ['e2e_p71_1', 'e2e_p71_2', 'e2e_p71_3', 'e2e_p71_4'];
+    await seed(prisma, async (tx) => {
+      // the drill list shows the mailbox and the person, so those rows must exist
+      await tx.emailProviderAccount.create({ data: { id: 'e2e_acc71', organizationId: ORG, workspaceId: W1, userId: U.a, emailAddress: 'sender71@e2e71.example.com' } });
+      await tx.contact.create({ data: { id: 'e2e_ct71', organizationId: ORG, workspaceId: W1, name: 'Contact 71', primaryEmail: 'contact71@x.example.com' } });
+      const c = (id: string, status: 'OPEN' | 'RESOLVED' | 'CLOSED', createdAt: Date, resolvedAt: Date | null) =>
+        tx.conversation.create({ data: { id, organizationId: ORG, workspaceId: W1, ownerId: U.a, contactId: 'e2e_ct71', recipientEmail: `${id}@x.example.com`, subject: id, emailProviderAccountId: 'e2e_acc71', status, createdAt, resolvedAt, assigneeId: U.e } });
+      await c(ids[0]!, 'RESOLVED', at('04:00'), at('04:30')); // 30 min
+      await c(ids[1]!, 'CLOSED', at('05:00'), at('07:00')); // 120 min
+      await c(ids[2]!, 'RESOLVED', at('06:00'), null); // resolved before resolvedAt was recorded: its last edit is today, which would make it weeks long
+      await c(ids[3]!, 'OPEN', at('06:30'), null);
+    });
+    try {
+      const { GET } = await import('@/app/api/performance/route');
+      const res = await GET(new Request(`http://x/api/performance?from=2026-11-10&to=2026-11-10&assigneeId=${U.e}`), {});
+      const { kpis } = await res.json();
+      expect(kpis.total).toBe(4);
+      expect(kpis.resolvedCount).toBe(3);
+      expect(kpis.resolutionSample).toBe(2);
+      expect(kpis.resolutionMinutes).toBe(75); // (30 + 120) / 2
+
+      const { loadDrill } = await import('@/lib/analytics/drill');
+      const list = (view: string) => loadDrill({
+        kind: 'performance', scope: { workspaceId: W1 }, organizationId: ORG, isSuperAdmin: true, isAdmin: true, view, since: '2026-11-10', until: '2026-11-10',
+        page: 1, skip: 0, take: 50, withBody: false, params: new URLSearchParams({ assigneeId: U.e }),
+      });
+      const timed = await list('resolution-timed');
+      expect(timed.total).toBe(kpis.resolutionSample);
+      expect(timed.rows.map((r) => r.id).sort()).toEqual([ids[0], ids[1]]);
+      expect((await list('resolved')).total).toBe(kpis.resolvedCount);
+
+      // an independent SQL of a different shape
+      const [sql] = await prisma.$queryRaw<{ n: bigint; avg: number }[]>`
+        SELECT COUNT(*) AS n, ROUND(AVG(EXTRACT(EPOCH FROM (c."resolvedAt" - c."createdAt")) / 60))::float AS avg
+        FROM "Conversation" c WHERE c."assigneeId" = ${U.e} AND c."status" IN ('RESOLVED','CLOSED') AND c."resolvedAt" IS NOT NULL`;
+      expect(Number(sql!.n)).toBe(kpis.resolutionSample);
+      expect(Number(sql!.avg)).toBe(kpis.resolutionMinutes);
+    } finally {
+      await prisma.conversation.deleteMany({ where: { id: { in: ids } } });
+    }
+  });
+
   it('resolving and reopening through the inbox API stamps and clears resolvedAt', async () => {
     session.current = { userId: U.a, organizationId: ORG, orgUnitId: null, workspaceId: W1, homeWorkspaceId: W1, role: 'SUPER_ADMIN', status: 'ACTIVE', email: 'a@e2e71.example.com', name: 'a' };
     const { POST } = await import('@/app/api/inbox/bulk/route');
