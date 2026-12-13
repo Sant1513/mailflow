@@ -217,6 +217,22 @@ export async function campaignOutcomeIds(
 }
 
 /** Raw human open hits per campaign on delivered emails (every pixel fetch that counts as a person, ≥ 60 s after the send): the "Total opens" of a campaign. */
+/**
+ * The individual hits behind "Total opens" / "Total clicks" of a campaign: every OPEN (or CLICK) hit by a person, after the too-fast
+ * limit, on an email that was delivered. One email opened five times is five hits here and one in the unique count.
+ * Newest first; `ids` are EmailTrackingEvent ids, one page of them.
+ */
+export async function engagementHitIds(filter: EngagementFilter, type: 'OPEN' | 'CLICK', page: { skip?: number; take?: number } = {}): Promise<{ total: number; ids: string[] }> {
+  const cohort = engagementCohortSql(null, {}, filter);
+  const secs = type === 'OPEN' ? OPEN_MIN_SECONDS : CLICK_MIN_SECONDS;
+  const where = Prisma.sql`g.delivered AND e."type" = ${type} AND e."automated" = false AND e."createdAt" >= g."sentAt" + make_interval(secs => ${secs})`;
+  const [count, rows] = await Promise.all([
+    prisma.$queryRaw<{ n: number }[]>`${cohort} SELECT count(*)::int AS n FROM g JOIN "EmailTrackingEvent" e ON e."emailJobId" = g."id" WHERE ${where}`,
+    prisma.$queryRaw<{ id: string }[]>`${cohort} SELECT e."id" FROM g JOIN "EmailTrackingEvent" e ON e."emailJobId" = g."id" WHERE ${where} ORDER BY e."createdAt" DESC, e."id" LIMIT ${page.take ?? 50} OFFSET ${page.skip ?? 0}`,
+  ]);
+  return { total: n(count[0]?.n), ids: rows.map((r) => r.id) };
+}
+
 export async function campaignOpenHits(campaignIds: string[]): Promise<Map<string, number>> {
   const out = new Map<string, number>(campaignIds.map((id) => [id, 0]));
   if (!campaignIds.length) return out;

@@ -20,6 +20,7 @@ import { Search, X } from 'lucide-react';
 import { ListPager } from '@/components/ui/ListPager';
 import { SortTh } from '@/components/ui/SortTh';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 import { sortRows, nextSort, type SortDir } from '@/lib/ui/sort';
 
 interface Simulation {
@@ -1204,10 +1205,10 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
           </div>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: 'Unique opens', value: s.opens, sub: `${s.openRate}% open rate`, good: s.opens > 0, drill: cd('unique-opens', 'People who opened') },
+              { label: 'Unique opens', value: s.opens, sub: `${s.openRate}% open rate`, good: s.opens > 0, drill: cd('emails-sent', 'Emails a person opened', { outcome: 'opened' }) },
               { label: 'Total opens', value: s.totalOpens, sub: `${s.avgOpensPerOpener || 0} per person who opened`, good: s.totalOpens > 0, drill: cd('opens', 'Every open') },
-              { label: 'Clicked', value: s.clicks, sub: `${s.clickRate}% click rate · ${s.totalClicks} clicks in all`, good: s.clicks > 0, drill: cd('unique-clicks', 'People who clicked') },
-              { label: 'Replied', value: s.replied, sub: `${s.replyRate}% reply rate`, good: s.replied > 0, drill: cd('conversations', 'Conversations that started from this campaign') },
+              { label: 'Clicked', value: s.clicks, sub: `${s.clickRate}% click rate · ${s.totalClicks} clicks in all`, good: s.clicks > 0, drill: cd('emails-sent', 'Emails with a link clicked', { outcome: 'clicked' }) },
+              { label: 'Replied', value: s.replied, sub: `${s.replyRate}% reply rate`, good: s.replied > 0, drill: cd('emails-sent', 'Emails a person replied to', { outcome: 'replied' }) },
             ].map((k) => (
               <Drill key={k.label} spec={k.drill} block>
               <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card">
@@ -1220,7 +1221,7 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
           </div>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: 'Not opened', value: s.unopened, sub: 'Sent, no open recorded (images blocked also counts)', drill: cd('emails-sent', 'Sent, but no open recorded', { engagement: 'unopened' }) },
+              { label: 'Not opened', value: s.unopened, sub: 'Delivered, no open recorded (images blocked also counts)', drill: cd('emails-sent', 'Delivered, but no open recorded', { outcome: 'unopened' }) },
               { label: 'Opened more than once', value: s.repeatOpeners, sub: 'Re-read or forwarded: a sign of interest', good: s.repeatOpeners > 0, drill: cd('unique-opens', 'People who opened more than once', { min: '2' }) },
               { label: 'Click-to-open', value: `${s.clickToOpenRate}%`, sub: 'Of those who opened, who clicked', drill: cd('unique-clicks', 'People who clicked') },
               { label: 'Median time to open', value: fmtDuration(s.medianSecondsToOpen), sub: 'From sending to the first open', drill: cd('unique-opens', 'People who opened') },
@@ -1236,8 +1237,8 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
           </div>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: 'Delivered', value: s.delivered, sub: 'Sent minus bounced', drill: cd('emails-sent', 'Emails sent') },
-              { label: 'Bounced', value: s.bounced, sub: `${s.bounceRate}% bounce rate · added to suppression`, warn: s.bounced > 0, drill: cd('suppressions', 'Bounced addresses', { view: 'bounced' }) },
+              { label: 'Delivered', value: s.delivered, sub: 'Sent minus bounced', drill: cd('emails-sent', 'Emails delivered', { outcome: 'delivered' }) },
+              { label: 'Bounced', value: s.bounced, sub: `${s.bounceRate}% bounce rate · addresses added to the blocked list`, warn: s.bounced > 0, drill: cd('emails-sent', 'Emails that bounced', { outcome: 'bounced' }) },
               { label: 'Opened within 1 hour', value: sp.within1h, sub: `${sp.within24h} within a day · ${sp.later} later`, drill: cd('unique-opens', 'People who opened') },
               { label: 'Best hour to open', value: bestHour >= 0 && Math.max(...ins.opensByHour) > 0 ? hours[bestHour] : '—', sub: 'India time', drill: cd('unique-opens', 'People who opened') },
             ].map((k) => (
@@ -1250,6 +1251,7 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
             </Drill>
             ))}
           </div>
+          <div className="mt-3"><DefinitionChanges page="campaigns" /></div>
           {data?.trend?.length > 0 && <MiniChart trend={data.trend} />}
           {ins && (
             <div className="mt-4 grid gap-3 lg:grid-cols-2">

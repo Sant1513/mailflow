@@ -29,10 +29,10 @@ export const DEFINITION_CHANGES: DefinitionChange[] = [
   },
   {
     id: 'replies',
-    pages: ['dashboard'],
+    pages: ['dashboard', 'campaigns'],
     what: 'Replies received and Reply rate',
-    was: 'All human reply messages, Recruiter Bulk Send included, divided by campaign emails sent (about 1%).',
-    now: 'Replies received counts campaign and Quick Send replies only. Reply rate is emails that got a reply divided by delivered emails (about 0.1%). Recruiter Bulk replies are shown on their own.',
+    was: 'Dashboard: all human reply messages, Recruiter Bulk Send included, divided by campaign emails sent (about 1%). A campaign page counted every conversation on its threads, including our own sent copy, and could show 100% replied.',
+    now: 'Replies received counts campaign and Quick Send replies only. Reply rate is emails that got a reply from a person (in the same thread and mailbox) divided by delivered emails (about 0.1%). Recruiter Bulk replies are shown on their own.',
     findings: 'DASH-02, CAMP-01',
   },
   {

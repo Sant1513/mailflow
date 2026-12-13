@@ -7,7 +7,7 @@ import { htmlToText } from '@/lib/editor/convert';
 import { conversationScope, type Scope } from '@/lib/analytics/metrics';
 import { AWAITING_REPLY_STATUSES, conversationBucketWhere, NEEDS_REPLY_STATUSES, VISIBLE_CONVERSATION } from '@/lib/metrics/conversations';
 import { responseConversationIds, type ResponseView } from '@/lib/metrics/responseTimes';
-import { campaignOutcomeIds, ENGAGEMENT_OUTCOMES, type EngagementChannel, type EngagementOutcome } from '@/lib/metrics/engagement';
+import { campaignOutcomeIds, engagementHitIds, ENGAGEMENT_OUTCOMES, type EngagementChannel, type EngagementOutcome } from '@/lib/metrics/engagement';
 import { replyMessageWhere, type ReplyChannelFilter } from '@/lib/metrics/replies';
 import { suppressionWhere } from '@/lib/metrics/unsubscribes';
 import { recruiterReplyCte } from '@/lib/metrics/recruiter';
@@ -543,7 +543,10 @@ async function followUps(c: DrillQuery): Promise<Loaded> {
 
 async function trackingEvents(c: DrillQuery, type: 'OPEN' | 'CLICK'): Promise<Loaded> {
   const range = istRange(c.since, c.until);
-  const where: Prisma.EmailTrackingEventWhereInput = {
+  // One campaign: the hits its "Total opens" / "Total clicks" counted (lib/metrics/engagement.ts): by a person, after the too-fast limit, on a delivered email.
+  const campaign = c.campaignId ? await prisma.campaign.findFirst({ where: campaignWhere(c), select: { id: true } }) : null;
+  const picked = c.campaignId ? (campaign ? await engagementHitIds({ campaignId: c.campaignId }, type, { skip: c.skip, take: c.take }) : { total: 0, ids: [] as string[] }) : null;
+  const where: Prisma.EmailTrackingEventWhereInput = picked ? { id: { in: picked.ids } } : {
     automated: false,
     type,
     campaign: campaignWhere(c),
@@ -551,9 +554,9 @@ async function trackingEvents(c: DrillQuery, type: 'OPEN' | 'CLICK'): Promise<Lo
     ...(c.q ? { OR: [{ email: ci(c.q) }, { url: ci(c.q) }, { emailJob: { subject: ci(c.q) } }] } : {}),
   };
   const [total, events] = await Promise.all([
-    prisma.emailTrackingEvent.count({ where }),
+    picked ? Promise.resolve(picked.total) : prisma.emailTrackingEvent.count({ where }),
     prisma.emailTrackingEvent.findMany({
-      where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take,
+      where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], ...(picked ? {} : { skip: c.skip, take: c.take }),
       select: { id: true, email: true, url: true, userAgent: true, createdAt: true, campaign: { select: { id: true, name: true } }, emailJob: { select: { subject: true, sentAt: true, fromEmail: true } } },
     }),
   ]);
