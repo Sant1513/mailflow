@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { fmtDateTime, fmtNumber } from '@/lib/format';
 import { ResultsStrip } from '@/components/campaign/ResultsStrip';
 import { DefinitionChangedNote } from '@/components/ui/DefinitionChangedNote';
+import { TrendChart, TREND_COLORS } from '@/components/analytics/TrendChart';
+import { ChartFrame } from '@/components/ui/ChartFrame';
+import { fillDays } from '@/lib/ui/trend';
 import { resultMeasures } from '@/lib/campaigns/resultRates';
 import { hasResults as campaignHasResults, resolveTab, resolveView, showPreSendReview, viewQuery, type AnalyticsTabKey, type CampaignView } from '@/lib/campaigns/pageView';
 import { LoadError, loadErrorMessage } from '@/components/ui/LoadError';
@@ -979,43 +982,26 @@ function statCount(data: any, tab: AnalyticsTabKey): number {
   return ({ overview: s.audience, sent: s.sent, read: s.opens, clicked: s.clicks, replied: s.replied, unopened: s.unopened, failed: s.failed } as Record<string, number>)[tab] ?? 0;
 }
 
+/** Messages per day: Sent, Opens, Clicks and Failed side by side (or as lines), never stacked (audit VIS-17). */
 function MiniChart({ trend }: { trend: { day: string; sent: number; opens: number; clicks: number; failed: number }[] }) {
   if (!trend?.length) return null;
-  const maxVal = Math.max(...trend.map((d) => Math.max(d.sent, d.opens, d.clicks, d.failed)), 1);
-  const H = 80;
-  const series = [
-    { key: 'sent' as const,   color: 'bg-primary/70',   label: 'Sent' },
-    { key: 'opens' as const,  color: 'bg-blue-400/70',  label: 'Opened' },
-    { key: 'clicks' as const, color: 'bg-green-400/70', label: 'Clicked' },
-    { key: 'failed' as const, color: 'bg-destructive/70', label: 'Failed' },
-  ];
+  const days = fillDays(trend.map((d) => d.day));
+  const byDay = new Map(trend.map((d) => [d.day, d]));
+  const col = (k: 'sent' | 'opens' | 'clicks' | 'failed') => days.map((d) => byDay.get(d)?.[k] ?? 0);
   return (
     <div className="mt-4 rounded-lg border bg-card p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-semibold">Campaign messages (per day)</span>
-        <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-          {series.map((s) => (
-            <span key={s.key} className="flex items-center gap-1">
-              <span className={`inline-block h-2.5 w-2.5 rounded-sm ${s.color}`} />{s.label}
-            </span>
-          ))}
-        </div>
-      </div>
-      <div className="flex items-end gap-0.5 overflow-x-auto" style={{ height: H + 4 }}>
-        {trend.map((d) => (
-          <div key={d.day} className="group relative flex min-w-0 flex-1 flex-col justify-end gap-px"
-            title={`${d.day}\nSent: ${d.sent}  Opened: ${d.opens}  Clicked: ${d.clicks}  Failed: ${d.failed}`}>
-            {series.map((s) => (
-              <div key={s.key} className={`w-full rounded-sm ${s.color}`}
-                style={{ height: d[s.key] > 0 ? Math.max(2, Math.round((d[s.key] / maxVal) * H / series.length)) : 0 }} />
-            ))}
-          </div>
-        ))}
-      </div>
-      <div className="mt-1 flex justify-between text-[10px] text-faint">
-        <span>{trend[0]?.day}</span>
-        <span>{trend[trend.length - 1]?.day}</span>
-      </div>
+      <h3 className="mb-3 text-sm font-semibold">Campaign messages (per day)</h3>
+      <TrendChart
+        label="Emails sent, opens, clicks and failures per day for this campaign"
+        days={days}
+        series={[
+          { key: 'sent', name: 'Sent', color: TREND_COLORS.primary, values: col('sent') },
+          { key: 'opens', name: 'Opens', color: TREND_COLORS.info, values: col('opens'), dash: '6 3' },
+          { key: 'clicks', name: 'Clicks', color: TREND_COLORS.success, values: col('clicks'), dash: '2 3' },
+          { key: 'failed', name: 'Failed', color: TREND_COLORS.warning, values: col('failed'), dash: '10 3 2 3' },
+        ]}
+        note="Opens and clicks count every time, so one person can add several; the Results strip counts people. Days are India days."
+      />
     </div>
   );
 }
@@ -1142,18 +1128,23 @@ function TabRows({ tab, tabData, loading, view, onView, page, onPage }: {
 
 function Bars({ title, values, labels, color = 'bg-primary/70', note }: { title: string; values: number[]; labels: string[]; color?: string; note?: string }) {
   const max = Math.max(...values, 1);
+  const peak = Math.max(...values, 0) > 0 ? values.indexOf(Math.max(...values)) : -1;
   return (
     <div className="rounded-lg border bg-card p-4">
-      <div className="mb-2 text-sm font-semibold">{title}</div>
-      <div className="flex h-24 items-end gap-0.5">
-        {values.map((v, i) => (
-          <div key={i} className="flex h-full min-w-0 flex-1 flex-col justify-end" title={`${labels[i]}: ${v}`}>
-            <div className={`w-full rounded-sm ${color}`} style={{ height: v > 0 ? `${Math.max(3, (v / max) * 100)}%` : 0 }} />
-          </div>
-        ))}
+      <h3 className="mb-2 text-sm font-semibold">{title}</h3>
+      <ChartFrame label={title} labels={labels} series={[{ name: 'Count', values }]} xLabel="Hour">
+        <div className="flex h-24 items-end gap-0.5">
+          {values.map((v, i) => (
+            <div key={i} className="flex h-full min-w-0 flex-1 flex-col justify-end" title={`${labels[i]}: ${fmtNumber(v)}`}>
+              <div className={`w-full rounded-sm ${color}`} style={{ height: v > 0 ? `${Math.max(3, (v / max) * 100)}%` : 0 }} />
+            </div>
+          ))}
+        </div>
+        <div className="mt-1 flex justify-between text-[11px] text-muted-foreground"><span>{labels[0]}</span><span>{labels[Math.floor(labels.length / 2)]}</span><span>{labels[labels.length - 1]}</span></div>
+      </ChartFrame>
+      <div className="mt-1 text-xs text-muted-foreground">
+        {peak >= 0 ? `Most at ${labels[peak]}: ${fmtNumber(values[peak])}. ` : 'Nothing yet. '}{note}
       </div>
-      <div className="mt-1 flex justify-between text-[10px] text-faint"><span>{labels[0]}</span><span>{labels[Math.floor(labels.length / 2)]}</span><span>{labels[labels.length - 1]}</span></div>
-      {note && <div className="mt-1 text-xs text-muted-foreground">{note}</div>}
     </div>
   );
 }

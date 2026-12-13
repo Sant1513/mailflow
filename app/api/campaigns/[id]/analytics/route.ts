@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/client';
 import { requireSession } from '@/lib/auth/session';
+import { istDayOf } from '@/lib/format';
 import { withErrorHandling } from '@/lib/api/respond';
 import { EmailJobStatus, Prisma } from '@prisma/client';
 import {
@@ -14,7 +15,7 @@ function bucketByDay(dates: (Date | null | undefined)[]): Map<string, number> {
   const m = new Map<string, number>();
   for (const d of dates) {
     if (!d) continue;
-    const key = d.toISOString().slice(0, 10);
+    const key = istDayOf(d)!; // India day, like the hour bars (CAMP-15)
     m.set(key, (m.get(key) ?? 0) + 1);
   }
   return m;

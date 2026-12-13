@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { LoadGate } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { fmtDate, fmtTime } from '@/lib/format';
+import { ResponsiveTable } from '@/components/ui/ResponsiveTable';
 
 type Status = 'ok' | 'warn' | 'bad';
 interface Check { status: Status; label: string; detail: string; rate?: number }
@@ -186,28 +187,17 @@ export default function DeliverabilityPage() {
             {report.recentBounces.length === 0 ? (
               <p className="text-sm text-muted-foreground">No bounces. 🎉</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="text-left text-xs text-muted-foreground">
-                    <tr>
-                      <th className="py-1 pr-3 font-medium">Address</th>
-                      <th className="py-1 pr-3 font-medium">Why</th>
-                      <th className="py-1 pr-3 font-medium">Campaign</th>
-                      <th className="py-1 font-medium">When</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.recentBounces.map((b) => (
-                      <tr key={b.email} className="border-t border-border-subtle align-top">
-                        <td className="py-1.5 pr-3">{b.email}</td>
-                        <td className="max-w-md py-1.5 pr-3 text-xs text-muted-foreground">{b.detail ?? '—'}</td>
-                        <td className="py-1.5 pr-3 text-xs">{b.campaign ? <Link href={`/campaigns/${b.campaign.id}`} className="underline">{b.campaign.name}</Link> : '—'}</td>
-                        <td className="whitespace-nowrap py-1.5 text-xs text-muted-foreground">{fmtDate(b.createdAt)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ResponsiveTable
+                label="Recent bounces"
+                rows={report.recentBounces}
+                rowKey={(b) => b.email}
+                columns={[
+                  { key: 'email', header: 'Address', role: 'title', cell: (b) => b.email },
+                  { key: 'campaign', header: 'Campaign', role: 'key', cell: (b) => (b.campaign ? <Link href={`/campaigns/${b.campaign.id}`} className="underline">{b.campaign.name}</Link> : '—') },
+                  { key: 'when', header: 'When', role: 'key', className: 'whitespace-nowrap text-xs text-muted-foreground', cell: (b) => fmtDate(b.createdAt) },
+                  { key: 'why', header: 'Why', className: 'max-w-md text-xs text-muted-foreground', cell: (b) => b.detail ?? '—' },
+                ]}
+              />
             )}
           </section>
         </div>

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { istDayEndExclusive, istDayStart } from '@/lib/dates/istRange';
+import { istDayOf } from '@/lib/format';
 import { prisma } from '@/lib/db/client';
 import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
@@ -43,6 +44,14 @@ export const GET = withErrorHandling(async (req) => {
   // IST days: the To day counts in full (lib/dates/istRange.ts).
   const from = fromParam ? istDayStart(fromParam) : new Date(Date.now() - 30 * 86_400_000);
   const to = toParam ? new Date(istDayEndExclusive(toParam).getTime() - 1) : new Date();
+  // A malformed date used to reach the database as "Invalid Date" and fail with a 500; a range over a
+  // year would build thousands of day buckets (INS-17).
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+    return NextResponse.json({ error: 'From and To must be dates like 2026-12-13.' }, { status: 400 });
+  }
+  if (to.getTime() - from.getTime() > 400 * 86_400_000) {
+    return NextResponse.json({ error: 'Pick a range of at most 13 months.' }, { status: 400 });
+  }
 
   const where: any = {
     workspaceId,
@@ -114,17 +123,17 @@ export const GET = withErrorHandling(async (req) => {
 
   // Day-by-day buckets
   const dayBuckets = new Map<string, { opened: number; resolved: number; }>();
-  const cursor = new Date(from);
-  while (cursor <= to) {
-    dayBuckets.set(cursor.toISOString().slice(0, 10), { opened: 0, resolved: 0 });
-    cursor.setDate(cursor.getDate() + 1);
+  // One bucket per India calendar day (INS-17): the old UTC keys labelled every bar one day early and
+  // dropped the last India day. 24 h steps are exact because India has no daylight saving.
+  for (let t = from.getTime(); t <= to.getTime(); t += 86_400_000) {
+    dayBuckets.set(istDayOf(t)!, { opened: 0, resolved: 0 });
   }
 
   for (const conv of conversations) {
-    const dayKey = conv.createdAt.toISOString().slice(0, 10);
+    const dayKey = istDayOf(conv.createdAt)!;
     if (dayBuckets.has(dayKey)) dayBuckets.get(dayKey)!.opened++;
     if (resolved.has(conv.status)) {
-      const rKey = conv.updatedAt.toISOString().slice(0, 10);
+      const rKey = istDayOf(conv.updatedAt)!;
       if (dayBuckets.has(rKey)) dayBuckets.get(rKey)!.resolved++;
       const resMs = (conv.updatedAt.getTime() - conv.createdAt.getTime()) / 60_000;
       resolutionValues.push(resMs);

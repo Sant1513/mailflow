@@ -5,6 +5,8 @@ import { DateInput } from '@/components/ui/DateInput';
 import { istYmd } from '@/lib/dates/istRange';
 import { LoadGate } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { TrendChart, TREND_COLORS } from '@/components/analytics/TrendChart';
+import { fmtNumber } from '@/lib/format';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -72,134 +74,23 @@ function SkeletonTile() {
   );
 }
 
-// ─── SVG Bar Chart ────────────────────────────────────────────────────────────
+// ─── Weekly chart ─────────────────────────────────────────────────────────────
 
-const CHART_LEFT = 40;
-const CHART_TOP = 10;
-const CHART_BOTTOM = 35;
-const CHART_MAX_BAR_H = 140;
-const CHART_TOTAL_W = 600;
-const CHART_TOTAL_H = 200;
-const CHART_W = CHART_TOTAL_W - CHART_LEFT - 10;
-const CHART_H = CHART_TOTAL_H - CHART_TOP - CHART_BOTTOM; // 155
-
+// Axis text is 11 px and does not shrink with the screen (audit VIS-18); the same numbers are one tap away as a table.
 function WeeklyBarChart({ data }: { data: WeekPoint[] }) {
   if (data.length === 0) return null;
-
-  const maxValue = Math.max(...data.map((d) => Math.max(d.sent, d.signed)), 1);
-  const weekCount = data.length;
-  const weekWidth = CHART_W / weekCount;
-  const barWidth = Math.floor((weekWidth - 6) * 0.45);
-  const barGap = 3;
-  const baseline = CHART_TOP + CHART_H; // y-coordinate of x-axis
-
   return (
-    <svg
-      viewBox={`0 0 ${CHART_TOTAL_W} ${CHART_TOTAL_H}`}
-      xmlns="http://www.w3.org/2000/svg"
-      className="w-full"
-      role="img"
-      aria-label="Weekly signing trend chart"
-    >
-      {/* Y-axis grid lines */}
-      {[0, 0.25, 0.5, 0.75, 1].map((fraction) => {
-        const y = CHART_TOP + CHART_H - fraction * CHART_MAX_BAR_H;
-        const label = Math.round(fraction * maxValue);
-        return (
-          <g key={fraction}>
-            <line
-              x1={CHART_LEFT}
-              y1={y}
-              x2={CHART_TOTAL_W - 10}
-              y2={y}
-              stroke="currentColor"
-              strokeOpacity="0.1"
-              strokeWidth="1"
-            />
-            <text
-              x={CHART_LEFT - 4}
-              y={y + 4}
-              textAnchor="end"
-              fontSize="9"
-              fill="currentColor"
-              opacity="0.5"
-            >
-              {label}
-            </text>
-          </g>
-        );
-      })}
-
-      {/* Bars */}
-      {data.map((d, i) => {
-        const weekX = CHART_LEFT + i * weekWidth;
-        const centerX = weekX + weekWidth / 2;
-        const sentH = maxValue > 0 ? Math.round((d.sent / maxValue) * CHART_MAX_BAR_H) : 0;
-        const signedH = maxValue > 0 ? Math.round((d.signed / maxValue) * CHART_MAX_BAR_H) : 0;
-
-        const sentX = centerX - barWidth - barGap / 2;
-        const signedX = centerX + barGap / 2;
-
-        return (
-          <g key={d.week}>
-            {/* Sent bar (steel blue) */}
-            <rect
-              x={sentX}
-              y={baseline - sentH}
-              width={barWidth}
-              height={Math.max(sentH, 1)}
-              fill="#4682b4"
-              rx="2"
-              ry="2"
-            />
-            {/* Signed bar (green) */}
-            <rect
-              x={signedX}
-              y={baseline - signedH}
-              width={barWidth}
-              height={Math.max(signedH, 1)}
-              fill="#22c55e"
-              rx="2"
-              ry="2"
-            />
-            {/* X-axis label */}
-            <text
-              x={centerX}
-              y={baseline + 16}
-              textAnchor="middle"
-              fontSize="9"
-              fill="currentColor"
-              opacity="0.6"
-            >
-              {d.week}
-            </text>
-          </g>
-        );
-      })}
-
-      {/* X baseline */}
-      <line
-        x1={CHART_LEFT}
-        y1={baseline}
-        x2={CHART_TOTAL_W - 10}
-        y2={baseline}
-        stroke="currentColor"
-        strokeOpacity="0.2"
-        strokeWidth="1"
-      />
-
-      {/* Legend */}
-      <g>
-        <rect x={CHART_LEFT} y={CHART_TOTAL_H - 12} width={8} height={8} fill="#4682b4" rx="1" />
-        <text x={CHART_LEFT + 11} y={CHART_TOTAL_H - 4} fontSize="9" fill="currentColor" opacity="0.7">
-          Sent
-        </text>
-        <rect x={CHART_LEFT + 45} y={CHART_TOTAL_H - 12} width={8} height={8} fill="#22c55e" rx="1" />
-        <text x={CHART_LEFT + 56} y={CHART_TOTAL_H - 4} fontSize="9" fill="currentColor" opacity="0.7">
-          Signed
-        </text>
-      </g>
-    </svg>
+    <TrendChart
+      label="Documents sent for signing and signed, per week"
+      days={data.map((d) => d.week)}
+      labels={data.map((d) => d.week)}
+      kind="bars"
+      height={200}
+      series={[
+        { key: 'sent', name: 'Sent', color: TREND_COLORS.info, values: data.map((d) => d.sent) },
+        { key: 'signed', name: 'Signed', color: TREND_COLORS.success, values: data.map((d) => d.signed) },
+      ]}
+    />
   );
 }
 
@@ -317,6 +208,43 @@ export default function ReportsPage() {
         </div>
       )}
 
+      {/* ── Section 2: Campaigns ─────────────────────────────────────────── */}
+      <div className="mb-8">
+        <h2 className="mb-3 font-heading text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+          Campaigns
+        </h2>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {loading ? (
+            Array.from({ length: 3 }).map((_, i) => <SkeletonTile key={i} />)
+          ) : data ? (
+            <>
+              <KpiTile title="Emails Sent" value={fmtNumber(data.campaigns.emailsSent)} drill={rd('emails-sent', 'Campaign emails sent')} subtitle={<Drill spec={rd('campaigns', 'Campaigns created')}>{`${data.campaigns.total} campaign${data.campaigns.total === 1 ? '' : 's'}`}</Drill>} />
+              <KpiTile title="Open Rate" value={`${data.campaigns.openRate}%`} drill={rd('opens', 'Email opens')} />
+              <KpiTile title="Click Rate" value={`${data.campaigns.clickRate}%`} drill={rd('clicks', 'Link clicks')} subtitle={data.campaigns.failureRate > 0 ? <Drill spec={rd('emails-failed', 'Failed emails')}>{`${data.campaigns.failureRate}% failure rate`}</Drill> : undefined} />
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {/* ── Section 3: Inbox ─────────────────────────────────────────────── */}
+      <div className="mb-8">
+        <h2 className="mb-3 font-heading text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+          Inbox
+        </h2>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {loading ? (
+            Array.from({ length: 3 }).map((_, i) => <SkeletonTile key={i} />)
+          ) : data ? (
+            <>
+              <KpiTile title="Total Conversations" value={data.inbox.totalConversations} drill={rd('conversations', 'Conversations started')} />
+              <KpiTile title="Open" value={data.inbox.openCount} drill={rd('conversations', 'Open conversations', { view: 'open' })} />
+              <KpiTile title="Resolution Rate" value={`${data.inbox.resolutionRate}%`} drill={rd('conversations', 'Resolved conversations', { view: 'resolved' })} subtitle={`${data.inbox.resolvedCount} resolved`} />
+            </>
+          ) : null}
+        </div>
+      </div>
       {/* ── Section 1: Document Signing ──────────────────────────────────── */}
       <div className="mb-8">
         <h2 className="mb-3 font-heading text-sm font-semibold uppercase tracking-wider text-muted-foreground">
@@ -350,43 +278,6 @@ export default function ReportsPage() {
         )}
       </div>
 
-      {/* ── Section 2: Campaigns ─────────────────────────────────────────── */}
-      <div className="mb-8">
-        <h2 className="mb-3 font-heading text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-          Campaigns
-        </h2>
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {loading ? (
-            Array.from({ length: 3 }).map((_, i) => <SkeletonTile key={i} />)
-          ) : data ? (
-            <>
-              <KpiTile title="Emails Sent" value={data.campaigns.emailsSent.toLocaleString('en-IN')} drill={rd('emails-sent', 'Campaign emails sent')} subtitle={<Drill spec={rd('campaigns', 'Campaigns created')}>{`${data.campaigns.total} campaign${data.campaigns.total === 1 ? '' : 's'}`}</Drill>} />
-              <KpiTile title="Open Rate" value={`${data.campaigns.openRate}%`} drill={rd('opens', 'Email opens')} />
-              <KpiTile title="Click Rate" value={`${data.campaigns.clickRate}%`} drill={rd('clicks', 'Link clicks')} subtitle={data.campaigns.failureRate > 0 ? <Drill spec={rd('emails-failed', 'Failed emails')}>{`${data.campaigns.failureRate}% failure rate`}</Drill> : undefined} />
-            </>
-          ) : null}
-        </div>
-      </div>
-
-      {/* ── Section 3: Inbox ─────────────────────────────────────────────── */}
-      <div className="mb-8">
-        <h2 className="mb-3 font-heading text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-          Inbox
-        </h2>
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {loading ? (
-            Array.from({ length: 3 }).map((_, i) => <SkeletonTile key={i} />)
-          ) : data ? (
-            <>
-              <KpiTile title="Total Conversations" value={data.inbox.totalConversations} drill={rd('conversations', 'Conversations started')} />
-              <KpiTile title="Open" value={data.inbox.openCount} drill={rd('conversations', 'Open conversations', { view: 'open' })} />
-              <KpiTile title="Resolution Rate" value={`${data.inbox.resolutionRate}%`} drill={rd('conversations', 'Resolved conversations', { view: 'resolved' })} subtitle={`${data.inbox.resolvedCount} resolved`} />
-            </>
-          ) : null}
-        </div>
-      </div>
     </div>
     </LoadGate>
   );

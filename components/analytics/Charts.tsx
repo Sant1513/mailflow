@@ -12,6 +12,8 @@ import {
   YAxis,
 } from 'recharts';
 import type { DayPoint, FailureRatePoint } from '@/lib/analytics/series';
+import { ChartFrame, ChartLegend } from '@/components/ui/ChartFrame';
+import { fmtDayMonth } from '@/lib/format';
 
 // Chart colours come from the same tokens as the rest of the UI so the
 // charts follow the Masai palette without a second colour system.
@@ -30,9 +32,8 @@ const C = {
 };
 
 function shortDay(day: string) {
-  // "2026-09-05" -> "5 Sep"
-  const d = new Date(`${day}T00:00:00`);
-  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  // "2026-09-05" -> "5 Sep" (a calendar day, never shifted by the browser's time zone)
+  return fmtDayMonth(day);
 }
 
 const tooltipStyle = {
@@ -53,7 +54,7 @@ const axisProps = {
   tickLine: false as const,
 };
 
-export function DailyAreaChart({
+function DailyAreaPlain({
   series,
   label,
   color = 'primary',
@@ -85,7 +86,7 @@ export function DailyAreaChart({
   );
 }
 
-export function FailureRateChart({ series, height = 220 }: { series: FailureRatePoint[]; height?: number }) {
+function FailureRatePlain({ series, height = 220 }: { series: FailureRatePoint[]; height?: number }) {
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={series} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
@@ -107,7 +108,7 @@ export function FailureRateChart({ series, height = 220 }: { series: FailureRate
 }
 
 /** §36 approvals: requests, approvals and rejections per day (stacked). */
-export function ApprovalsChart({
+function ApprovalsPlain({
   series,
   height = 200,
 }: {
@@ -126,5 +127,59 @@ export function ApprovalsChart({
         <Bar dataKey="rejected" name="Rejected" fill={C.primary} radius={[3, 3, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>
+  );
+}
+
+// ── Accessible versions (audit VIS-08, G11, VIS-22): each chart is one named image with a written
+// summary, offers "View as table", and names its series with colour swatches. The drawing code above
+// is unchanged.
+
+export function DailyAreaChart(props: { series: DayPoint[]; label: string; color?: 'primary' | 'info'; height?: number }) {
+  return (
+    <ChartFrame
+      label={`${props.label} per day`}
+      labels={props.series.map((p) => shortDay(p.day))}
+      series={[{ name: props.label, values: props.series.map((p) => p.value) }]}
+    >
+      <DailyAreaPlain {...props} />
+    </ChartFrame>
+  );
+}
+
+export function FailureRateChart({ series, height }: { series: FailureRatePoint[]; height?: number }) {
+  return (
+    <ChartFrame
+      label="Failure rate per day"
+      labels={series.map((p) => shortDay(p.day))}
+      series={[{ name: 'Failure rate (%)', values: series.map((p) => p.ratePct) }]}
+      total={false}
+      format={(n) => `${n}%`}
+    >
+      <FailureRatePlain series={series} height={height} />
+    </ChartFrame>
+  );
+}
+
+/** Approvals per day: requested, approved and rejected side by side (not stacked), with a swatch legend. */
+export function ApprovalsChart({
+  series,
+  height,
+}: {
+  series: { day: string; submitted: number; approved: number; rejected: number }[];
+  height?: number;
+}) {
+  return (
+    <ChartFrame
+      label="Approval requests, approvals and rejections per day"
+      labels={series.map((p) => shortDay(p.day))}
+      series={[
+        { name: 'Requested', values: series.map((p) => p.submitted) },
+        { name: 'Approved', values: series.map((p) => p.approved) },
+        { name: 'Rejected', values: series.map((p) => p.rejected) },
+      ]}
+      legend={<ChartLegend items={[{ label: 'Requested', color: C.info }, { label: 'Approved', color: C.success }, { label: 'Rejected', color: C.primary }]} />}
+    >
+      <ApprovalsPlain series={series} height={height} />
+    </ChartFrame>
   );
 }
