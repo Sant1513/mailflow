@@ -49,6 +49,7 @@ export async function seedWorld(db: Db): Promise<World> {
       const where = { organizationId: w.orgId };
       const campaigns = (await tx.campaign.findMany({ where, select: { id: true } })).map((c: any) => c.id);
       await tx.emailTrackingEvent.deleteMany({ where: { campaignId: { in: campaigns } } });
+      await tx.record.deleteMany({ where: { id: { in: (await tx.emailJob.findMany({ where: { campaignId: { in: campaigns } }, select: { recordId: true } })).map((j: any) => j.recordId) } } });
       await tx.emailJob.deleteMany({ where: { campaignId: { in: campaigns } } });
       await tx.batch.deleteMany({ where: { campaignId: { in: campaigns } } });
       await tx.campaign.deleteMany({ where });
@@ -108,6 +109,8 @@ export async function seedEmail(db: Db, w: World, camp: { id: string; batchId: s
   const account = spec.accountId ?? (camp.workspaceId === w.ws ? w.accountId : w.account2Id);
   const thread = `thr_${id}`;
   await noFk(db, async (tx) => {
+    // The send's data row (the drill lists read it for the contact's name).
+    await tx.record.create({ data: { id: `rec_${id}`, datasetId: 'ds', data: {} } });
     await tx.emailJob.create({
       data: {
         id, batchId: camp.batchId, campaignId: camp.id, recordId: `rec_${id}`, templateVersionId: 'tv', toEmail: email, fromName: 'Sender', fromEmail: `sender@${w.tag}.example.com`, subject: `Hello ${spec.who}`, html: '<p>hi</p>',
@@ -147,4 +150,63 @@ export async function seedEmail(db: Db, w: World, camp: { id: string; batchId: s
     }
   });
   return id;
+}
+
+export interface ConversationSpec {
+  key: string;
+  status: 'OPEN' | 'IN_PROGRESS' | 'WAITING_FOR_STUDENT' | 'RESOLVED' | 'CLOSED';
+  /**
+   * human: we wrote and a person answered. ours-only: we wrote, nobody answered. auto-only: we wrote, an out-of-office came back.
+   * reports-only: only a bounce notice (a thread the Inbox hides).
+   */
+  kind: 'human' | 'ours-only' | 'auto-only' | 'reports-only';
+  workspaceId?: string;
+  unread?: boolean;
+  /** a Recruiter Bulk Send thread */
+  blastId?: string;
+  /** when we wrote first, and how long the person took to answer / we took to answer them (minutes) */
+  at?: Date;
+  personAnswersAfterMin?: number;
+  weAnswerAfterMin?: number;
+  assigneeId?: string;
+  gmailThreadId?: string;
+  accountId?: string;
+}
+
+/** Adds one conversation with the messages its kind implies. Returns its id. */
+export async function seedConversation(db: Db, w: World, spec: ConversationSpec): Promise<string> {
+  const id = `cv_${spec.key}_${w.tag}`;
+  const workspaceId = spec.workspaceId ?? w.ws;
+  const email = `${spec.key}@people.example.com`;
+  const at = spec.at ?? new Date(Date.now() - 86_400_000);
+  const account = spec.accountId ?? (workspaceId === w.ws ? w.accountId : w.account2Id);
+  const answered = new Date(at.getTime() + (spec.personAnswersAfterMin ?? 60) * 60_000);
+  await noFk(db, async (tx) => {
+    await tx.contact.create({ data: { id: `ct_${id}`, organizationId: w.orgId, workspaceId, primaryEmail: email } });
+    await tx.conversation.create({
+      data: {
+        id, organizationId: w.orgId, workspaceId, ownerId: w.userId, contactId: `ct_${id}`, recipientEmail: email, subject: `Subject ${spec.key}`, emailProviderAccountId: account,
+        gmailThreadId: spec.gmailThreadId ?? `thr_${id}`, status: spec.status, unread: !!spec.unread, recruiterBlastId: spec.blastId ?? null, assigneeId: spec.assigneeId ?? null, firstMessageAt: at, lastMessageAt: answered, createdAt: at,
+      },
+    });
+    const out = { direction: 'OUTBOUND' as const, senderEmail: `sender@${w.tag}.example.com`, recipientEmail: email, classification: 'UNKNOWN' as const, status: 'SENT' as const };
+    const inn = (classification: 'HUMAN_REPLY' | 'AUTO_REPLY' | 'BOUNCE') => ({ direction: 'INBOUND' as const, senderEmail: email, recipientEmail: `sender@${w.tag}.example.com`, classification, sentAt: answered, receivedAt: answered });
+    if (spec.kind !== 'reports-only') await tx.conversationMessage.create({ data: { id: `${id}_o1`, conversationId: id, sentAt: at, ...out } });
+    if (spec.kind === 'human') await tx.conversationMessage.create({ data: { id: `${id}_i1`, conversationId: id, ...inn('HUMAN_REPLY') } });
+    if (spec.kind === 'auto-only') await tx.conversationMessage.create({ data: { id: `${id}_i1`, conversationId: id, ...inn('AUTO_REPLY') } });
+    if (spec.kind === 'reports-only') await tx.conversationMessage.create({ data: { id: `${id}_i1`, conversationId: id, ...inn('BOUNCE') } });
+    if (spec.kind === 'human' && spec.weAnswerAfterMin !== undefined) {
+      await tx.conversationMessage.create({ data: { id: `${id}_o2`, conversationId: id, sentAt: new Date(answered.getTime() + spec.weAnswerAfterMin * 60_000), ...out } });
+    }
+  });
+  return id;
+}
+
+/** Adds a suppression row directly (a person who unsubscribed, a bounced address, a manual block…). */
+export async function seedSuppression(db: Db, w: World, spec: { email: string; reason: 'UNSUBSCRIBED' | 'BOUNCED' | 'MANUAL' | 'COMPLAINT'; workspaceId?: string; at?: Date; source?: string }) {
+  await noFk(db, async (tx) => {
+    await tx.emailSuppression.create({
+      data: { workspaceId: spec.workspaceId ?? w.ws, email: spec.email, reason: spec.reason as any, source: (spec.source ?? (spec.reason === 'BOUNCED' ? 'BOUNCE' : spec.reason === 'UNSUBSCRIBED' ? 'UNSUBSCRIBE' : 'MANUAL')) as any, createdAt: spec.at ?? new Date() },
+    });
+  });
 }

@@ -216,15 +216,16 @@ export async function campaignOutcomeIds(
   return { total: n(count[0]?.n), ids: rows.map((r) => r.id) };
 }
 
-/** Raw human open hits per campaign (every pixel fetch that counts as a person, ≥ 60 s after the send): the "Total opens" of a campaign. */
+/** Raw human open hits per campaign on delivered emails (every pixel fetch that counts as a person, ≥ 60 s after the send): the "Total opens" of a campaign. */
 export async function campaignOpenHits(campaignIds: string[]): Promise<Map<string, number>> {
   const out = new Map<string, number>(campaignIds.map((id) => [id, 0]));
   if (!campaignIds.length) return out;
   const rows = await prisma.$queryRaw<{ id: string; hits: number }[]>`
-    SELECT j."campaignId" AS id, count(*)::int AS hits
-    FROM "EmailTrackingEvent" e JOIN "EmailJob" j ON j."id" = e."emailJobId"
-    WHERE j."campaignId" = ANY(${campaignIds}::text[]) AND j."status" = 'SENT' AND e."type" = 'OPEN' AND e."automated" = false
-      AND e."createdAt" >= j."sentAt" + make_interval(secs => ${OPEN_MIN_SECONDS})
+    ${engagementCohortSql(null, {}, { campaignIds })}
+    SELECT g."campaignId" AS id, count(*)::int AS hits
+    FROM g JOIN "EmailTrackingEvent" e ON e."emailJobId" = g."id"
+    WHERE g.delivered AND e."type" = 'OPEN' AND e."automated" = false
+      AND e."createdAt" >= g."sentAt" + make_interval(secs => ${OPEN_MIN_SECONDS})
     GROUP BY 1`;
   for (const r of rows) out.set(r.id, n(r.hits));
   return out;

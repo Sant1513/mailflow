@@ -134,7 +134,7 @@ describeDb('campaign engagement reconciles', () => {
     }
     expect(byCampaign.get(main.id)).toMatchObject({ sent: 11 });                       // all time: a12 is sent too
     const hits = await eng.campaignOpenHits([main.id]);
-    expect(hits.get(main.id)).toBe(7);                                                  // raw human hits >= 60 s: a3 (1), a4 (3), a6 (1, it bounced but the hit is a hit), a7 (1), a12 (1)
+    expect(hits.get(main.id)).toBe(6);                                                  // raw human hits >= 60 s on DELIVERED emails: a3 (1), a4 (3), a7 (1), a12 (1); a6 bounced so its hit is not counted
   });
 
   it('a campaign whose thread has a human reply lists its conversation', async () => {
