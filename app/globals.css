@@ -39,6 +39,8 @@
   --success: 160 84% 30%;            /* emerald-700 for contrast on white   */
   --warning: 32 95% 38%;             /* amber-700                           */
   --info: 221 83% 45%;               /* blue-700                            */
+  --success-text: 160 84% 22%;       /* status-pill text: 5.1:1 on the tinted pill (the plain token was 3.5) */
+  --warning-text: 32 95% 28%;        /* status-pill text: 5.0:1 on the tinted pill (the plain token was 3.4) */
 
   --ring: 348 97% 47%;
   --radius-card: 16px;
@@ -73,6 +75,8 @@
   --ring: 348 97% 50%;
   --success: 160 64% 52%;           /* emerald-400                        */
   --warning: 43 96% 56%;            /* amber-400                          */
+  --success-text: 160 64% 52%;
+  --warning-text: 43 96% 56%;
   --info: 240 5% 72%;               /* neutral zinc (dark mode: black + Masai red only, no blue) */
 
   /* Pills, active tabs and primary buttons: Masai red, like the light theme's accent. */
@@ -223,8 +227,8 @@
     @apply inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium;
   }
   .badge-neutral { @apply bg-muted text-muted-foreground; }
-  .badge-success { @apply bg-success/15 text-success; }
-  .badge-warning { @apply bg-warning/15 text-warning; }
+  .badge-success { @apply bg-success/15; color: hsl(var(--success-text)); }
+  .badge-warning { @apply bg-warning/15; color: hsl(var(--warning-text)); }
   .badge-danger  { @apply bg-destructive/15 text-primary; }
   .badge-info    { @apply bg-info/15 text-info; }
 
