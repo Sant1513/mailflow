@@ -53,14 +53,20 @@ function KpiTile({
   subtitle?: React.ReactNode;
   drill?: DrillSpec;
 }) {
-  const tile = (
-    <div className={`rounded-lg border border-border bg-card p-4 ${drill ? 'transition hover:border-foreground/30 hover:shadow-card' : ''}`}>
+  // The subtitle sits OUTSIDE the tile's own drill button: it often holds drills of its own ("12 pending"), and a button inside a
+  // button cannot be reached or announced properly (axe nested-interactive, VIS-12).
+  const head = (
+    <>
       <div className="font-heading text-2xl font-bold text-foreground">{value}</div>
       <div className="mt-0.5 text-sm font-medium text-foreground">{title}</div>
+    </>
+  );
+  return (
+    <div className={`rounded-lg border border-border bg-card p-4 ${drill ? 'transition hover:border-foreground/30 hover:shadow-card' : ''}`}>
+      {drill ? <Drill spec={drill} block>{head}</Drill> : head}
       {subtitle && <div className="mt-0.5 text-xs text-muted-foreground">{subtitle}</div>}
     </div>
   );
-  return drill ? <Drill spec={drill} block>{tile}</Drill> : tile;
 }
 
 function SkeletonTile() {

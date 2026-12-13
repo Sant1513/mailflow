@@ -173,7 +173,7 @@ export default function PerformancePage() {
         </div>
         <div>
           <label className="mb-1 block text-xs font-medium text-muted-foreground">Agent</label>
-          <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} className="!py-1 text-sm">
+          <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} aria-label="Agent" className="!py-1 text-sm">
             <option value="">All agents</option>
             <option value="none">Unassigned</option>
             {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
@@ -181,7 +181,7 @@ export default function PerformancePage() {
         </div>
         <div>
           <label className="mb-1 block text-xs font-medium text-muted-foreground">Status</label>
-          <select value={status} onChange={(e) => setStatus(e.target.value)} className="!py-1 text-sm">
+          <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status" className="!py-1 text-sm">
             <option value="">All statuses</option>
             <option value="open">Open</option>
             <option value="resolved">Resolved</option>
@@ -191,12 +191,12 @@ export default function PerformancePage() {
         <div>
           <label className="mb-1 block text-xs font-medium text-muted-foreground">Tag</label>
           {tags.length > 0 ? (
-            <select value={tag} onChange={(e) => setTag(e.target.value)} className="!py-1 text-sm">
+            <select value={tag} onChange={(e) => setTag(e.target.value)} aria-label="Tag" className="!py-1 text-sm">
               <option value="">All tags</option>
               {tags.map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}
             </select>
           ) : (
-            <input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="tag name" className="!py-1 text-sm w-28" />
+            <input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="tag name" aria-label="Tag" className="!py-1 text-sm w-28" />
           )}
         </div>
         <button onClick={() => { setAssigneeId(''); setStatus(''); setTag(''); setPreset(30); }}

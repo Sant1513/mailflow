@@ -14,7 +14,7 @@
   --elevated: 240 6% 95%;            /* #f1f1f3  raised rows / hover        */
   --muted: 240 6% 96.5%;             /* #f5f5f7  subtle surface             */
   --muted-foreground: 240 4% 34%;    /* #52525a  body copy                  */
-  --faint: 240 4% 52%;               /* #7f7f87  captions / metadata        */
+  --faint: 240 4% 43%;               /* #69697a  captions / metadata: 5.4:1 on white, 4.8:1 on the page grey (was 3.9 / 3.5) */
   --foreground: 240 10% 7%;          /* #101014  headings / strong text     */
 
   --border: 240 6% 89%;              /* #e1e1e6  visible borders            */
@@ -61,7 +61,7 @@
   --elevated: 240 6% 13%;           /* #1f1f23  raised rows / hover        */
   --muted: 240 5% 10%;              /* #18181b  subtle surface            */
   --muted-foreground: 240 5% 65%;   /* #a1a1aa  body copy                 */
-  --faint: 240 4% 46%;              /* #71717a  captions / metadata       */
+  --faint: 240 4% 56%;              /* #8b8b94  captions / metadata: 5.5:1 on the card (was 3.9) */
   --foreground: 60 5% 96%;          /* #f5f5f4  headings / strong text    */
 
   --border: 0 0% 100% / 0.10;       /* white hairlines on glass           */

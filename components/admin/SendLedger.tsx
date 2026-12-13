@@ -255,13 +255,14 @@ export function SendLedger() {
               { label: 'People who sent', value: fmt(t.senders), note: 'launched something', drill: ld('ledger-senders', 'People who sent') },
             ].map((s) => (
               <StaggerItem key={s.label}>
-                <Drill spec={s.drill} block>
-                  <div className="panel lift h-full p-4">
+                {/* The note is outside the tile's drill button: it may hold a drill of its own (a button inside a button, VIS-12). */}
+                <div className="panel lift h-full p-4">
+                  <Drill spec={s.drill} block>
                     <div className={`font-heading text-2xl font-bold ${s.warn ? 'text-warning' : 'text-foreground'}`}><CountUp value={s.value} /></div>
                     <div className="mt-0.5 text-sm font-medium text-foreground">{s.label}</div>
-                    {s.note && <div className="text-xs text-faint">{s.noteDrill ? <Drill spec={s.noteDrill}>{s.note}</Drill> : s.note}</div>}
-                  </div>
-                </Drill>
+                  </Drill>
+                  {s.note && <div className="text-xs text-faint">{s.noteDrill ? <Drill spec={s.noteDrill}>{s.note}</Drill> : s.note}</div>}
+                </div>
               </StaggerItem>
             ))}
           </Stagger>
@@ -274,10 +275,11 @@ export function SendLedger() {
               const Icon = s.icon;
               const toggleType = () => set({ ltype: on ? filters.type.filter((x) => x !== s.key) : [...filters.type, s.key] });
               return (
-                <div key={s.key} role="button" tabIndex={0} onClick={toggleType} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleType(); } }} className={`panel lift flex cursor-pointer items-start gap-3 p-4 text-left ${on ? 'ring-2 ring-ink' : ''}`} title="Click the card to filter by this type; click a number to see the emails">
+                <div key={s.key} onClick={toggleType} className={`panel lift flex cursor-pointer items-start gap-3 p-4 text-left ${on ? 'ring-2 ring-ink' : ''}`} title="Click the card to filter by this type; click a number to see the emails">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white" style={{ background: s.color }}><Icon size={18} /></span>
                   <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-foreground">{s.label}</span>
+                    {/* The card is a mouse shortcut; the keyboard control is this button, because the card holds drills of its own (no button inside a button, VIS-12). */}
+                    <button type="button" aria-pressed={on} onClick={(e) => { e.stopPropagation(); toggleType(); }} className="block text-left text-sm font-semibold text-foreground">{s.label}</button>
                     <span className="block text-xs text-muted-foreground"><Drill spec={ld('ledger', `${s.label} sent`, { type: s.key, only: 'sent' })}>{fmt(r?.emails ?? 0)} emails</Drill> · <Drill spec={ld('ledger', `${s.label} · people reached`, { type: s.key, only: 'sent' })}>{fmt(r?.people ?? 0)} people</Drill></span>
                     <span className="block text-[11px] text-faint"><Drill spec={ld('ledger', `${s.label} from others' mailboxes`, { type: s.key, only: 'sent', borrowed: '1' })}>{fmt(r?.borrowed ?? 0)} from others&apos; mailboxes</Drill>{r?.failed ? <> · <Drill spec={ld('ledger', `${s.label} failed`, { type: s.key, only: 'failed' })}>{fmt(r.failed)} failed</Drill></> : ''}</span>
                   </span>

@@ -53,8 +53,9 @@ function fmtDuration(minutes: number | null): string {
 
 const n = (v: number) => v.toLocaleString('en-IN');
 
-// The sending chart's colours: campaigns and Quick Send in the brand pink, Recruiter Bulk blue, follow-ups green.
-const CAMPAIGN_COLOR = 'hsl(var(--primary) / 0.5)';
+// The sending chart's colours: campaigns and Quick Send in the solid brand red (a half-transparent fill was 2.5:1 on white and
+// 1.9:1 in dark, under the 3:1 a chart mark needs: VIS-09), Recruiter Bulk blue, follow-ups green.
+const CAMPAIGN_COLOR = 'hsl(var(--primary))';
 const RECRUITER_COLOR = 'hsl(var(--info))';
 const FOLLOWUP_COLOR = 'hsl(var(--success))';
 

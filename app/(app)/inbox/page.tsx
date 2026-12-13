@@ -305,7 +305,7 @@ export default function InboxPage() {
         {members.length > 0 && (
           <div className="mt-4">
             <div className="mb-1 text-[11px] font-semibold uppercase text-muted-foreground">Assignee</div>
-            <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} className="w-full rounded border bg-background px-2 py-1 text-xs">
+            <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} aria-label="Assignee" className="w-full rounded border bg-background px-2 py-1 text-xs">
               <option value="">All</option>
               <option value="none">Unassigned</option>
               {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
@@ -369,7 +369,7 @@ export default function InboxPage() {
               className="rounded border px-2 py-1 text-xs hover:bg-card">Mark unread</button>
             {members.length > 0 && (
               <div className="flex items-center gap-1">
-                <select value={bulkAssignee} onChange={(e) => setBulkAssignee(e.target.value)}
+                <select value={bulkAssignee} onChange={(e) => setBulkAssignee(e.target.value)} aria-label="Assign the selected conversations to"
                   className="rounded border bg-background px-1.5 py-1 text-xs">
                   <option value="">Assign to…</option>
                   <option value="__none">Unassign</option>
