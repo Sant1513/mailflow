@@ -10,7 +10,9 @@ import {
   FileText,
   FolderKanban,
   Gauge,
+  HeartPulse,
   History,
+  Home,
   Inbox,
   LayoutDashboard,
   Layers,
@@ -40,6 +42,7 @@ import {
 export const NAV_ICON: Record<string, LucideIcon> = {
   '/quick-send': Zap,
   '/quick-send-follow-up': Reply,
+  '/home': Home,
   '/dashboard': LayoutDashboard,
   '/inbox': Inbox,
   '/data': Database,
@@ -51,6 +54,7 @@ export const NAV_ICON: Record<string, LucideIcon> = {
   '/batches': Layers,
   '/suppressions': MailX,
   '/deliverability': ShieldCheck,
+  '/deliverability-health': HeartPulse,
   '/performance': LineChart,
   '/reports': BarChart3,
   '/history': History,
@@ -78,8 +82,8 @@ export const FALLBACK_ICON = Sparkles;
 
 /** Sidebar groups for the Mail product, in order. */
 export const MAIL_GROUPS: { label: string; hrefs: string[] }[] = [
-  { label: 'Overview', hrefs: ['/dashboard', '/inbox'] },
+  { label: 'Overview', hrefs: ['/home', '/dashboard', '/inbox'] },
   { label: 'Send', hrefs: ['/quick-send', '/quick-send-follow-up', '/campaigns', '/templates', '/documents/library', '/automations', '/batches'] },
   { label: 'People', hrefs: ['/data', '/contacts', '/suppressions'] },
-  { label: 'Insights', hrefs: ['/deliverability', '/performance', '/reports', '/history'] },
+  { label: 'Insights', hrefs: ['/deliverability', '/deliverability-health', '/performance', '/reports', '/history'] },
 ];

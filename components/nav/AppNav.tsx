@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { MasaiLogo, MasaiMark } from '@/components/brand/MasaiLogo';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { signOut } from 'next-auth/react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronsLeft, ChevronsRight, LogOut, Menu, X } from 'lucide-react';
@@ -13,6 +13,7 @@ import { ProductSwitcher } from '@/components/nav/ProductSwitcher';
 import { FALLBACK_ICON, MAIL_GROUPS, NAV_ICON } from '@/components/nav/navMeta';
 import { PRODUCT_NAV, PRODUCTS, activeNavHref, productForPath, type NavItem, type Product } from '@/lib/products';
 import { rememberVisit } from '@/lib/products-client';
+import { carryQuery, withFilterQuery } from '@/lib/home/filters';
 
 // Admins (ADMIN, SUPER_ADMIN): approvals, recruiter bulk sends and every mailbox's sending today.
 export const REVIEWER_ITEMS: NavItem[] = [
@@ -78,6 +79,9 @@ export function AppNav({
   initialProduct?: Product;
 }) {
   const pathname = usePathname();
+  // The global filters (period, compare, scope, channel) stay on the address when you move between the pages that read them (DASH-13).
+  const search = useSearchParams();
+  const carry = carryQuery(pathname, search, { canSeeOrg: user.role === 'SUPER_ADMIN' });
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const isSuperAdmin = user.role === 'SUPER_ADMIN';
@@ -141,7 +145,7 @@ export function AppNav({
           )}
           <div className="space-y-0.5">
             {g.items.map((item) => (
-              <NavLink key={item.href} item={item} active={activeHref === item.href} rail={rail} pillId={pillId} />
+              <NavLink key={item.href} item={item} active={activeHref === item.href} rail={rail} pillId={pillId} carry={carry} />
             ))}
           </div>
         </div>
@@ -255,11 +259,11 @@ export function AppNav({
   );
 }
 
-function NavLink({ item, active, rail, pillId }: { item: NavItem & { badge?: number }; active: boolean; rail: boolean; pillId: string }) {
+function NavLink({ item, active, rail, pillId, carry }: { item: NavItem & { badge?: number }; active: boolean; rail: boolean; pillId: string; carry: string }) {
   const Icon = NAV_ICON[item.href] ?? FALLBACK_ICON;
   return (
     <Link
-      href={item.href}
+      href={withFilterQuery(item.href, carry)}
       aria-current={active ? 'page' : undefined}
       title={rail ? item.label : undefined}
       className={`group relative flex min-h-[38px] items-center gap-3 rounded-xl text-sm ${rail ? 'justify-center px-0' : 'px-3'} ${

@@ -28,6 +28,16 @@ export const RECRUITER_REPEAT_DEFAULT_DAYS = 10;
 export const RECRUITER_REPEAT_MAX_DAYS = 90;
 export const RECRUITER_REPEAT_SHORT_DAYS = 7;
 
+/** A person's saved filter view on a dashboard page (lib/home/savedViews.ts). */
+export const savedViewSchema = z.object({
+  id: z.string().max(40),
+  name: z.string().max(40),
+  path: z.string().max(60),
+  query: z.string().max(200),
+  createdAt: z.string().max(40),
+});
+export type SavedView = z.infer<typeof savedViewSchema>;
+
 export const orgSettingsSchema = z.object({
   /** Mailbox that sends digests and reports; null = the organisation's oldest connected Gmail. */
   senderAccountId: z.string().nullable().default(null),
@@ -110,6 +120,8 @@ export const orgSettingsSchema = z.object({
       repeatWindowDays: z.number().int().min(0).max(RECRUITER_REPEAT_MAX_DAYS).default(RECRUITER_REPEAT_DEFAULT_DAYS),
     })
     .default({}),
+  /** Saved filter views, by person (userId): written only by lib/home/savedViews.ts. Kept here so a settings save does not drop them. */
+  savedViews: z.record(z.string(), z.array(savedViewSchema).max(20)).default({}),
 });
 
 export type OrgSettings = z.infer<typeof orgSettingsSchema>;

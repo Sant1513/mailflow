@@ -1,0 +1,174 @@
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/db/client';
+import { utcTimestamp } from '@/lib/db/utcTimestamp';
+import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/stats';
+import { FOLLOW_UP_AFTER_DAYS, followUpCount, individualDelivered, openedRecipients, repliedCount } from '@/lib/home/recruiterRows';
+import type { Channel, TimeWindow } from '@/lib/home/filters';
+import { campaignScopeSql, canSeeRecruiter, type HomeScope } from '@/lib/home/scope';
+import { channelsFor, cohortTotals, type ChannelTotals, type SendChannel } from '@/lib/home/cohort';
+import { ratePct } from '@/lib/home/thresholds';
+import { repliesFrom, type ReplyKind } from '@/lib/home/replies';
+
+/**
+ * THE ONE FILE that connects Home to the numbers. Package B ("one truth for the numbers") is building the single KPI
+ * definitions in lib/metrics/. Until they land every figure here is computed by a function in this file, and each function says
+ * whether its definition is final ("dictionary": doc 04 §2 default) or provisional ("today": the definition the Dashboard uses now,
+ * flagged on screen). Switching to B's functions is changing the bodies below; the UI only sees the shapes.
+ *
+ *   FINAL (doc 04 §2 defaults)      peopleReached, sends, bounced, delivered, unsubscribed (send cohort, lib/home/cohort.ts)
+ *   PROVISIONAL, switch to B's:     openedToday()   B 1.4  open definition (≥ 60 s, scanners and bounced out, ÷ delivered)
+ *                                   repliedToday()  B 1.3  replied = distinct recipients with a human reply on the send's thread
+ *                                   recruiterKpis() opened/replied parts: B 1.7 vocabulary and thread-based reply attribution
+ *   Needs-reply / unanswered:       lib/home/exceptions.ts unansweredReplies()  B 1.5
+ */
+
+const QUICK = [QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL];
+const num = (v: unknown): number => Number(v ?? 0);
+
+export interface KpiSnapshot {
+  channel: Channel;
+  channels: SendChannel[];
+  /** Different people emailed in the window. */
+  people: number;
+  /** One per person per send (campaign emails; recruiters emailed). Rates divide by this. */
+  sends: number;
+  bounced: number;
+  delivered: number;
+  deliveredPct: number | null;
+  bouncedPct: number | null;
+  /** People who opted out after being emailed in the window. */
+  unsubscribed: number;
+  unsubscribedPct: number | null;
+  opened: ProvisionalCount & { pct: number | null };
+  replied: ProvisionalCount;
+}
+
+export interface ProvisionalCount {
+  count: number;
+  /** True until package B's definition replaces today's. */
+  provisional: boolean;
+  /** One line: what is counted. */
+  basis: string;
+  /** Null when the number cannot be split for the chosen channel (e.g. campaign vs Quick Send replies). */
+  unavailable?: string;
+}
+
+// ── provisional: today's definitions, windowed ─────────────────────────────────────────────
+
+/** TODAY's open definition (the Dashboard's): different addresses with a person's (not scanner's) open event in the window ÷ emails sent. */
+export async function openedToday(scope: HomeScope, win: TimeWindow, channels: SendChannel[], mailSends: number): Promise<ProvisionalCount & { pct: number | null }> {
+  const mail = channels.filter((c) => c !== 'recruiter');
+  const basis = "Different people with an open that was not a link scanner, as the Dashboard counts it today (switches to the single open definition with package B)";
+  if (!mail.length) return { count: 0, pct: null, provisional: true, basis, unavailable: 'Recruiter opens are shown in the Recruiter row below.' };
+  const rows = await prisma.$queryRaw<{ n: bigint | number }[]>`
+    SELECT COUNT(DISTINCT e."email") AS n
+    FROM "EmailTrackingEvent" e JOIN "Campaign" c ON c."id" = e."campaignId"
+    WHERE ${campaignScopeSql(scope, 'c')} AND e."type" = 'OPEN' AND e."automated" = FALSE
+      AND e."createdAt" >= ${utcTimestamp(win.from)} AND e."createdAt" < ${utcTimestamp(win.to)}
+      AND (CASE WHEN c."description" = ANY(${QUICK}::text[]) THEN 'quick' ELSE 'campaign' END) = ANY(${mail}::text[])`;
+  const count = num(rows[0]?.n);
+  return { count, pct: ratePct(count, mailSends), provisional: true, basis };
+}
+
+/** TODAY's reply count (the Dashboard's "Replies"): human replies received in the window, by message, campaigns and Quick Send together (they cannot be told apart yet). */
+export async function repliedToday(scope: HomeScope, win: TimeWindow, channels: SendChannel[]): Promise<ProvisionalCount> {
+  const basis = 'Human replies received in the window (not out-of-office, auto-replies or bounces), as the Dashboard counts them today (switches to the single reply definition with package B)';
+  const kinds: ReplyKind[] = [...(channels.some((c) => c !== 'recruiter') ? (['mail'] as const) : []), ...(channels.includes('recruiter') ? (['recruiter'] as const) : [])];
+  if (!kinds.length) return { count: 0, provisional: true, basis };
+  const rows = await prisma.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(*) AS n ${repliesFrom(scope, win, kinds)}`;
+  const single = channels.length === 1 && channels[0] !== 'recruiter';
+  return { count: num(rows[0]?.n), provisional: true, basis: single ? `${basis}. Campaign and Quick Send replies cannot be told apart yet: this is both.` : basis };
+}
+
+// ── the KPI row ───────────────────────────────────────────────────────────────────────────
+
+export async function kpiSnapshot(scope: HomeScope, win: TimeWindow, channel: Channel): Promise<KpiSnapshot> {
+  const channels = channelsFor(channel, scope);
+  const totals = await cohortTotals(scope, win, channels);
+  const t = totals.all;
+  // Opens and replies are not recorded per channel for campaigns versus Quick Send, so those two are always counted together
+  // together (labelled so on the tile); a Recruiter-only view has its own row. The denominator is the same emails.
+  const engagement: SendChannel[] = channels.some((c) => c !== 'recruiter') ? ['campaign', 'quick'] : [];
+  const bothMail = channels.includes('campaign') && channels.includes('quick');
+  const mailSends = !engagement.length ? 0 : bothMail ? totals.byChannel.campaign.sends + totals.byChannel.quick.sends : (await cohortTotals(scope, win, engagement)).all.sends;
+  const [opened, replied] = await Promise.all([openedToday(scope, win, engagement, mailSends), repliedToday(scope, win, channels)]);
+  const delivered = t.sends - t.bounced;
+  return {
+    channel,
+    channels,
+    people: t.people,
+    sends: t.sends,
+    bounced: t.bounced,
+    delivered,
+    deliveredPct: ratePct(delivered, t.sends),
+    bouncedPct: ratePct(t.bounced, t.sends),
+    unsubscribed: t.unsubscribedPeople,
+    unsubscribedPct: ratePct(t.unsubscribedPeople, t.people),
+    opened,
+    replied,
+  };
+}
+
+// ── Recruiter KPI row ─────────────────────────────────────────────────────────────────────
+
+export interface RecruiterKpis {
+  /** Different recruiters emailed (cohort: SENT or BOUNCED later). */
+  people: number;
+  sends: number;
+  bounced: number;
+  delivered: number;
+  deliveredPct: number | null;
+  /** Recruiters (individual copies) with a counted reading, and the delivered individual copies it is measured against. */
+  openedRecruiters: number;
+  individualDelivered: number;
+  openedPct: number | null;
+  /** Recruiters of the window's sends who replied (the Recruiter page's own "Replied": by the address emailed). */
+  replied: number;
+  repliedPct: number | null;
+  /** First-round recruiters with no reply, not bounced, sent 3+ days ago and not yet followed up. */
+  followUpCandidates: number;
+  provisional: string[];
+}
+
+export { FOLLOW_UP_AFTER_DAYS };
+
+export async function recruiterKpis(scope: HomeScope, win: TimeWindow, now = new Date()): Promise<RecruiterKpis | null> {
+  if (!canSeeRecruiter(scope)) return null;
+  // Each count shares its query with the list behind it (lib/home/recruiterRows.ts → drill kind home-recruiter).
+  const [totals, opened, individual, replied, candidates] = await Promise.all([
+    cohortTotals(scope, win, ['recruiter']),
+    openedRecipients(scope, win),
+    individualDelivered(scope, win),
+    repliedCount(scope, win),
+    followUpCount(scope, win, now),
+  ]);
+  const t = totals.byChannel.recruiter;
+  const delivered = t.sends - t.bounced;
+  return {
+    people: t.people,
+    sends: t.sends,
+    bounced: t.bounced,
+    delivered,
+    deliveredPct: ratePct(delivered, t.sends),
+    openedRecruiters: opened.length,
+    individualDelivered: individual,
+    openedPct: ratePct(opened.length, individual),
+    replied,
+    repliedPct: ratePct(replied, t.people),
+    followUpCandidates: candidates,
+    provisional: ['Opened counts recruiters who got an individual copy (a Bcc message is one email for up to 250 people, so it has no one to count).', 'Replied counts the address that was emailed, as the Recruiter page does today (a reply from a colleague or alias is not counted until package B attributes by thread).'],
+  };
+}
+
+/** Change of a count between two windows, for the pills. */
+export interface KpiPair {
+  current: KpiSnapshot;
+  previous: KpiSnapshot | null;
+}
+
+export async function kpiPair(scope: HomeScope, win: TimeWindow, prev: TimeWindow | null, channel: Channel): Promise<KpiPair> {
+  const [current, previous] = await Promise.all([kpiSnapshot(scope, win, channel), prev ? kpiSnapshot(scope, prev, channel) : Promise.resolve(null)]);
+  return { current, previous };
+}
+
+export type { ChannelTotals };

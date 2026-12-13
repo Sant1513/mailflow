@@ -29,6 +29,7 @@ import { repliesByChannel } from '@/lib/metrics/replies';
 import { formatMinutes, responseTimes } from '@/lib/metrics/responseTimes';
 import { pct } from '@/lib/metrics/types';
 import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
+import { ExceptionsLoader } from '@/components/home/ExceptionsLoader';
 
 export const dynamic = 'force-dynamic';
 
@@ -185,6 +186,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
           <Link href="/campaigns" className="btn-primary !py-1.5 text-sm">+ New campaign</Link>
         </div>
       </div>
+
+      {/* What needs you today: the same exceptions strip as on Home (DASH-10). */}
+      <Suspense fallback={null}>
+        <ExceptionsLoader orgView={orgView} />
+      </Suspense>
 
       {/* Row 1: highlight card · four headline numbers · email outcomes */}
       <Stagger className="grid gap-4 lg:grid-cols-12">
