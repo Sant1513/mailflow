@@ -6,6 +6,7 @@ import { CHANNELS, CHANNEL_LABEL, type Channel } from '@/lib/home/filters';
 import { SEND_CHANNEL_LABEL, channelsFor, cohortWith, type SendChannel } from '@/lib/home/cohort';
 import type { HomeScope } from '@/lib/home/scope';
 import { categoryLabel } from '@/lib/home/thresholds';
+import { FOLLOW_UP_AFTER_DAYS, followUpFrom, openedRecipients, repliedFrom } from '@/lib/home/recruiterRows';
 
 /**
  * The rows behind every Home and Deliverability & Health number (drill kind `home-cohort`): the send cohort of
@@ -197,5 +198,75 @@ export function homeDrillParams(o: { metric: HomeMetric; channel: Channel; from:
     scope: o.scopeOrg ? 'org' : undefined,
     accountId: o.accountId,
     category: o.category,
+  };
+}
+
+// ── the Recruiter KPI row (drill kind `home-recruiter`) ───────────────────────────────────
+
+export const RECRUITER_METRICS = ['opened', 'replied', 'followup'] as const;
+export type RecruiterMetric = (typeof RECRUITER_METRICS)[number];
+
+const RECRUITER_TITLE: Record<RecruiterMetric, string> = {
+  opened: 'Recruiters who opened (individual copies, counted readings)',
+  replied: 'Recruiters who replied',
+  followup: `Recruiters due a follow-up (no reply, ${FOLLOW_UP_AFTER_DAYS}+ days since the first email, no follow-up started)`,
+};
+
+/** The moment the tile was counted (the page passes it as `asOf`), so the follow-up cut-off is the same in the list. */
+function asOfOf(c: DrillQuery): Date {
+  const raw = c.params.get('asOf');
+  const d = raw ? new Date(raw) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : new Date();
+}
+
+export async function homeRecruiterDrill(c: DrillQuery): Promise<Loaded> {
+  if (!c.isAdmin) throw new DrillError('Only an Admin can open this.', 403);
+  const scope = homeScopeOfDrill(c);
+  const win = windowOfDrill(c);
+  const metric = (RECRUITER_METRICS as readonly string[]).includes(c.params.get('metric') ?? '') ? (c.params.get('metric') as RecruiterMetric) : 'replied';
+  const description = `Recruiters in Recruiter Bulk Sends whose message left a mailbox between ${ist(win.from)} and ${ist(new Date(win.to.getTime() - 1))} (India time).`;
+  const q = c.q ? c.q.toLowerCase() : null;
+
+  if (metric === 'opened') {
+    const all = (await openedRecipients(scope, win)).filter((r) => !q || r.email.toLowerCase().includes(q) || (r.name ?? '').toLowerCase().includes(q));
+    const page = all.slice(c.skip, c.skip + c.take);
+    return {
+      title: RECRUITER_TITLE.opened,
+      description,
+      total: all.length,
+      rows: page.map((r) => ({
+        id: r.id,
+        title: r.name ? `${r.name} <${r.email}>` : r.email,
+        subtitle: r.blastName,
+        badge: { text: `${r.countedOpens} counted open${r.countedOpens === 1 ? '' : 's'}`, tone: 'info' as const },
+        at: ist(r.sentAt) ?? undefined,
+        href: `/recruiter-send/${r.blastId}`,
+        fields: compactFields([field('Recruiter', r.name ? `${r.name} <${r.email}>` : r.email), field('Recruiter send', r.blastName, { href: `/recruiter-send/${r.blastId}` }), field('Sent', ist(r.sentAt)), field('Sent from mailbox', r.fromEmail), field('Counted opens', r.countedOpens), field('First opened', ist(r.openedAt))]),
+      })),
+    };
+  }
+
+  const from = metric === 'replied' ? repliedFrom(scope, win) : followUpFrom(scope, win, asOfOf(c));
+  const search = q ? Prisma.sql` AND (lower(r."email") LIKE ${`%${q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`} OR lower(COALESCE(r."name", '')) LIKE ${`%${q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`})` : Prisma.empty;
+  const [count, list] = await Promise.all([
+    prisma.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(DISTINCT lower(r."email")) AS n ${from} ${search}`,
+    prisma.$queryRaw<{ email: string; name: string | null; times: bigint | number; sent_at: Date; replied_at: Date | null; blast_id: string; blast_name: string; from_email: string | null }[]>`
+      SELECT lower(r."email") AS email, (ARRAY_AGG(r."name" ORDER BY g."sentAt" DESC))[1] AS name, COUNT(*) AS times, MAX(g."sentAt") AS sent_at, MAX(r."repliedAt") AS replied_at,
+             (ARRAY_AGG(b."id" ORDER BY g."sentAt" DESC))[1] AS blast_id, (ARRAY_AGG(b."name" ORDER BY g."sentAt" DESC))[1] AS blast_name, (ARRAY_AGG(g."fromEmail" ORDER BY g."sentAt" DESC))[1] AS from_email
+      ${from} ${search} GROUP BY lower(r."email") ORDER BY MAX(g."sentAt") DESC, lower(r."email") LIMIT ${c.take} OFFSET ${c.skip}`,
+  ]);
+  return {
+    title: RECRUITER_TITLE[metric],
+    description,
+    total: num(count[0]?.n),
+    rows: list.map((r) => ({
+      id: r.email,
+      title: r.name ? `${r.name} <${r.email}>` : r.email,
+      subtitle: `${r.blast_name}${num(r.times) > 1 ? ` · emailed ${num(r.times)} times in this window` : ''}`,
+      badge: metric === 'replied' ? { text: 'Replied', tone: 'good' as const } : { text: 'No reply yet', tone: 'warn' as const },
+      at: ist(new Date(r.sent_at)) ?? undefined,
+      href: `/recruiter-send/${r.blast_id}`,
+      fields: compactFields([field('Recruiter', r.name ? `${r.name} <${r.email}>` : r.email), field('Latest send', r.blast_name, { href: `/recruiter-send/${r.blast_id}` }), field('Sent', ist(new Date(r.sent_at))), field('Sent from mailbox', r.from_email), field('Replied', ist(r.replied_at ? new Date(r.replied_at) : null))]),
+    })),
   };
 }

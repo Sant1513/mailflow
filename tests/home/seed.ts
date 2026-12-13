@@ -325,7 +325,7 @@ export async function seedStandard(db: Db, w: World) {
   await seedRecruiterGroup(db, w, rb1, { seq: 3, accountId: w.acc.a1, sentAt: ago(days(2)), status: 'FAILED', recipients: [['failed001', 'FAILED']] });
   // Another team's blast: not in ws1 scope.
   const rb2 = await seedBlast(db, w, { workspaceId: w.ws2, name: 'RB2 other team' });
-  await seedRecruiterGroup(db, w, rb2, { seq: 1, accountId: w.acc.b1, sentAt: ago(days(3)), recipients: n('other', 8).map((x): [string, 'SENT'] => [x, 'SENT']) });
+  await seedRecruiterGroup(db, w, rb2, { seq: 1, accountId: w.acc.b1, sentAt: ago(days(3) + hours(1)), recipients: n('other', 8).map((x): [string, 'SENT'] => [x, 'SENT']) });
 
   // Soft bounces: five notices for four people in the last 7 days (one for a Recruiter send), one in the other workspace, one old.
   await seedSoftBounce(db, w, { workspaceId: w.ws1, who: 's1', category: 'MAILBOX_FULL', at: ago(days(1)), campaignId: c1.id });
@@ -371,3 +371,35 @@ export async function seedExceptions(db: Db, w: World) {
   await seedConversation(db, w, { workspaceId: w.ws1, who: 'cv4', accountId: w.acc.a1, last: 'HUMAN_REPLY', at: ago(hours(30)), status: 'RESOLVED' });
   return { paused, running, paused2, stuck, fine };
 }
+
+/**
+ * Recruiter engagement on top of the standard world (only the tests that need it call this: it adds sends to the ledger).
+ *   RB1 becomes an individual-copy send: rec005-007 replied, rec008-012 have a counted reading, rec013 only a scanner hit (< 60 s),
+ *       rec002 (bounced) has hits that must not count.
+ *   RB3 (ws1, Bcc, sent 5 days ago, 10 delivered): f001, f002 replied → 8 due a follow-up.
+ *   RB4 (ws1, Bcc, sent 5 days ago, 4 delivered) was followed up by a child send → nobody due.
+ */
+export async function seedRecruiterEngagement(db: Db, w: World, rb1: SeededBlast) {
+  const { now } = w;
+  const ago = (ms: number) => new Date(now.getTime() - ms);
+  const g1 = `${rb1.id}_g1`;
+  const r = (i: number) => `${g1}_r${i}`; // recipients 0-15 are rec005-rec020 (SENT), 16-19 are rec001-004 (BOUNCED)
+  await noFk(db, async (tx) => {
+    await tx.recruiterBlast.update({ where: { id: rb1.id }, data: { mode: 'INDIVIDUAL' } });
+    const sentAt = ago(days(2));
+    for (const i of [0, 1, 2]) await tx.recruiterBlastRecipient.update({ where: { id: r(i) }, data: { repliedAt: ago(days(1)) } });
+    for (const i of [3, 4, 5, 6, 7]) await tx.recruiterBlastRecipient.update({ where: { id: r(i) }, data: { openCount: 1, openedAt: new Date(sentAt.getTime() + minutes(10)) } });
+    await tx.recruiterBlastRecipient.update({ where: { id: r(8) }, data: { openCount: 1, openedAt: new Date(sentAt.getTime() + 20_000) } });
+    await tx.recruiterBlastRecipient.update({ where: { id: r(16) }, data: { openCount: 2, openedAt: new Date(sentAt.getTime() + minutes(10)) } });
+  });
+  const rb3 = await seedBlast(db, w, { workspaceId: w.ws1, name: 'RB3 older drive' });
+  await seedRecruiterGroup(db, w, rb3, { seq: 1, accountId: w.acc.a2, sentAt: ago(days(5)), recipients: n10('f', 10).map((x): [string, 'SENT'] => [x, 'SENT']) });
+  await noFk(db, async (tx) => {
+    for (const i of [0, 1]) await tx.recruiterBlastRecipient.update({ where: { id: `${rb3.id}_g1_r${i}` }, data: { repliedAt: ago(days(4)) } });
+  });
+  const rb4 = await seedBlast(db, w, { workspaceId: w.ws1, name: 'RB4 followed up' });
+  await seedRecruiterGroup(db, w, rb4, { seq: 1, accountId: w.acc.a2, sentAt: ago(days(5)), recipients: n10('g', 4).map((x): [string, 'SENT'] => [x, 'SENT']) });
+  await seedBlast(db, w, { workspaceId: w.ws1, name: 'RB4 follow-up round', parentBlastId: rb4.id });
+  return { rb3, rb4 };
+}
+const n10 = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${String(i + 1).padStart(3, '0')}`);

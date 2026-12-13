@@ -1308,6 +1308,7 @@ const LOADERS: Record<string, (c: DrillQuery) => Promise<Loaded>> = {
   'recruiter-emails-sent': recruiterEmailsSent,
   // Home and Deliverability & Health numbers (lib/home/drill.ts); imported lazily so the two files never load each other at start-up.
   'home-cohort': (c) => import('@/lib/home/drill').then((m) => m.homeCohortDrill(c)),
+  'home-recruiter': (c) => import('@/lib/home/drill').then((m) => m.homeRecruiterDrill(c)),
 };
 
 export const DRILL_KINDS = Object.keys(LOADERS);

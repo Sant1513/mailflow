@@ -2,9 +2,9 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/stats';
-import { recipientOpens } from '@/lib/recruiterSend/openStats';
+import { FOLLOW_UP_AFTER_DAYS, followUpCount, individualDelivered, openedRecipients, repliedCount } from '@/lib/home/recruiterRows';
 import type { Channel, TimeWindow } from '@/lib/home/filters';
-import { campaignScopeSql, blastScopeSql, canSeeRecruiter, type HomeScope } from '@/lib/home/scope';
+import { campaignScopeSql, canSeeRecruiter, type HomeScope } from '@/lib/home/scope';
 import { channelsFor, cohortTotals, type ChannelTotals, type SendChannel } from '@/lib/home/cohort';
 import { ratePct } from '@/lib/home/thresholds';
 
@@ -137,41 +137,19 @@ export interface RecruiterKpis {
   provisional: string[];
 }
 
-export const FOLLOW_UP_AFTER_DAYS = 3;
+export { FOLLOW_UP_AFTER_DAYS };
 
 export async function recruiterKpis(scope: HomeScope, win: TimeWindow, now = new Date()): Promise<RecruiterKpis | null> {
   if (!canSeeRecruiter(scope)) return null;
-  const totals = await cohortTotals(scope, win, ['recruiter']);
-  const t = totals.byChannel.recruiter;
-  const from = utcTimestamp(win.from);
-  const to = utcTimestamp(win.to);
-  const owner = blastScopeSql(scope, 'b');
-  const followCut = utcTimestamp(new Date(now.getTime() - FOLLOW_UP_AFTER_DAYS * 86_400_000));
-
-  const [opens, individual, replies, candidates] = await Promise.all([
-    // Counted readings of individual copies sent in the window, through the one rule (lib/recruiterSend/opens.ts).
-    prisma.$queryRaw<{ status: string; sentAt: Date | null; openCount: number; openedAt: Date | null; groupSentAt: Date | null; lastOpenedAt: Date | null }[]>`
-      SELECT r."status", r."sentAt", r."openCount", r."openedAt", g."sentAt" AS "groupSentAt", g."lastOpenedAt"
-      FROM "RecruiterBlastRecipient" r
-      JOIN "RecruiterBlastGroup" g ON g."id" = r."groupId" JOIN "RecruiterBlast" b ON b."id" = g."blastId"
-      WHERE ${owner} AND b."mode" = 'INDIVIDUAL' AND g."status" = 'SENT' AND r."openCount" > 0 AND g."sentAt" >= ${from} AND g."sentAt" < ${to}`,
-    prisma.$queryRaw<{ n: bigint | number }[]>`
-      SELECT COUNT(*) AS n FROM "RecruiterBlastRecipient" r
-      JOIN "RecruiterBlastGroup" g ON g."id" = r."groupId" JOIN "RecruiterBlast" b ON b."id" = g."blastId"
-      WHERE ${owner} AND b."mode" = 'INDIVIDUAL' AND g."status" = 'SENT' AND r."status" = 'SENT' AND g."sentAt" >= ${from} AND g."sentAt" < ${to}`,
-    prisma.$queryRaw<{ n: bigint | number }[]>`
-      SELECT COUNT(DISTINCT lower(r."email")) AS n FROM "RecruiterBlastRecipient" r
-      JOIN "RecruiterBlastGroup" g ON g."id" = r."groupId" JOIN "RecruiterBlast" b ON b."id" = g."blastId"
-      WHERE ${owner} AND g."status" = 'SENT' AND r."status" IN ('SENT', 'BOUNCED') AND r."repliedAt" IS NOT NULL AND g."sentAt" >= ${from} AND g."sentAt" < ${to}`,
-    prisma.$queryRaw<{ n: bigint | number }[]>`
-      SELECT COUNT(DISTINCT lower(r."email")) AS n FROM "RecruiterBlastRecipient" r
-      JOIN "RecruiterBlastGroup" g ON g."id" = r."groupId" JOIN "RecruiterBlast" b ON b."id" = g."blastId"
-      WHERE ${owner} AND b."parentBlastId" IS NULL AND g."status" = 'SENT' AND r."status" = 'SENT' AND r."repliedAt" IS NULL
-        AND g."sentAt" >= ${from} AND g."sentAt" < ${to} AND g."sentAt" <= ${followCut}
-        AND NOT EXISTS (SELECT 1 FROM "RecruiterBlast" f WHERE f."parentBlastId" = b."id")`,
+  // Each count shares its query with the list behind it (lib/home/recruiterRows.ts → drill kind home-recruiter).
+  const [totals, opened, individual, replied, candidates] = await Promise.all([
+    cohortTotals(scope, win, ['recruiter']),
+    openedRecipients(scope, win),
+    individualDelivered(scope, win),
+    repliedCount(scope, win),
+    followUpCount(scope, win, now),
   ]);
-  const openedRecruiters = opens.filter((o) => recipientOpens({ status: o.status, sentAt: o.sentAt, openCount: o.openCount, openedAt: o.openedAt, group: { sentAt: o.groupSentAt, lastOpenedAt: o.lastOpenedAt } }).count > 0).length;
-  const individualDelivered = num(individual[0]?.n);
+  const t = totals.byChannel.recruiter;
   const delivered = t.sends - t.bounced;
   return {
     people: t.people,
@@ -179,12 +157,12 @@ export async function recruiterKpis(scope: HomeScope, win: TimeWindow, now = new
     bounced: t.bounced,
     delivered,
     deliveredPct: ratePct(delivered, t.sends),
-    openedRecruiters,
-    individualDelivered,
-    openedPct: ratePct(openedRecruiters, individualDelivered),
-    replied: num(replies[0]?.n),
-    repliedPct: ratePct(num(replies[0]?.n), t.people),
-    followUpCandidates: num(candidates[0]?.n),
+    openedRecruiters: opened.length,
+    individualDelivered: individual,
+    openedPct: ratePct(opened.length, individual),
+    replied,
+    repliedPct: ratePct(replied, t.people),
+    followUpCandidates: candidates,
     provisional: ['Opened counts recruiters who got an individual copy (a Bcc message is one email for up to 250 people, so it has no one to count).', 'Replied counts the address that was emailed, as the Recruiter page does today (a reply from a colleague or alias is not counted until package B attributes by thread).'],
   };
 }
