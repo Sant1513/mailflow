@@ -262,13 +262,13 @@ export async function seedSoftBounce(db: Db, w: World, o: { workspaceId: string;
   });
 }
 
-export async function seedConversation(db: Db, w: World, o: { workspaceId: string; who: string; accountId: string; status?: string; last: 'HUMAN_REPLY' | 'AUTO_REPLY' | 'OUTBOUND'; at: Date }) {
+export async function seedConversation(db: Db, w: World, o: { workspaceId: string; who: string; accountId: string; status?: string; last: 'HUMAN_REPLY' | 'AUTO_REPLY' | 'OUTBOUND'; at: Date; recruiterBlastId?: string }) {
   const id = uid('cv');
   const email = personEmail(w, o.who);
   await noFk(db, async (tx) => {
     await tx.contact.create({ data: { id: `ct_${id}`, organizationId: w.orgId, workspaceId: o.workspaceId, primaryEmail: email } });
     await tx.conversation.create({
-      data: { id, organizationId: w.orgId, workspaceId: o.workspaceId, ownerId: w.users.operator, contactId: `ct_${id}`, recipientEmail: email, subject: `Re: ${o.who}`, emailProviderAccountId: o.accountId, status: o.status ?? 'OPEN', firstMessageAt: new Date(o.at.getTime() - hours(2)), lastMessageAt: o.at },
+      data: { id, organizationId: w.orgId, workspaceId: o.workspaceId, ownerId: w.users.operator, contactId: `ct_${id}`, recipientEmail: email, subject: `Re: ${o.who}`, emailProviderAccountId: o.accountId, status: o.status ?? 'OPEN', firstMessageAt: new Date(o.at.getTime() - hours(2)), lastMessageAt: o.at, ...(o.recruiterBlastId ? { recruiterBlastId: o.recruiterBlastId } : {}) },
     });
     await tx.conversationMessage.create({ data: { id: `${id}_m1`, conversationId: id, direction: 'OUTBOUND', senderEmail: 'sender@x.example.com', recipientEmail: email, classification: 'UNKNOWN', sentAt: new Date(o.at.getTime() - hours(2)), status: 'SENT' } });
     await tx.conversationMessage.create({

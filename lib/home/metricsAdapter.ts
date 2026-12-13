@@ -7,6 +7,7 @@ import type { Channel, TimeWindow } from '@/lib/home/filters';
 import { campaignScopeSql, canSeeRecruiter, type HomeScope } from '@/lib/home/scope';
 import { channelsFor, cohortTotals, type ChannelTotals, type SendChannel } from '@/lib/home/cohort';
 import { ratePct } from '@/lib/home/thresholds';
+import { repliesFrom, type ReplyKind } from '@/lib/home/replies';
 
 /**
  * THE ONE FILE that connects Home to the numbers. Package B ("one truth for the numbers") is building the single KPI
@@ -60,7 +61,7 @@ export async function openedToday(scope: HomeScope, win: TimeWindow, channels: S
   const basis = "Different people with an open that was not a link scanner, as the Dashboard counts it today (switches to the single open definition with package B)";
   if (!mail.length) return { count: 0, pct: null, provisional: true, basis, unavailable: 'Recruiter opens are shown in the Recruiter row below.' };
   const rows = await prisma.$queryRaw<{ n: bigint | number }[]>`
-    SELECT COUNT(DISTINCT lower(e."email")) AS n
+    SELECT COUNT(DISTINCT e."email") AS n
     FROM "EmailTrackingEvent" e JOIN "Campaign" c ON c."id" = e."campaignId"
     WHERE ${campaignScopeSql(scope, 'c')} AND e."type" = 'OPEN' AND e."automated" = FALSE
       AND e."createdAt" >= ${utcTimestamp(win.from)} AND e."createdAt" < ${utcTimestamp(win.to)}
@@ -69,26 +70,14 @@ export async function openedToday(scope: HomeScope, win: TimeWindow, channels: S
   return { count, pct: ratePct(count, mailSends), provisional: true, basis };
 }
 
-/** TODAY's reply count (the Dashboard's "Replies"): human replies received in the window, by message. Campaign and Quick Send cannot be told apart. */
+/** TODAY's reply count (the Dashboard's "Replies"): human replies received in the window, by message, campaigns and Quick Send together (they cannot be told apart yet). */
 export async function repliedToday(scope: HomeScope, win: TimeWindow, channels: SendChannel[]): Promise<ProvisionalCount> {
   const basis = 'Human replies received in the window (not out-of-office, auto-replies or bounces), as the Dashboard counts them today (switches to the single reply definition with package B)';
-  const wantMail = channels.some((c) => c !== 'recruiter');
-  const wantRecruiter = channels.includes('recruiter');
-  if (!wantMail && !wantRecruiter) return { count: 0, provisional: true, basis };
-  const ws = scope.workspaceId ? Prisma.sql`cv."workspaceId" = ${scope.workspaceId}` : Prisma.sql`cv."organizationId" = ${scope.organizationId}`;
-  const rows = await prisma.$queryRaw<{ mail: bigint | number; recruiter: bigint | number }[]>`
-    SELECT COUNT(*) FILTER (WHERE cv."recruiterBlastId" IS NULL) AS mail, COUNT(*) FILTER (WHERE cv."recruiterBlastId" IS NOT NULL) AS recruiter
-    FROM "ConversationMessage" m JOIN "Conversation" cv ON cv."id" = m."conversationId"
-    WHERE ${ws} AND m."direction" = 'INBOUND' AND m."classification" = 'HUMAN_REPLY'
-      AND m."receivedAt" >= ${utcTimestamp(win.from)} AND m."receivedAt" < ${utcTimestamp(win.to)}`;
-  const mail = num(rows[0]?.mail);
-  const recruiter = num(rows[0]?.recruiter);
-  const split = channels.length === 1 && channels[0] !== 'recruiter' && (channels[0] === 'campaign' || channels[0] === 'quick');
-  return {
-    count: (wantMail ? mail : 0) + (wantRecruiter ? recruiter : 0),
-    provisional: true,
-    basis: split ? `${basis}. Campaign and Quick Send replies cannot be told apart yet: this is both.` : basis,
-  };
+  const kinds: ReplyKind[] = [...(channels.some((c) => c !== 'recruiter') ? (['mail'] as const) : []), ...(channels.includes('recruiter') ? (['recruiter'] as const) : [])];
+  if (!kinds.length) return { count: 0, provisional: true, basis };
+  const rows = await prisma.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(*) AS n ${repliesFrom(scope, win, kinds)}`;
+  const single = channels.length === 1 && channels[0] !== 'recruiter';
+  return { count: num(rows[0]?.n), provisional: true, basis: single ? `${basis}. Campaign and Quick Send replies cannot be told apart yet: this is both.` : basis };
 }
 
 // ── the KPI row ───────────────────────────────────────────────────────────────────────────
@@ -97,8 +86,12 @@ export async function kpiSnapshot(scope: HomeScope, win: TimeWindow, channel: Ch
   const channels = channelsFor(channel, scope);
   const totals = await cohortTotals(scope, win, channels);
   const t = totals.all;
-  const mailSends = totals.byChannel.campaign.sends + totals.byChannel.quick.sends;
-  const [opened, replied] = await Promise.all([openedToday(scope, win, channels, mailSends), repliedToday(scope, win, channels)]);
+  // Opens and replies are not recorded per channel for campaigns versus Quick Send, so those two are always counted together
+  // together (labelled so on the tile); a Recruiter-only view has its own row. The denominator is the same emails.
+  const engagement: SendChannel[] = channels.some((c) => c !== 'recruiter') ? ['campaign', 'quick'] : [];
+  const bothMail = channels.includes('campaign') && channels.includes('quick');
+  const mailSends = !engagement.length ? 0 : bothMail ? totals.byChannel.campaign.sends + totals.byChannel.quick.sends : (await cohortTotals(scope, win, engagement)).all.sends;
+  const [opened, replied] = await Promise.all([openedToday(scope, win, engagement, mailSends), repliedToday(scope, win, channels)]);
   const delivered = t.sends - t.bounced;
   return {
     channel,
