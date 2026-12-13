@@ -367,6 +367,9 @@ export default function ReportsPage() {
             </>
           ) : null}
         </div>
+        <p className="mt-2 text-xs text-muted-foreground" data-definition-note>
+          Failed emails are counted by the day they failed (changed 14 Dec 2026: they were missing from this page before).
+        </p>
       </div>
 
       {/* ── Section 3: Inbox ─────────────────────────────────────────────── */}

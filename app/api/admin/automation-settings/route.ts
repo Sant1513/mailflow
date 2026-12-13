@@ -10,6 +10,7 @@ import { collectNeedsAttention, digestTotal } from '@/lib/digest/needsAttention'
 import { dispatchDailyReport, dispatchWeeklyReport, SLACK_AS, testReportSlack } from '@/lib/digest/dispatch';
 import { collectDailyActivity, latestReportDay, reportWindow, weekWindow } from '@/lib/digest/dailyActivity';
 import { renderDailyEmail, renderReportSlack } from '@/lib/digest/dailyEmail';
+import { dailyReportWarning, weeklyReportWarning } from '@/lib/digest/recipients';
 
 /**
  * Super Admin → System Settings → Automation: daily digest, weekly report and
@@ -18,7 +19,7 @@ import { renderDailyEmail, renderReportSlack } from '@/lib/digest/dailyEmail';
  */
 
 async function context(organizationId: string) {
-  const [settings, mailboxes, users] = await Promise.all([
+  const [settings, mailboxes, users, integration] = await Promise.all([
     getOrgSettings(organizationId),
     prisma.emailProviderAccount.findMany({
       where: { organizationId, provider: EmailProviderEnum.GMAIL, status: 'CONNECTED' },
@@ -30,9 +31,17 @@ async function context(organizationId: string) {
       orderBy: { name: 'asc' },
       select: { id: true, name: true, email: true, role: true },
     }),
+    prisma.integrationSettings.findUnique({ where: { organizationId }, select: { slackChannelId: true } }),
   ]);
+  // "Enabled" with nobody to send to is a silent failure (INS-11): say so next to the switch.
+  const reach = {
+    superAdmins: users.filter((u) => u.role === Role.SUPER_ADMIN).length,
+    admins: users.filter((u) => u.role === Role.SUPER_ADMIN || u.role === Role.ADMIN).length,
+    slackDefaultChannel: !!integration?.slackChannelId,
+  };
   return {
     settings,
+    warnings: { daily: dailyReportWarning(settings, reach), weekly: weeklyReportWarning(settings, reach) },
     mailboxes: mailboxes.map((m) => ({ id: m.id, emailAddress: m.emailAddress, ownerName: m.user?.name ?? null })),
     users,
     intents: TRIAGE_INTENTS,

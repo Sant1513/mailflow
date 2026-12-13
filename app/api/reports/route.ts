@@ -59,7 +59,9 @@ export const GET = withErrorHandling(async (req) => {
     // totals, and every row read costs the free plan's monthly data allowance.
     prisma.emailJob.groupBy({
       by: ['status'],
-      where: { campaign: { workspaceId }, sentAt: { gte: from, lte: to } },
+      // A failed email never gets a sentAt, so a sentAt-only window made "failed" structurally 0 (INS-07):
+      // failures are dated by their last attempt, as the dashboard and the drill list do.
+      where: { campaign: { workspaceId }, OR: [{ sentAt: { gte: from, lte: to } }, { status: 'FAILED', lastAttemptAt: { gte: from, lte: to } }] },
       _count: { _all: true },
     }),
 
@@ -155,6 +157,7 @@ export const GET = withErrorHandling(async (req) => {
       openRate,
       clickRate,
       failureRate,
+      emailsFailed,
     },
     inbox: {
       totalConversations,
