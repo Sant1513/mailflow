@@ -157,13 +157,30 @@ describe('loadDrill: each list matches how its number is counted', () => {
     for (const [view, expected] of [
       ['sent', { status: 'SENT' }],
       ['replied', { repliedAt: { not: null } }],
-      ['opened', { openCount: { gt: 0 } }],
       ['problems', { status: { in: ['SKIPPED', 'FAILED', 'BOUNCED'] } }],
     ] as const) {
       await loadDrill(query({ kind: 'recruiter-recipients', blastId: 'r1', view }));
       expect(last('recruiterBlast.findFirst')).toMatchObject({ id: 'r1', workspaceId: 'w1' });
       expect(last('recruiterBlastRecipient.count'), view).toMatchObject({ blastId: 'r1', ...expected });
     }
+  });
+
+  it('the opened list holds the recruiters the "Recruiters who opened" tile counts, not every row with a stored hit (REC-01)', async () => {
+    db.answers['recruiterBlast.findFirst'] = { id: 'r1', name: 'Fall drive', subject: 'Hello', mode: 'INDIVIDUAL', plainText: 'Hi' };
+    const sent = new Date('2026-12-01T05:00:00Z');
+    const at = (sec: number) => new Date(sent.getTime() + sec * 1000);
+    const row = (id: string, over: Record<string, unknown>) => ({ id, email: id + '@x.com', name: null, status: 'SENT', skipReason: null, skipKind: null, sentAt: sent, repliedAt: null, openedAt: at(3600), openCount: 2, data: null, group: { seq: 1, fromEmail: 'a@x.com', sentAt: sent, lastOpenedAt: at(7200) }, ...over });
+    db.answers['recruiterBlastRecipient.findMany'] = [
+      row('real', {}),
+      row('scanner', { openedAt: at(10), openCount: 3, group: { seq: 1, fromEmail: 'a@x.com', sentAt: sent, lastOpenedAt: at(30) } }), // every hit inside the first minute
+      row('bounced', { status: 'BOUNCED' }), // hits on a bounced email
+      row('quiet', { openCount: 0, openedAt: null }),
+    ];
+    const res = await loadDrill(query({ kind: 'recruiter-recipients', blastId: 'r1', view: 'opened' }));
+    expect(res.total).toBe(1);
+    expect(res.rows.map((r) => r.id)).toEqual(['real']);
+    // The candidates are read with the stored counter only to narrow the query; membership is decided by countedOpens().
+    expect(last('recruiterBlastRecipient.findMany')).toMatchObject({ blastId: 'r1' });
   });
 
   it('a Recruiter send that is not in the workspace is not found', async () => {

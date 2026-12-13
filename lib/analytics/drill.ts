@@ -4,6 +4,7 @@ import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/stats';
 import { istRange } from '@/lib/dates/istRange';
 import { formatTimeToSign, signingViewStatusWhere } from '@/lib/signing/analytics';
+import { openedRecipients, recipientOpens, withGroupOpens } from '@/lib/recruiterSend/openStats';
 import { htmlToText } from '@/lib/editor/convert';
 import { conversationScope, type Scope } from '@/lib/analytics/metrics';
 import { ledgerOpenedPeople, ledgerReplyIds, ledgerReport, ledgerRows, parseLedgerFilters, type LedgerRow, type LedgerSource, type OpenedPerson } from '@/lib/analytics/sendLedger';
@@ -1119,6 +1120,9 @@ async function mailboxSends(c: DrillQuery): Promise<Loaded> {
   };
 }
 
+/** "2 times, first 5 Dec, 4:10 pm" from countedOpens(), or "Not opened" (bounced mail and scanner hits do not count). */
+const openedText = (o: { count: number; at: Date | null }) => (o.count ? `${o.count} time${o.count === 1 ? '' : 's'}${o.at ? `, first ${ist(o.at)}` : ''}` : 'Not opened');
+
 async function recruiterBlastOf(c: DrillQuery) {
   if (!c.blastId) throw new DrillError('Pick a Recruiter send.');
   const blast = await prisma.recruiterBlast.findFirst({
@@ -1133,17 +1137,24 @@ async function recruiterBlastOf(c: DrillQuery) {
 async function recruiterRecipients(c: DrillQuery): Promise<Loaded> {
   const blast = await recruiterBlastOf(c);
   const view = c.view ?? 'all';
+  const individual = blast.mode === 'INDIVIDUAL';
+  // "Opened" is what the tile counts, countedOpens() > 0, not the raw counter (which also holds scanner
+  // hits and hits on bounced mail: 3,147 rows behind a tile of 988). Only individual copies have recruiters to count.
+  const opened = view === 'opened' ? (individual ? await openedRecipients(blast.id, c.q) : []) : null;
+  const openedPage = opened ? opened.slice(c.skip, c.skip + c.take) : null;
   const status: Prisma.RecruiterBlastRecipientWhereInput =
-    view === 'sent' ? { status: 'SENT' } : view === 'replied' ? { repliedAt: { not: null } } : view === 'opened' ? { openCount: { gt: 0 } } : view === 'skipped' ? { status: 'SKIPPED' } : view === 'failed' ? { status: 'FAILED' }
+    view === 'sent' ? { status: 'SENT' } : view === 'replied' ? { repliedAt: { not: null } } : view === 'opened' ? { id: { in: openedPage!.map((o) => o.id) } } : view === 'skipped' ? { status: 'SKIPPED' } : view === 'failed' ? { status: 'FAILED' }
     : view === 'bounced' ? { status: 'BOUNCED' } : view === 'problems' ? { status: { in: ['SKIPPED', 'FAILED', 'BOUNCED'] } } : view === 'pending' ? { status: { in: ['PENDING', 'QUEUED'] } } : {};
-  const where: Prisma.RecruiterBlastRecipientWhereInput = { blastId: blast.id, ...status, ...(c.q ? { OR: [{ email: ci(c.q) }, { name: ci(c.q) }] } : {}) };
-  const [total, list] = await Promise.all([
-    prisma.recruiterBlastRecipient.count({ where }),
+  const where: Prisma.RecruiterBlastRecipientWhereInput = { blastId: blast.id, ...status, ...(c.q && !opened ? { OR: [{ email: ci(c.q) }, { name: ci(c.q) }] } : {}) };
+  const [total, found] = await Promise.all([
+    opened ? Promise.resolve(opened.length) : prisma.recruiterBlastRecipient.count({ where }),
     prisma.recruiterBlastRecipient.findMany({
-      where, orderBy: [{ repliedAt: { sort: 'desc', nulls: 'last' } }, { openCount: 'desc' }, { email: 'asc' }], skip: c.skip, take: c.take,
-      select: { id: true, email: true, name: true, status: true, skipReason: true, skipKind: true, sentAt: true, repliedAt: true, openedAt: true, openCount: true, data: true, group: { select: { seq: true, fromEmail: true } } },
+      where, ...(opened ? {} : { orderBy: [{ repliedAt: { sort: 'desc', nulls: 'last' } }, { openCount: 'desc' }, { email: 'asc' }], skip: c.skip, take: c.take }),
+      select: { id: true, email: true, name: true, status: true, skipReason: true, skipKind: true, sentAt: true, repliedAt: true, openedAt: true, openCount: true, data: true, group: { select: { seq: true, fromEmail: true, sentAt: true, lastOpenedAt: true } } },
     }),
   ]);
+  // The opened list keeps the order of the counted list (most readings first).
+  const list = openedPage ? openedPage.map((o) => found.find((r) => r.id === o.id)).filter((r): r is (typeof found)[number] => !!r) : found;
   const template = c.withBody ? text(blast.plainText.slice(0, 1500)) : null;
   const rows: DrillRow[] = list.map((r) => {
     const row = r.data && typeof r.data === 'object' && !Array.isArray(r.data) ? Object.entries(r.data as Record<string, unknown>).filter(([, v]) => v !== null && v !== '' && typeof v !== 'object').slice(0, 15).map(([k, v]) => `${k}: ${String(v).slice(0, 120)}`).join('\n') : null;
@@ -1163,7 +1174,7 @@ async function recruiterRecipients(c: DrillQuery): Promise<Loaded> {
         f('Sent from', r.group?.fromEmail),
         f('Message number', r.group?.seq),
         f('Replied', ist(r.repliedAt)),
-        f('Opened', blast.mode === 'INDIVIDUAL' ? (r.openCount ? `${r.openCount} time${r.openCount === 1 ? '' : 's'}, first ${ist(r.openedAt)}` : 'Not opened') : null),
+        f('Opened', individual ? openedText(recipientOpens(r)) : null),
         f('Recruiter send', blast.name, { href: `/recruiter-send/${blast.id}` }),
         f('Subject', blast.subject),
         f('From your list', row, { long: true }),
@@ -1186,7 +1197,7 @@ async function recruiterMessages(c: DrillQuery): Promise<Loaded> {
       select: { id: true, seq: true, status: true, recipientCount: true, fromEmail: true, error: true, errorCode: true, attempts: true, sentAt: true, openCount: true, firstOpenedAt: true, lastOpenedAt: true, recipients: { select: { email: true, name: true, repliedAt: true, openedAt: true }, take: 60 } },
     }),
   ]);
-  const rows: DrillRow[] = list.map((g) => ({
+  const rows: DrillRow[] = (await withGroupOpens(list, blast.mode)).map((g) => ({
     id: g.id,
     title: `Message ${g.seq} · ${g.recipientCount} recruiter${g.recipientCount === 1 ? '' : 's'}`,
     subtitle: g.fromEmail ?? undefined,
@@ -1227,8 +1238,8 @@ async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
     prisma.recruiterBlastRecipient.findMany({
       where, orderBy: [{ group: { sentAt: 'desc' } }, { id: 'asc' }], skip: c.skip, take: c.take,
       select: {
-        id: true, email: true, name: true, status: true, openCount: true, openedAt: true, repliedAt: true,
-        group: { select: { seq: true, fromEmail: true, sentAt: true } },
+        id: true, email: true, name: true, status: true, sentAt: true, openCount: true, openedAt: true, repliedAt: true,
+        group: { select: { seq: true, fromEmail: true, sentAt: true, lastOpenedAt: true } },
         blast: { select: { id: true, name: true, subject: true, mode: true, round: true, parentBlastId: true, createdById: true, workspaceId: true } },
       },
     }),
@@ -1260,7 +1271,7 @@ async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
         f('Sent', ist(r.group?.sentAt)),
         f('Sent from mailbox', r.group?.fromEmail),
         f('Sent as', r.blast.mode === 'INDIVIDUAL' ? 'An individual copy' : `A Bcc message (number ${r.group?.seq ?? '?'})`),
-        f('Opened', r.blast.mode === 'INDIVIDUAL' ? (r.openCount ? `${r.openCount} time${r.openCount === 1 ? '' : 's'}, first ${ist(r.openedAt)}` : 'Not opened') : null),
+        f('Opened', r.blast.mode === 'INDIVIDUAL' ? openedText(recipientOpens(r)) : null),
         f('Replied', ist(r.repliedAt)),
         f('Launched by', people.get(r.blast.createdById)),
         f('Workspace', workspaceName.get(r.blast.workspaceId)),
