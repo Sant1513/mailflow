@@ -16,8 +16,22 @@ interface Item {
   createdAt: string;
 }
 
+/** What a kind is called in "Mark all … read" (ADM-20). */
+const KIND_NAME: Record<string, string> = {
+  NEW_REPLY: 'replies',
+  ASSIGNMENT: 'assignments',
+  FOLLOW_UP_DUE: 'follow-ups',
+  APPROVAL_REQUESTED: 'approval requests',
+  CAMPAIGN_APPROVAL: 'approvals',
+  BATCH_FAILURE: 'send problems',
+  USER_REGISTRATION: 'sign-ups',
+  RESOLVED: 'resolved',
+};
+const kindName = (t: string) => KIND_NAME[t] ?? t.toLowerCase().replace(/_/g, ' ');
+
 const ICON: Record<string, string> = {
   NEW_REPLY: '↩',
+  APPROVAL_REQUESTED: '✔',
   ASSIGNMENT: '👤',
   RESOLVED: '✓',
   FOLLOW_UP_DUE: '⏰',
@@ -60,6 +74,7 @@ export function NotificationBell({ compact }: { compact?: boolean }) {
   const router = useRouter();
   const [items, setItems] = useState<Item[]>([]);
   const [unread, setUnread] = useState(0);
+  const [byType, setByType] = useState<Record<string, number>>({});
   const [open, setOpen] = useState(false);
   const [panelPos, setPanelPos] = useState<{ top: number; left: number } | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -99,6 +114,7 @@ export function NotificationBell({ compact }: { compact?: boolean }) {
 
       setItems(newItems);
       setUnread(newUnread);
+      setByType(j.unreadByType ?? {});
     } catch {
       /* keep last state */
     }
@@ -161,6 +177,15 @@ export function NotificationBell({ compact }: { compact?: boolean }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ all: true }),
+    });
+    load();
+  }
+
+  async function markType(type: string) {
+    await fetch('/api/notifications', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type }),
     });
     load();
   }
@@ -237,6 +262,18 @@ export function NotificationBell({ compact }: { compact?: boolean }) {
               </button>
             )}
           </div>
+
+          {/* Mark one kind read: 96 "approval requests" no longer bury the replies (ADM-20) */}
+          {Object.keys(byType).length > 1 && (
+            <div className="flex flex-wrap items-center gap-1 border-b border-border-subtle px-4 py-1.5 text-[11px] text-muted-foreground">
+              <span>Mark read:</span>
+              {Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([t, n]) => (
+                <button key={t} onClick={() => markType(t)} className="rounded-full border border-border-subtle px-2 py-0.5 hover:bg-elevated hover:text-foreground">
+                  {kindName(t)} ({n})
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* List */}
           <div className="overflow-y-auto" style={{ maxHeight: 'min(20rem, calc(100dvh - 9rem))' }}>
