@@ -7,6 +7,7 @@ import { SEND_CHANNEL_LABEL, channelsFor, cohortWith, type SendChannel } from '@
 import type { HomeScope } from '@/lib/home/scope';
 import { categoryLabel } from '@/lib/home/thresholds';
 import { repliesFrom, type ReplyKind } from '@/lib/home/replies';
+import { HOME_METRICS, homeDrillParams, type HomeMetric } from '@/lib/home/drillParams';
 import { FOLLOW_UP_AFTER_DAYS, followUpFrom, openedRecipients, repliedFrom } from '@/lib/home/recruiterRows';
 
 /**
@@ -28,8 +29,7 @@ import { FOLLOW_UP_AFTER_DAYS, followUpFrom, openedRecipients, repliedFrom } fro
 
 type Loaded = Omit<DrillResult, 'kind' | 'page' | 'pageSize'>;
 
-export const HOME_METRICS = ['sent', 'people', 'delivered', 'bounced', 'unsub'] as const;
-export type HomeMetric = (typeof HOME_METRICS)[number];
+export { HOME_METRICS, homeDrillParams, type HomeMetric };
 
 const METRIC_TITLE: Record<HomeMetric, string> = {
   sent: 'Emails sent',
@@ -189,18 +189,6 @@ async function lookups(items: { channel: SendChannel; ref: string; account: stri
   };
 }
 
-/** The drill parameters for a number on Home or the health page: one place, so a tile and its list cannot be built differently. */
-export function homeDrillParams(o: { metric: HomeMetric; channel: Channel; from: Date; to: Date; scopeOrg?: boolean; accountId?: string; category?: string }): Record<string, string | boolean | undefined> {
-  return {
-    metric: o.metric,
-    channel: o.channel,
-    since: o.from.toISOString(),
-    until: o.to.toISOString(),
-    scope: o.scopeOrg ? 'org' : undefined,
-    accountId: o.accountId,
-    category: o.category,
-  };
-}
 
 // ── the Recruiter KPI row (drill kind `home-recruiter`) ───────────────────────────────────
 

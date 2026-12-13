@@ -42,6 +42,8 @@ export const CATEGORY_LABEL: Record<string, string> = {
   DOMAIN_NOT_FOUND: 'Domain not found',
   MAILBOX_DISABLED: 'Mailbox disabled',
   MAILBOX_FULL: 'Mailbox full',
+  TEMPORARY: 'Temporary failure',
+  MESSAGE_TOO_LARGE: 'Message too large',
   POLICY_BLOCK: 'Blocked by policy',
   SPAM_BLOCK: 'Blocked as spam',
   OTHER_HARD: 'Other permanent failure',
