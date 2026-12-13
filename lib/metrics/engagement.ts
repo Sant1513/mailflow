@@ -38,6 +38,8 @@ export interface EngagementFilter {
   /** The mailbox that sent. */
   accountId?: string;
   channels?: EngagementChannel[];
+  /** Free text (the drill's search box): recipient address, subject or campaign name. */
+  search?: string;
 }
 
 export interface Engagement {
@@ -89,6 +91,10 @@ export function engagementCohortSql(scope: MetricScope | null, win: MetricWindow
   if (filter.batchId) conds.push(Prisma.sql`j."batchId" = ${filter.batchId}`);
   if (filter.userId) conds.push(Prisma.sql`c."createdById" = ${filter.userId}`);
   if (filter.accountId) conds.push(Prisma.sql`j."emailProviderAccountId" = ${filter.accountId}`);
+  if (filter.search) {
+    const like = `%${filter.search.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`;
+    conds.push(Prisma.sql`(j."toEmail" ILIKE ${like} OR j."subject" ILIKE ${like} OR c."name" ILIKE ${like})`);
+  }
   if (filter.channels?.length === 1) {
     conds.push(filter.channels[0] === 'QUICK_SEND' ? Prisma.sql`c."description" = ANY(${QUICK_SEND_DESCRIPTIONS}::text[])` : Prisma.sql`NOT (COALESCE(c."description", '') = ANY(${QUICK_SEND_DESCRIPTIONS}::text[]))`);
   }

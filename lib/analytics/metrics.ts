@@ -1,6 +1,9 @@
 import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { EmailJobStatus, MessageDirection, MessageClassification, Prisma } from '@prisma/client';
+import { conversationBuckets, resolutionRate } from '@/lib/metrics/conversations';
+import { campaignEngagement, campaignEngagementByCampaign, campaignOpenHits } from '@/lib/metrics/engagement';
+import { bouncedAddressesBlockedCount, unsubscribedCount } from '@/lib/metrics/unsubscribes';
 import {
   barWidth,
   bucketByDay,
@@ -66,9 +69,15 @@ export interface Totals {
   emailsPending: number;
   emailsFailed: number;
   replies: number;
+  /** Unread conversations (delivery-report-only threads left out, as in the Inbox). */
   unread: number;
+  /** "Needs reply" (status OPEN or IN_PROGRESS) — what the Inbox's Open rail shows. Named openConversations for older callers. */
   openConversations: number;
+  /** "Awaiting reply" (status WAITING_FOR_STUDENT): we wrote, nobody has answered yet. Not part of "open". */
+  awaitingConversations: number;
   resolvedConversations: number;
+  /** Resolution rate (0–1) = resolved ÷ conversations a person wrote in; null when nobody has written back. */
+  resolutionRate: number | null;
   followUpsDue: number;
 }
 
@@ -80,9 +89,7 @@ export async function totals(scope: Scope, now = new Date(), since?: Date): Prom
     emailsPending,
     emailsFailed,
     replies,
-    unread,
-    openConversations,
-    resolvedConversations,
+    buckets,
     followUpsDue,
   ] = await Promise.all([
     prisma.emailJob.count({ where: { ...jobWhere, status: EmailJobStatus.SENT, ...(since ? { sentAt: { gte: since } } : {}) } }),
@@ -98,11 +105,8 @@ export async function totals(scope: Scope, now = new Date(), since?: Date): Prom
         ...(since ? { receivedAt: { gte: since } } : {}),
       },
     }),
-    prisma.conversation.count({ where: { ...convWhere, unread: true } }),
-    prisma.conversation.count({
-      where: { ...convWhere, status: { in: ['OPEN', 'IN_PROGRESS', 'WAITING_FOR_STUDENT'] } },
-    }),
-    prisma.conversation.count({ where: { ...convWhere, status: { in: ['RESOLVED', 'CLOSED'] } } }),
+    // One definition of open / awaiting / resolved for every page (lib/metrics/conversations.ts).
+    conversationBuckets(scope),
     prisma.followUp.count({
       where: { conversation: convWhere, completed: false, dueDate: { lte: now } },
     }),
@@ -112,9 +116,11 @@ export async function totals(scope: Scope, now = new Date(), since?: Date): Prom
     emailsPending,
     emailsFailed,
     replies,
-    unread,
-    openConversations,
-    resolvedConversations,
+    unread: buckets.unread,
+    openConversations: buckets.needsReply,
+    awaitingConversations: buckets.awaitingReply,
+    resolvedConversations: buckets.resolved,
+    resolutionRate: resolutionRate(buckets),
     followUpsDue,
   };
 }
@@ -282,10 +288,21 @@ export interface CampaignPerformanceRow {
   failed: number;
   skipped: number;
   failurePct: number | null;
+  /** Emails that were delivered (sent and not bounced): what every rate below divides by. */
+  delivered: number;
+  bounced: number;
+  /** Delivered emails a person opened (once per email) — never more than delivered. */
   opens: number;
+  /** Delivered emails a person clicked a link in (once per email). */
   clicks: number;
+  /** Every open hit by a person ("total opens"): one email opened five times counts five here and once in `opens`. */
+  totalOpens: number;
+  /** Delivered emails with a person's reply in their own thread. */
+  replied: number;
+  /** Percent of delivered, one decimal, never above 100. */
   openRate: number | null;
   clickRate: number | null;
+  replyRate: number | null;
   updatedAt: Date;
 }
 
@@ -301,28 +318,24 @@ export async function campaignPerformance(scope: Scope, limit = 10): Promise<Cam
   if (campaigns.length === 0) return [];
 
   const ids = campaigns.map((c) => c.id);
-  const [grouped, trackingGroups] = await Promise.all([
+  // Opens, clicks and replies are counted per delivered email (lib/metrics/engagement.ts), so a rate cannot pass 100%.
+  const [grouped, engagement, openHits] = await Promise.all([
     prisma.emailJob.groupBy({
       by: ['campaignId', 'status'],
       where: { campaignId: { in: ids } },
       _count: { _all: true },
     }),
-    prisma.emailTrackingEvent.groupBy({
-      by: ['campaignId', 'type'],
-      where: { automated: false, campaignId: { in: ids } },
-      _count: { _all: true },
-    }),
+    campaignEngagementByCampaign(ids),
+    campaignOpenHits(ids),
   ]);
   const count = (id: string, status: EmailJobStatus) =>
     grouped.find((g) => g.campaignId === id && g.status === status)?._count._all ?? 0;
-  const countTracking = (id: string, type: string) =>
-    trackingGroups.find((g) => g.campaignId === id && g.type === type)?._count._all ?? 0;
+  const pct1 = (rate: number | null) => (rate === null ? null : Math.round(rate * 1000) / 10);
 
   return campaigns.map((c) => {
     const sent = count(c.id, EmailJobStatus.SENT);
     const failed = count(c.id, EmailJobStatus.FAILED);
-    const opens = countTracking(c.id, 'OPEN');
-    const clicks = countTracking(c.id, 'CLICK');
+    const e = engagement.get(c.id)!;
     return {
       id: c.id,
       name: c.name,
@@ -332,10 +345,15 @@ export async function campaignPerformance(scope: Scope, limit = 10): Promise<Cam
       failed,
       skipped: count(c.id, EmailJobStatus.SKIPPED),
       failurePct: overallFailurePct(sent, failed),
-      opens,
-      clicks,
-      openRate: sent > 0 ? Math.round((opens / sent) * 100) : null,
-      clickRate: sent > 0 ? Math.round((clicks / sent) * 100) : null,
+      delivered: e.delivered,
+      bounced: e.bounced,
+      opens: e.opened,
+      clicks: e.clicked,
+      totalOpens: openHits.get(c.id) ?? 0,
+      replied: e.replied,
+      openRate: pct1(e.openRate.rate),
+      clickRate: pct1(e.clickRate.rate),
+      replyRate: pct1(e.replyRate.rate),
       updatedAt: c.updatedAt,
     };
   });
@@ -344,58 +362,33 @@ export async function campaignPerformance(scope: Scope, limit = 10): Promise<Cam
 // ── Tracking engagement stats ─────────────────────────────────────────────
 
 export interface TrackingStats {
+  /** Emails sent in the window that a person opened (once per email). Same definition as the campaign table and the drill. */
   uniqueOpens: number;
   uniqueClicks: number;
+  /** People who opted out (reason UNSUBSCRIBED) in the window. Bounced addresses are NOT in here (DASH-01). */
   unsubscribes: number;
+  /** Addresses blocked because they bounced, in the window. */
+  bouncedBlocked: number;
+  /** Sent minus bounced: what the two rates divide by. */
+  delivered: number;
+  /** Percent of delivered, one decimal. */
   openRate: number | null;
   clickRate: number | null;
 }
 
-/** Workspace- or org-scoped email engagement aggregate (unique openers / clickers). */
+/** Workspace- or org-scoped engagement of the emails sent in the window (see lib/metrics/engagement.ts for the definition). */
 export async function trackingStats(scope: Scope, since?: Date): Promise<TrackingStats> {
-  const scopeWhere = 'workspaceId' in scope
-    ? { workspaceId: scope.workspaceId }
-    : { organizationId: scope.organizationId };
-
-  const campaignIds = await prisma.campaign
-    .findMany({ where: scopeWhere, select: { id: true } })
-    .then((rows) => rows.map((r) => r.id));
-
-  if (campaignIds.length === 0) {
-    return { uniqueOpens: 0, uniqueClicks: 0, unsubscribes: 0, openRate: null, clickRate: null };
-  }
-
-  const dateFilter = since ? { createdAt: { gte: since } } : {};
-  const suppressionWhere =
-    'workspaceId' in scope
-      ? { workspaceId: scope.workspaceId, ...dateFilter }
-      : { workspace: { organizationId: scope.organizationId }, ...dateFilter };
-
-  const [openRows, clickRows, unsubscribes, sent] = await Promise.all([
-    prisma.emailTrackingEvent.findMany({
-      where: { automated: false, campaignId: { in: campaignIds }, type: 'OPEN', ...dateFilter },
-      distinct: ['email'],
-      select: { email: true },
-    }),
-    prisma.emailTrackingEvent.findMany({
-      where: { automated: false, campaignId: { in: campaignIds }, type: 'CLICK', ...dateFilter },
-      distinct: ['email'],
-      select: { email: true },
-    }),
-    prisma.emailSuppression.count({ where: suppressionWhere }),
-    prisma.emailJob.count({
-      where: { ...jobScope(scope), status: EmailJobStatus.SENT, ...(since ? { sentAt: { gte: since } } : {}) },
-    }),
-  ]);
-
-  const uniqueOpens = openRows.length;
-  const uniqueClicks = clickRows.length;
+  const win = { from: since };
+  const [e, unsubscribes, bouncedBlocked] = await Promise.all([campaignEngagement(scope, win), unsubscribedCount(scope, win), bouncedAddressesBlockedCount(scope, win)]);
+  const pct1 = (rate: number | null) => (rate === null ? null : Math.round(rate * 1000) / 10);
   return {
-    uniqueOpens,
-    uniqueClicks,
+    uniqueOpens: e.opened,
+    uniqueClicks: e.clicked,
     unsubscribes,
-    openRate: sent > 0 ? Math.round((uniqueOpens / sent) * 100) : null,
-    clickRate: sent > 0 ? Math.round((uniqueClicks / sent) * 100) : null,
+    bouncedBlocked,
+    delivered: e.delivered,
+    openRate: pct1(e.openRate.rate),
+    clickRate: pct1(e.clickRate.rate),
   };
 }
 

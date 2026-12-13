@@ -45,3 +45,8 @@ export type RecruiterView = 'all' | 'first' | 'follow-up';
 export function recruiterEngagement(_scope: MetricScope, _win: MetricWindow, _view?: RecruiterView): Promise<RecruiterCounts> {
   throw new Error('metrics.recruiterEngagement: not implemented yet');
 }
+
+/** The Recruiter side of the reply rate: recruiters accepted in the window, and how many of them replied (thread-based). */
+export function recruiterReplyCohort(_scope: MetricScope, _win: MetricWindow): Promise<{ sent: number; delivered: number; replied: number; replyRate: Rated }> {
+  throw new Error('metrics.recruiterReplyCohort: not implemented yet');
+}

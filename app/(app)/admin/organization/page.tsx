@@ -16,6 +16,7 @@ import { SendLedger } from '@/components/admin/SendLedger';
 import { Suspense } from 'react';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { windowStart } from '@/lib/analytics/series';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,7 +59,8 @@ export default async function AdminOrganizationPage({
     { label: 'Contacts', value: counts.contacts, drill: drill('contacts', 'Contacts', {}, false) },
     { label: 'Datasets', value: counts.datasets, drill: drill('datasets', 'Data lists', {}, false) },
     { label: 'Campaigns', value: counts.campaigns, drill: drill('campaigns', 'Campaigns', {}, false) },
-    { label: 'Open conversations', value: t.openConversations, drill: drill('conversations', 'Open conversations', { view: 'open' }, false) },
+    { label: 'Needs reply', value: t.openConversations, warn: t.openConversations > 0, drill: drill('conversations', 'Conversations that need a reply', { view: 'needs-reply' }, false) },
+    { label: 'Awaiting reply', value: t.awaitingConversations, drill: drill('conversations', 'Conversations awaiting a reply', { view: 'awaiting-reply' }, false) },
     { label: 'Resolved', value: t.resolvedConversations, drill: drill('conversations', 'Resolved conversations', { view: 'resolved' }, false) },
     { label: 'Unread', value: t.unread, warn: t.unread > 0, drill: drill('conversations', 'Unread conversations', { view: 'unread' }, false) },
     { label: 'Follow-ups due', value: t.followUpsDue, warn: t.followUpsDue > 0, drill: drill('follow-ups', 'Follow-ups due', {}, false) },
@@ -102,6 +104,10 @@ export default async function AdminOrganizationPage({
             </div>
           </Drill>
         ))}
+      </div>
+
+      <div className="mt-3">
+        <DefinitionChanges page="organization" ids={['conversations']} />
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">

@@ -23,3 +23,4 @@ export * from '@/lib/metrics/responseTimes';
 export * from '@/lib/metrics/recruiter';
 export * from '@/lib/metrics/deliverability';
 export * from '@/lib/metrics/userEmails';
+export * from '@/lib/metrics/changes';
