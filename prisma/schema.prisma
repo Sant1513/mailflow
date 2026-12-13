@@ -1659,6 +1659,10 @@ model RecruiterBlast {
   repeatWindowDays Int      @default(10)
   startedAt       DateTime?
   completedAt     DateTime?
+  /// Some opens of this send were recorded before 4 Dec 2026 (10:09 UTC), when every hit began to be kept
+  /// whole (RecruiterBlastOpenEvent), so its open count is an upper-bound estimate (lib/recruiterSend/opens.ts).
+  /// Set once by scripts/data-corrections (package C, 1.11); never set for a send whose opens were all exact.
+  opensEstimated  Boolean   @default(false)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
