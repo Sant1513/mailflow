@@ -18,6 +18,7 @@
 import { spawn } from 'node:child_process';
 import pg from 'pg';
 import * as R from './replication.mjs';
+import { createErrorWatch } from './error-watch.mjs';
 
 const MB = 1024 * 1024;
 
@@ -207,6 +208,7 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
     }
   }
 
+  const errorWatch = createErrorWatch(4); // subscriberTick runs every 30 s: 4 rises in a row is about 2 minutes of failing
   let seeding = false;
   let lastRefresh = 0;
   async function subscriberTick() {
@@ -248,7 +250,11 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
         alertOnce('sub-disabled', 'The sync from the other server is switched off on this server.');
         return;
       }
-      if (st.errorCount > (state.errorCount ?? st.errorCount)) alertOnce('apply-error', `The sync could not apply a change from the other server (error ${st.errorCount}); the changes behind it are waiting. Check the database log on this server.`);
+      // One error is counted every time the link is cut (the other server restarting does it) and the sync then
+      // recovers by itself; only a count that keeps rising, check after check, is a real problem worth a message.
+      const watch = errorWatch.observe(st.errorCount);
+      if (watch.failing) alertOnce('apply-error', `The sync keeps failing to apply changes from the other server (error count ${st.errorCount}, rising for ${watch.streak} checks in a row); the changes behind it are waiting. Check the database log on this server.`);
+      else if (watch.rose && watch.streak === 1) log(`Sync: the link to the other server dropped once (error count ${st.errorCount}); alerting only if it keeps failing.`);
       state.errorCount = st.errorCount;
       if (st.seeded && (!st.running || (st.silentSeconds ?? 0) > 120)) {
         if (!downSince) downSince = Date.now();

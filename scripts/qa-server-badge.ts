@@ -65,9 +65,13 @@ async function main() {
     check('on a narrower desktop window only the dot and icon show', narrow === 'none', narrow);
     await page.setViewport({ width: 1500, height: 900 });
     if (process.env.SHOT) {
-      const bar = await page.$('.glass-nav');
-      await bar?.screenshot({ path: process.env.SHOT as `${string}.png` });
-      console.log(`picture: ${process.env.SHOT}`);
+      // The top bar (the side menu has the same glass-nav class), as a clipped picture of the page.
+      const box = await page.evaluate(() => {
+        const r = document.querySelector('[role="status"][aria-label^="Server:"]')?.closest('.glass-nav')?.getBoundingClientRect();
+        return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+      });
+      if (box) await page.screenshot({ path: process.env.SHOT as `${string}.png`, clip: { x: Math.max(0, box.x - 8), y: Math.max(0, box.y - 8), width: box.width + 16, height: box.height + 16 } });
+      console.log(box ? `picture: ${process.env.SHOT}` : 'picture: top bar not found');
     }
   } finally {
     await browser.close();
