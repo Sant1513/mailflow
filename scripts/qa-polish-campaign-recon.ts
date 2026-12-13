@@ -55,7 +55,14 @@ async function main() {
     // Percentage text states its base and equals the hand division
     const m = resultMeasures(s);
     check('sent text: share of the audience', m.sent.text === (n(audience) > 0 ? `${Math.round((n(sent) / n(audience)) * 100)}% of ${n(audience).toLocaleString('en-IN')} in the audience` : ''), m.sent.text);
-    check('opened text: share of sent', m.opened.text.endsWith(`of ${n(sent).toLocaleString('en-IN')} sent`) && m.opened.pct === (n(sent) ? Math.round((n(opened) / n(sent)) * 100) : null), m.opened.text);
+    // Opened, clicked and replied divide by DELIVERED emails (sent minus those whose address bounced at or after the send; metric dictionary, package B).
+    const [{ delivered }] = (await prisma.$queryRaw<{ delivered: bigint }[]>`
+      SELECT count(*) AS delivered FROM "EmailJob" j JOIN "Campaign" c ON c.id = j."campaignId"
+      WHERE j."campaignId" = ${id} AND j.status = 'SENT'
+        AND NOT EXISTS (SELECT 1 FROM "EmailSuppression" u JOIN "Workspace" w ON w.id = u."workspaceId"
+                        WHERE u.reason = 'BOUNCED' AND w."organizationId" = c."organizationId"
+                          AND lower(btrim(u.email)) = lower(btrim(j."toEmail")) AND u."createdAt" >= j."sentAt")`) as [{ delivered: bigint }];
+    check('opened text: share of delivered', m.opened.text.endsWith(`of ${n(delivered).toLocaleString('en-IN')} delivered`) && m.opened.pct === (n(delivered) ? Math.round((n(opened) / n(delivered)) * 100) : null), m.opened.text);
     check('failed text: share of the audience', m.failed.pct === (n(audience) ? Math.round((n(failed) / n(audience)) * 100) : null), m.failed.text);
   }
   console.log(`\n${pass} passed, ${fail} failed`);

@@ -297,7 +297,7 @@ export function Donut({ slices, centerLabel }: { slices: { label: string; value:
         {/* The legend underneath lists every slice with its number, so the drawing is hidden from screen readers (its sectors have no names). */}
         <div className="h-full w-full" aria-hidden="true">
         <ResponsiveContainer width="100%" height="100%">
-          <PieChart>
+          <PieChart accessibilityLayer={false}>
             <Pie data={data} dataKey="value" nameKey="label" innerRadius="70%" outerRadius="100%" paddingAngle={total ? 3 : 0} cornerRadius={8} stroke="none" animationDuration={1000} startAngle={90} endAngle={-270}>
               {data.map((s) => <Cell key={s.label} fill={s.color} />)}
             </Pie>
