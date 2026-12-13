@@ -5,6 +5,7 @@ import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { pageInfo, parsePaging } from '@/lib/api/paging';
 import { requireCanWrite, resolveWorkspaceId } from '@/lib/permissions/workspace';
+import { audit } from '@/lib/audit/log';
 import { SUPPRESSION_CSV_ROWS, csvCapNotice, csvFileName, csvResponse, toCsv, type CsvValue } from '@/lib/export/csv';
 import { CATEGORY_LABEL, isBounceCategory } from '@/lib/email/dsn';
 import { orgWorkspaceIds, SHARED_REASONS, visibleToWorkspace } from '@/lib/suppressions/scope';
@@ -159,6 +160,8 @@ export const POST = withErrorHandling(async (req) => {
     },
     select: { id: true, email: true, reason: true, source: true, detail: true, createdAt: true },
   });
+  // Every change to who may be emailed leaves a trail (ADM-14).
+  await audit(session, 'SUPPRESSION_ADD', { targetType: 'EmailSuppression', targetId: suppression.id, metadata: { email: suppression.email, reason: suppression.reason, workspaceId } });
 
   return NextResponse.json(suppression, { status: 201 });
 });
@@ -174,11 +177,20 @@ export const DELETE = withErrorHandling(async (req) => {
 
   // A bounce or complaint is one shared entry for the organisation: removing it removes it for everyone (an unsubscribe is just this workspace's).
   const row = await prisma.emailSuppression.findFirst({ where: { AND: [await visibleToWorkspace(workspaceId), { id }] }, select: { id: true, email: true, reason: true } });
+  let removed = 0;
   if (row && (SHARED_REASONS as readonly string[]).includes(row.reason)) {
     const ids = await orgWorkspaceIds(workspaceId);
-    await prisma.emailSuppression.deleteMany({ where: { workspaceId: { in: ids }, email: row.email, reason: { in: [...SHARED_REASONS] } } });
+    removed = (await prisma.emailSuppression.deleteMany({ where: { workspaceId: { in: ids }, email: row.email, reason: { in: [...SHARED_REASONS] } } })).count;
   } else {
-    await prisma.emailSuppression.deleteMany({ where: { id, workspaceId } });
+    removed = (await prisma.emailSuppression.deleteMany({ where: { id, workspaceId } })).count;
+  }
+  // Removing an opt-out or a bounce re-enables mail to that address: always on the trail (ADM-14).
+  if (removed > 0) {
+    await audit(session, 'SUPPRESSION_REMOVE', {
+      targetType: 'EmailSuppression',
+      targetId: id,
+      metadata: { email: row?.email ?? null, reason: row?.reason ?? null, workspaceId, rowsRemoved: removed, orgWide: !!row && (SHARED_REASONS as readonly string[]).includes(row.reason) },
+    });
   }
 
   return NextResponse.json({ ok: true });

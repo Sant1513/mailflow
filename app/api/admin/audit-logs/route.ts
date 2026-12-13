@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/client';
 import { requireRole } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
+import { istRange } from '@/lib/dates/istRange';
 import { Role } from '@prisma/client';
 
 export const GET = withErrorHandling(async (req) => {
@@ -18,29 +19,25 @@ export const GET = withErrorHandling(async (req) => {
   const targetType = url.searchParams.get('targetType');
   const workspaceId = url.searchParams.get('workspaceId');
 
-  const where: any = { organizationId: session.organizationId };
-  if (from || to) {
-    where.createdAt = {};
-    if (from) where.createdAt.gte = new Date(from);
-    if (to) {
-      const toDate = new Date(to);
-      toDate.setHours(23, 59, 59, 999);
-      where.createdAt.lte = toDate;
-    }
-  }
-  if (actorId === 'system') where.actorId = null;
-  else if (actorId) where.actorId = actorId;
-  if (action) where.action = { contains: action, mode: 'insensitive' };
-  if (targetType) where.targetType = { contains: targetType, mode: 'insensitive' };
-  // Workspace filter: scope to logs whose actor belongs to that workspace
+  // Every filter narrows the others (ADM-16): the workspace filter used to overwrite the actor filter,
+  // so "actor X in workspace W" showed all of W. Dates are India days with the To day in full; `setHours`
+  // on the server's own clock gave a different window on Vercel (UTC) and the laptop (IST).
+  const and: any[] = [];
+  const range = istRange(from, to);
+  if (range.gte || range.lt) and.push({ createdAt: range });
+  if (actorId === 'system') and.push({ actorId: null });
+  else if (actorId) and.push({ actorId });
+  if (action) and.push({ action: { contains: action, mode: 'insensitive' } });
+  if (targetType) and.push({ targetType: { contains: targetType, mode: 'insensitive' } });
+  // Workspace filter: logs whose actor belongs to that workspace (of this organisation).
   if (workspaceId) {
     const members = await prisma.workspaceMember.findMany({
-      where: { workspaceId },
+      where: { workspaceId, workspace: { organizationId: session.organizationId } },
       select: { userId: true },
     });
-    const ids = members.map((m) => m.userId);
-    where.actorId = { in: ids };
+    and.push({ actorId: { in: members.map((m) => m.userId) } });
   }
+  const where: any = { organizationId: session.organizationId, ...(and.length ? { AND: and } : {}) };
 
   const [logs, total] = await Promise.all([
     prisma.auditLog.findMany({
@@ -53,7 +50,11 @@ export const GET = withErrorHandling(async (req) => {
     prisma.auditLog.count({ where }),
   ]);
 
-  // Also return distinct action types and users for filter dropdowns
+  // Distinct action types, users and workspaces for the filter dropdowns: the page asks for them once
+  // (meta=0 on later pages), not on every page turn.
+  if (url.searchParams.get('meta') === '0') {
+    return NextResponse.json({ logs, total, page, pageSize });
+  }
   const [actions, users, workspaces] = await Promise.all([
     prisma.auditLog.findMany({
       where: { organizationId: session.organizationId },

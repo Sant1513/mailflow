@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DateInput } from '@/components/ui/DateInput';
 import { LoadGate } from '@/components/loading/LoadingScreen';
+import { istYmd } from '@/lib/dates/istRange';
 
 const PAGE_SIZE = 50;
 
@@ -33,8 +34,10 @@ function badge(action: string) {
 }
 
 export default function AuditLogsPage() {
-  const today = new Date().toISOString().slice(0, 10);
-  const thirtyAgo = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+  // India days (the server reads From / To as India days): UTC "today" was yesterday until 5:30 AM.
+  const today = istYmd();
+  const thirtyAgo = istYmd(new Date(Date.now() - 30 * 86_400_000));
+  const metaLoaded = useRef(false);
 
   const [logs, setLogs] = useState<Log[]>([]);
   const [meta, setMeta] = useState<Meta>({ actions: [], users: [], workspaces: [] });
@@ -60,6 +63,7 @@ export default function AuditLogsPage() {
     if (action) p.set('action', action);
     if (targetType) p.set('targetType', targetType);
     if (workspaceId) p.set('workspaceId', workspaceId);
+    if (metaLoaded.current) p.set('meta', '0'); // the dropdown lists are fetched once
 
     const res = await fetch(`/api/admin/audit-logs?${p}`);
     setLoading(false);
@@ -68,7 +72,7 @@ export default function AuditLogsPage() {
     const json = await res.json();
     setLogs(json.logs ?? []);
     setTotal(json.total ?? 0);
-    if (json.meta) setMeta(json.meta);
+    if (json.meta) { setMeta(json.meta); metaLoaded.current = true; }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to, actorId, action, targetType, workspaceId, page]);
 
@@ -85,13 +89,13 @@ export default function AuditLogsPage() {
   }
 
   function applyPreset(days: number) {
-    setFrom(new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10));
-    setTo(new Date().toISOString().slice(0, 10));
+    setFrom(istYmd(new Date(Date.now() - days * 86_400_000)));
+    setTo(istYmd());
     setPage(1);
   }
 
   const totalPages = Math.ceil(total / PAGE_SIZE);
-  const fmt = (d: string) => new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+  const fmt = (d: string) => new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 
   return (
     <LoadGate loading={!settled} context={[`Looking at ${from} to ${to}…`]}>
