@@ -5,6 +5,7 @@ import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/
 import { istRange } from '@/lib/dates/istRange';
 import { formatTimeToSign, signingViewStatusWhere } from '@/lib/signing/analytics';
 import { openedRecipients, recipientOpens, withGroupOpens } from '@/lib/recruiterSend/openStats';
+import { csvCapNotice, neutraliseFormula } from '@/lib/export/csvCore';
 import { htmlToText } from '@/lib/editor/convert';
 import { conversationScope, type Scope } from '@/lib/analytics/metrics';
 import { ledgerOpenedPeople, ledgerReplyIds, ledgerReport, ledgerRows, parseLedgerFilters, type LedgerRow, type LedgerSource, type OpenedPerson } from '@/lib/analytics/sendLedger';
@@ -1329,16 +1330,25 @@ export async function loadDrill(c: DrillQuery): Promise<DrillResult> {
   return { kind: c.kind, page: c.page, pageSize: c.take, ...out };
 }
 
-/** The whole list as CSV text (one line per row, every detail as a column; email text left out). */
+/**
+ * The list as CSV text (one line per row, every detail as a column; email text left out). Cells that a
+ * spreadsheet could run as a formula are neutralised (DASH-14), and when the file holds fewer rows than the
+ * list has, the last line says "first N of M" (it used to be cut at 5,000 without a word).
+ */
 export function drillCsv(res: DrillResult): string {
   const labels: string[] = [];
   for (const r of res.rows) for (const fl of r.fields) if (!labels.includes(fl.label)) labels.push(fl.label);
   const head = ['Item', 'Details', 'Status', 'When', ...labels];
-  const esc = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const esc = (raw: string) => {
+    const v = neutraliseFormula(raw);
+    return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  };
   const lines = [head.map(esc).join(',')];
   for (const r of res.rows) {
     const byLabel = new Map(r.fields.map((x) => [x.label, x.value]));
     lines.push([r.title, r.subtitle ?? '', r.badge?.text ?? '', r.at ?? '', ...labels.map((l) => byLabel.get(l) ?? '')].map((v) => esc(String(v))).join(','));
   }
+  const notice = csvCapNotice(res.rows.length, res.total);
+  if (notice) lines.push('', esc(notice));
   return lines.join('\r\n');
 }

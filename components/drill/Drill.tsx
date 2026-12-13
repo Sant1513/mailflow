@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, Download, ExternalLink, Search, X } from 'lucide-react';
 import type { DrillResult, DrillRow } from '@/lib/analytics/drill';
+import { DRILL_CSV_ROWS } from '@/lib/export/csvCore';
 
 /**
  * Click a number, see everything behind it. Wrap any number (or card) in <Drill spec={…}>: a click opens
@@ -150,6 +151,7 @@ export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => 
   const to = data ? Math.min(data.total, page * data.pageSize) : 0;
   const allOpen = !!data?.rows.length && data.rows.every((r) => openRows.has(r.id));
   const csv = `/api/drill?${paramsString(spec, { q, format: 'csv' }).toString()}`;
+  const csvCapped = !!data && data.total > DRILL_CSV_ROWS;
 
   return createPortal(
     <div className="fixed inset-0 z-[100]" role="dialog" aria-modal="true" aria-label={spec.title}>
@@ -178,8 +180,8 @@ export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => 
             <button type="button" onClick={() => setOpenRows(allOpen ? new Set() : new Set(data?.rows.map((r) => r.id)))} disabled={!data?.rows.length} className="flex h-9 items-center gap-1.5 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40">
               <ChevronsUpDown size={13} /> {allOpen ? 'Collapse all' : 'Expand all'}
             </button>
-            <a href={csv} className={`flex h-9 items-center gap-1.5 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground hover:text-foreground ${data?.total ? '' : 'pointer-events-none opacity-40'}`}>
-              <Download size={13} /> CSV
+            <a href={csv} title={csvCapped ? `The file holds the first ${fmt(DRILL_CSV_ROWS)} of ${fmt(data!.total)} rows; narrow the search to get the rest.` : undefined} className={`flex h-9 items-center gap-1.5 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground hover:text-foreground ${data?.total ? '' : 'pointer-events-none opacity-40'}`}>
+              <Download size={13} /> CSV{csvCapped ? ` (first ${fmt(DRILL_CSV_ROWS)} of ${fmt(data!.total)})` : ''}
             </a>
             {spec.openHref && (
               <Link href={spec.openHref} onClick={onClose} className="flex h-9 items-center gap-1.5 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground hover:text-foreground">

@@ -247,6 +247,18 @@ describe('drillCsv', () => {
     expect(lines[1]).toBe('a@x.com,"Hello, ""world""",Sent,4 Dec 2026,Fall,me@x.com');
     expect(drillCsv(res)).toContain('"Line one\nline two"');
   });
+  it('stops a name that starts like a formula from running in a spreadsheet (DASH-14)', () => {
+    const evil: DrillResult = { ...res, total: 1, rows: [{ id: '1', title: '=HYPERLINK("http://evil")', subtitle: '+91 99', fields: [{ label: 'Note', value: '@SUM(1)' }] }] };
+    const line = drillCsv(evil).split('\r\n')[1]!;
+    expect(line).toContain(`"'=HYPERLINK(""http://evil"")"`);
+    expect(line).toContain("'+91 99");
+    expect(line).toContain("'@SUM(1)");
+  });
+  it('says in the file when it holds only the first rows of a longer list (CAMP-12)', () => {
+    const csv = drillCsv({ ...res, total: 148_003 });
+    expect(csv).toContain('NOTE: this file has only the first 2 of 1,48,003 rows');
+    expect(drillCsv(res)).not.toContain('NOTE:');
+  });
 });
 
 describe('deviceOf', () => {

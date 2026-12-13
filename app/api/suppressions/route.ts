@@ -5,7 +5,7 @@ import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { pageInfo, parsePaging } from '@/lib/api/paging';
 import { requireCanWrite, resolveWorkspaceId } from '@/lib/permissions/workspace';
-import { csvFileName, csvResponse, toCsv, type CsvValue } from '@/lib/export/csv';
+import { SUPPRESSION_CSV_ROWS, csvCapNotice, csvFileName, csvResponse, toCsv, type CsvValue } from '@/lib/export/csv';
 import { CATEGORY_LABEL, isBounceCategory } from '@/lib/email/dsn';
 import { orgWorkspaceIds, SHARED_REASONS, visibleToWorkspace } from '@/lib/suppressions/scope';
 import { isOrgCopy, parseSuppressionFilters, suppressionOrderBy, suppressionWhere } from '@/lib/suppressions/filters';
@@ -13,7 +13,7 @@ import { isOrgCopy, parseSuppressionFilters, suppressionOrderBy, suppressionWher
 export const dynamic = 'force-dynamic';
 
 /** Most rows one CSV download carries. */
-const CSV_MAX = 50_000;
+const CSV_MAX = SUPPRESSION_CSV_ROWS;
 
 const SELECT = {
   id: true,
@@ -54,6 +54,9 @@ export const GET = withErrorHandling(async (req) => {
   if (url.searchParams.get('format') === 'csv') {
     const rows = await prisma.emailSuppression.findMany({ where, orderBy, take: CSV_MAX, select: SELECT });
     const blasts = await blastNames(rows.map((r) => r.recruiterBlastId));
+    // Cut at the cap? Count what exists so the file says "first 50,000 of N addresses" (it used to stop without a word).
+    const total = rows.length >= CSV_MAX ? await prisma.emailSuppression.count({ where }) : rows.length;
+    const notice = csvCapNotice(rows.length, total, 'addresses');
     const csv = toCsv(
       ['Email', 'Reason', 'Category', 'Remark', 'Status code', 'Server message / detail', 'Source', 'Org-wide copy', 'Campaign', 'Recruiter Bulk Send', 'Added by', 'Saved in workspace of', 'Added (IST)'],
       rows.map((r): CsvValue[] => [
@@ -71,9 +74,10 @@ export const GET = withErrorHandling(async (req) => {
         r.workspace.owner.name,
         r.createdAt,
       ]),
+      { notice },
     );
     const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-    return csvResponse(csv, csvFileName(`Suppressions ${day}`, rows.length >= CSV_MAX ? `first ${CSV_MAX}` : `${rows.length} addresses`));
+    return csvResponse(csv, csvFileName(`Suppressions ${day}`, notice ? `first ${rows.length} of ${total}` : `${rows.length} addresses`), { shown: rows.length, total });
   }
 
   const paging = parsePaging(url.searchParams, { pageSize: 50 });

@@ -1,5 +1,6 @@
 'use client';
 
+import { csvCapNotice, csvLine } from '@/lib/export/csvCore';
 import Link from 'next/link';
 import { DateInput } from '@/components/ui/DateInput';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -44,11 +45,12 @@ interface Data {
 const fmt = (v: number) => v.toLocaleString('en-IN');
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 
-function toCsv(rows: (string | number)[][]): string {
-  return rows.map((r) => r.map((v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(',')).join('\n');
+// The shared writer: a name or subject that starts with = + - @ must not run as a spreadsheet formula (INS-32).
+function toCsv(rows: (string | number)[][], notice?: string | null): string {
+  return '\uFEFF' + [...rows.map((r) => csvLine(r)), ...(notice ? [csvLine([]), csvLine([notice])] : [])].join('\r\n') + '\r\n';
 }
-function download(name: string, rows: (string | number)[][]) {
-  const blob = new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' });
+function download(name: string, rows: (string | number)[][], notice?: string | null) {
+  const blob = new Blob([toCsv(rows, notice)], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -412,7 +414,7 @@ export function SendLedger() {
           <div className="panel overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4">
               <div className="font-heading text-sm font-semibold text-foreground">Every send <span className="font-normal text-faint">({fmt(data.report.sends.length)}{data.report.sends.length === 200 ? '+' : ''})</span></div>
-              <button type="button" onClick={() => download('mailflow-sends.csv', [['Type', 'Name', 'Launched by', 'Workspace', 'Mailboxes', 'Emails', 'People', 'Failed', 'Replies', 'First sent', 'Last sent', "Used others' mailboxes"], ...data.report.sends.map((s) => [LABEL[s.source], s.name, s.launchedByName, s.workspace ?? '', s.mailboxes.join('; '), s.emails, s.people, s.failed, s.replies, s.firstAt, s.lastAt, s.borrowed ? 'yes' : 'no'])])} className="flex items-center gap-1 text-xs text-faint hover:text-foreground"><Download size={13} /> CSV</button>
+              <button type="button" onClick={() => download('mailflow-sends.csv', [['Type', 'Name', 'Launched by', 'Workspace', 'Mailboxes', 'Emails', 'People', 'Failed', 'Replies', 'First sent', 'Last sent', "Used others' mailboxes"], ...data.report.sends.map((s) => [LABEL[s.source], s.name, s.launchedByName, s.workspace ?? '', s.mailboxes.join('; '), s.emails, s.people, s.failed, s.replies, s.firstAt, s.lastAt, s.borrowed ? 'yes' : 'no'])], data.report.sends.length >= 200 ? csvCapNotice(200, null, 'sends') : null)} className="flex items-center gap-1 text-xs text-faint hover:text-foreground"><Download size={13} /> CSV</button>
             </div>
             <div className="max-h-[560px] overflow-auto">
               <table className="w-full min-w-[960px] text-sm">
