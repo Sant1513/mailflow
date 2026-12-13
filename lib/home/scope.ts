@@ -1,5 +1,6 @@
 import { Prisma, Role } from '@prisma/client';
 import type { AppSession } from '@/lib/auth/session';
+import type { MetricScope } from '@/lib/metrics/types';
 
 /**
  * Whose numbers a Home / health query reads. Built from the session, never from the browser:
@@ -18,6 +19,9 @@ export interface HomeScope {
 export const isReviewerRole = (role: Role): boolean => role === Role.SUPER_ADMIN || role === Role.ADMIN;
 /** Recruiter Bulk Send is an admin product: nobody else can open those sends, so nobody else sees their numbers. */
 export const canSeeRecruiter = (scope: Pick<HomeScope, 'role'>): boolean => isReviewerRole(scope.role);
+
+/** The metric dictionary's scope for a Home scope (the organisation when a Super Admin did not pick a workspace). */
+export const metricScopeOf = (scope: Pick<HomeScope, 'organizationId' | 'workspaceId'>): MetricScope => (scope.workspaceId ? { workspaceId: scope.workspaceId } : { organizationId: scope.organizationId });
 
 export function homeScopeOf(session: Pick<AppSession, 'organizationId' | 'workspaceId' | 'userId' | 'role'>, orgView: boolean): HomeScope {
   return { organizationId: session.organizationId, workspaceId: orgView ? null : session.workspaceId, userId: session.userId, role: session.role };

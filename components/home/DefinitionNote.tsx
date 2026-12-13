@@ -35,7 +35,7 @@ export function DefinitionNote({ health = false }: { health?: boolean }) {
             </li>
           )}
           <li>
-            <strong className="text-foreground">Opened</strong> and <strong className="text-foreground">Replied</strong> are provisional: they use the definitions the Dashboard uses today and move to the single shared definitions when those are released.
+            <strong className="text-foreground">Opened</strong> is delivered campaign and Quick Send emails a person opened (not a link scanner, not within a minute of sending) divided by delivered emails, and <strong className="text-foreground">Replies received</strong> are human replies in the period: both are the shared definitions the Dashboard, Reports and Deliverability use. In the Recruiter row, <strong className="text-foreground">Replied</strong> is still provisional (it counts the address that was emailed; the Recruiter pages count by Gmail thread).
           </li>
         </ul>
         <p>

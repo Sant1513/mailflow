@@ -9,8 +9,8 @@ import { FOLLOW_UP_AFTER_DAYS } from '@/lib/home/recruiterRows';
 import { bounceLevel } from '@/lib/home/thresholds';
 
 /**
- * The Home KPI rows. Every tile is a count over the send cohort (lib/home/cohort.ts) or one of the provisional counts named as such,
- * and every tile opens the list it counted (drill kinds home-cohort, home-replies, unique-opens, home-recruiter). The change pills
+ * The Home KPI rows. Every tile is a count over the send cohort (lib/home/cohort.ts) or the metric dictionary's Opened / Replies received, except the Recruiter Replied tile, which says it is provisional,
+ * and every tile opens the list it counted (drill kinds home-cohort, home-replies, emails-sent, home-recruiter). The change pills
  * compare with the period chosen in the filter bar, counted the same way.
  */
 interface Props {
@@ -29,6 +29,8 @@ export function KpiRow({ pair, channel, win, scopeOrg }: Props) {
   const level = bounceLevel(k.bounced, k.sends);
   const span = `${istDate(win.from)} to ${istDate(new Date(win.to.getTime() - 1))}`;
   const range = { since: win.from.toISOString(), until: win.to.toISOString(), scope: scopeOrg ? 'org' : undefined };
+  // One mail channel in view opens that channel's emails; both (or All) open every campaign and Quick Send email.
+  const openedChannel = channel === 'campaign' ? 'CAMPAIGN' : channel === 'quick' ? 'QUICK_SEND' : undefined;
 
   return (
     <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 xl:grid-cols-7" data-testid="kpi-row">
@@ -57,17 +59,17 @@ export function KpiRow({ pair, channel, win, scopeOrg }: Props) {
       {mailOnly && (
         <StatCard
           icon="eye"
-          label="Opened (provisional)"
+          label="Opened"
           value={fmtInt(k.opened.count)}
           pct={p ? deltaPct(k.opened.count, p.opened.count) : undefined}
-          note={`${k.opened.pct === null ? '' : `${fmtPct(k.opened.pct)} of campaign & Quick Send emails · `}different people, scanners left out`}
-          drill={dr('unique-opens', `People who opened · ${span}`, range)}
+          note={`${k.opened.pct === null ? '' : `${fmtPct(k.opened.pct)} of delivered emails · `}a person opened, scanners left out`}
+          drill={dr('emails-sent', `Emails a person opened · ${span}`, { ...range, outcome: 'opened', channel: openedChannel })}
         />
       )}
       {(mailOnly || channel === 'recruiter') && (
         <StatCard
           icon="reply"
-          label="Replied (provisional)"
+          label="Replies received"
           value={fmtInt(k.replied.count)}
           pct={p ? deltaPct(k.replied.count, p.replied.count) : undefined}
           note={channel === 'campaign' || channel === 'quick' ? 'human replies · campaigns and Quick Send together' : 'human replies received'}
@@ -94,12 +96,12 @@ export function RecruiterKpiRow({ k, win, scopeOrg, asOf }: { k: RecruiterKpis; 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <StatCard icon="mail" label="Recruiters emailed" value={fmtInt(k.people)} note={`${fmtInt(k.sends)} emails sent`} href="/recruiter-send" drill={cohort('people', `Recruiters emailed · ${span}`)} />
         <StatCard icon="check" label="Delivered" value={fmtPct(k.deliveredPct)} note={`${fmtInt(k.delivered)} of ${fmtInt(k.sends)} not bounced`} drill={cohort('delivered', `Recruiter emails delivered · ${span}`)} />
-        <StatCard icon="eye" label="Opened (provisional)" value={fmtInt(k.openedRecruiters)} note={`${k.openedPct === null ? '' : `${fmtPct(k.openedPct)} of `}${fmtInt(k.individualDelivered)} individual copies delivered`} drill={rec('opened', `Recruiters who opened · ${span}`)} />
+        <StatCard icon="eye" label="Opened" value={fmtInt(k.openedRecruiters)} note={`${k.openedPct === null ? '' : `${fmtPct(k.openedPct)} of `}${fmtInt(k.individualDelivered)} individual copies delivered`} drill={rec('opened', `Recruiters who opened · ${span}`)} />
         <StatCard icon="reply" label="Replied (provisional)" value={fmtInt(k.replied)} note={k.repliedPct === null ? 'recruiters who answered' : `${fmtPct(k.repliedPct)} of recruiters emailed`} drill={rec('replied', `Recruiters who replied · ${span}`)} />
         <StatCard icon="clock" label="Due a follow-up" value={fmtInt(k.followUpCandidates)} tone={k.followUpCandidates > 0 ? 'warn' : undefined} note={`no reply after ${FOLLOW_UP_AFTER_DAYS}+ days`} href="/recruiter-send" drill={rec('followup', `Recruiters due a follow-up · ${span}`, '/recruiter-send')} />
       </div>
       <ul className="mt-2 space-y-0.5 text-[11px] text-faint">
-        {k.provisional.map((t) => (
+        {k.notes.map((t) => (
           <li key={t}>{t}</li>
         ))}
       </ul>

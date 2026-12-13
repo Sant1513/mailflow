@@ -4,9 +4,9 @@ import { DrillError, ist, type DrillQuery, type DrillResult, type DrillRow, type
 import { istRange } from '@/lib/dates/istRange';
 import { CHANNELS, CHANNEL_LABEL, type Channel } from '@/lib/home/filters';
 import { SEND_CHANNEL_LABEL, channelsFor, cohortWith, type SendChannel } from '@/lib/home/cohort';
-import type { HomeScope } from '@/lib/home/scope';
+import { metricScopeOf, type HomeScope } from '@/lib/home/scope';
 import { categoryLabel } from '@/lib/home/thresholds';
-import { repliesFrom, type ReplyKind } from '@/lib/home/replies';
+import { replyMessageWhere } from '@/lib/metrics/replies';
 import { HOME_METRICS, homeDrillParams, type HomeMetric } from '@/lib/home/drillParams';
 import { FOLLOW_UP_AFTER_DAYS, followUpFrom, openedRecipients, repliedFrom } from '@/lib/home/recruiterRows';
 
@@ -262,7 +262,7 @@ export async function homeRecruiterDrill(c: DrillQuery): Promise<Loaded> {
 
 // ── replies (drill kind `home-replies`) ─────────────────────────────────────────────────
 
-/** Human replies received in the window, the rows behind the "Replied" tile (same fragment as the tile). */
+/** Human replies received in the window, the rows behind the "Replies received" tile (the dictionary's replyMessageWhere, as the tile counts them). */
 export async function homeRepliesDrill(c: DrillQuery): Promise<Loaded> {
   const scope = homeScopeOfDrill(c);
   const win = windowOfDrill(c);
@@ -270,31 +270,41 @@ export async function homeRepliesDrill(c: DrillQuery): Promise<Loaded> {
   const channel: Channel = (CHANNELS as readonly string[]).includes(rawChannel) ? (rawChannel as Channel) : 'all';
   if (channel === 'recruiter' && !c.isAdmin) throw new DrillError('Only an Admin can open this.', 403);
   const channels = channelsFor(channel, scope);
-  const kinds: ReplyKind[] = [...(channels.some((x) => x !== 'recruiter') ? (['mail'] as const) : []), ...(channels.includes('recruiter') ? (['recruiter'] as const) : [])];
+  const mail = channels.some((x) => x !== 'recruiter');
+  const recruiter = channels.includes('recruiter');
   const description = `Human replies (not out-of-office, auto-replies or bounces) received between ${ist(win.from)} and ${ist(new Date(win.to.getTime() - 1))} (India time). Campaign and Quick Send replies are listed together.`;
   const title = 'Replies received' + (channel === 'all' ? '' : ` · ${CHANNEL_LABEL[channel]}`);
-  if (!kinds.length) return { title, description, total: 0, rows: [] };
-  const from = repliesFrom(scope, win, kinds);
-  const pat = c.q ? `%${c.q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%` : null;
-  const search = pat ? Prisma.sql` AND (m."senderEmail" ILIKE ${pat} OR cv."subject" ILIKE ${pat})` : Prisma.empty;
-  const [count, list] = await Promise.all([
-    prisma.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(*) AS n ${from} ${search}`,
-    prisma.$queryRaw<{ id: string; conversation_id: string; sender: string; subject: string | null; received_at: Date; recruiter: boolean; workspace_id: string }[]>`
-      SELECT m."id", cv."id" AS conversation_id, m."senderEmail" AS sender, cv."subject", m."receivedAt" AS received_at, (cv."recruiterBlastId" IS NOT NULL) AS recruiter, cv."workspaceId" AS workspace_id
-      ${from} ${search} ORDER BY m."receivedAt" DESC, m."id" LIMIT ${c.take} OFFSET ${c.skip}`,
+  if (!mail && !recruiter) return { title, description, total: 0, rows: [] };
+  const where: Prisma.ConversationMessageWhereInput = {
+    ...replyMessageWhere(metricScopeOf(scope), win, mail && recruiter ? 'all' : mail ? 'campaign' : 'recruiter'),
+    ...(c.q ? { OR: [{ senderEmail: { contains: c.q, mode: 'insensitive' } }, { conversation: { subject: { contains: c.q, mode: 'insensitive' } } }] } : {}),
+  };
+  const [total, list] = await Promise.all([
+    prisma.conversationMessage.count({ where }),
+    prisma.conversationMessage.findMany({
+      where,
+      orderBy: [{ receivedAt: 'desc' }, { id: 'asc' }],
+      skip: c.skip,
+      take: c.take,
+      select: { id: true, senderEmail: true, receivedAt: true, conversation: { select: { id: true, subject: true, recruiterBlastId: true } } },
+    }),
   ]);
   return {
     title,
     description,
-    total: num(count[0]?.n),
-    rows: list.map((r) => ({
-      id: r.id,
-      title: r.sender,
-      subtitle: r.subject ?? '(no subject)',
-      badge: { text: r.recruiter ? 'Recruiter Bulk Send' : 'Campaign / Quick Send', tone: 'info' as const },
-      at: ist(new Date(r.received_at)) ?? undefined,
-      href: `/inbox/${r.conversation_id}`,
-      fields: compactFields([field('From', r.sender), field('Subject', r.subject ?? '(no subject)'), field('Received', ist(new Date(r.received_at))), field('About', r.recruiter ? 'A Recruiter Bulk Send' : 'A campaign or Quick Send'), field('Conversation', 'Open in the inbox', { href: `/inbox/${r.conversation_id}` })]),
-    })),
+    total,
+    rows: list.map((r) => {
+      const isRecruiter = r.conversation.recruiterBlastId !== null;
+      const subject = r.conversation.subject ?? '(no subject)';
+      return {
+        id: r.id,
+        title: r.senderEmail ?? '(unknown sender)',
+        subtitle: subject,
+        badge: { text: isRecruiter ? 'Recruiter Bulk Send' : 'Campaign / Quick Send', tone: 'info' as const },
+        at: ist(r.receivedAt ?? undefined) ?? undefined,
+        href: `/inbox/${r.conversation.id}`,
+        fields: compactFields([field('From', r.senderEmail), field('Subject', subject), field('Received', ist(r.receivedAt ?? undefined)), field('About', isRecruiter ? 'A Recruiter Bulk Send' : 'A campaign or Quick Send'), field('Conversation', 'Open in the inbox', { href: `/inbox/${r.conversation.id}` })]),
+      };
+    }),
   };
 }

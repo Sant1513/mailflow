@@ -83,6 +83,7 @@ export async function seedWorld(db: Db, now = new Date()): Promise<World> {
     await noFk(db, async (tx) => {
       const where = { organizationId: w.orgId };
       const campaigns = (await tx.campaign.findMany({ where, select: { id: true } })).map((c: any) => c.id);
+      await tx.record.deleteMany({ where: { datasetId: `ds_${w.tag}` } });
       await tx.emailJob.deleteMany({ where: { campaignId: { in: campaigns } } });
       await tx.batch.deleteMany({ where: { campaignId: { in: campaigns } } });
       await tx.campaign.deleteMany({ where });
@@ -155,6 +156,8 @@ export async function seedSends(db: Db, w: World, camp: SeededCampaign, specs: S
       fromName: 'Sender', fromEmail: `sender@${w.tag}.example.com`, subject: `Hello ${s.who}`, html: '<p>hi</p>', status: 'SENT', sentAt: s.at, emailProviderAccountId: s.accountId,
     }));
     if (jobs.length) await tx.emailJob.createMany({ data: jobs });
+    // The send lists (drill kind emails-sent) read each email's Record; a bare id would make them fail on this data.
+    if (jobs.length) await tx.record.createMany({ data: jobs.map((j) => ({ id: j.recordId, datasetId: `ds_${w.tag}`, data: {} })) });
     for (const s of specs) {
       const email = personEmail(w, s.who);
       if (s.bounce) {

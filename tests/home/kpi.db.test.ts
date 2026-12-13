@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { describeDb, days, hours } from './db';
 import { seedConversation, seedStandard, seedWorld, type World } from './seed';
 
@@ -61,22 +62,42 @@ describeDb('Home KPI row on a scratch database', () => {
     }
   });
 
-  it('Opened: different people with a non-scanner open, equal to the unique-opens list, always campaigns and Quick Send', async () => {
-    const ws1 = await adapter.kpiSnapshot(scopeOf('ADMIN', w.ws1), win, 'all');
-    expect(ws1.opened.count).toBe(3);
-    expect(ws1.opened.provisional).toBe(true);
-    expect((await drill.loadDrill(dq('unique-opens', {}, { org: false }))).total).toBe(3);
-    const org = await adapter.kpiSnapshot(scopeOf('SUPER_ADMIN', null), win, 'all');
-    expect(org.opened.count).toBe(4);
-    expect((await drill.loadDrill(dq('unique-opens', {}))).total).toBe(4);
-    // A single mail channel still reports campaigns + Quick Send together; a Recruiter-only view has no mail opens.
-    expect((await adapter.kpiSnapshot(scopeOf('ADMIN', w.ws1), win, 'campaign')).opened.count).toBe(3);
-    expect((await adapter.kpiSnapshot(scopeOf('ADMIN', w.ws1), win, 'recruiter')).opened.count).toBe(0);
+  it('Opened: the dictionary\'s count (delivered emails a person opened, scanners out) equals the emails-sent list and an independent count', async () => {
+    const opened = async (scope: ReturnType<typeof scopeOf>, channel: 'all' | 'campaign' | 'quick' | 'recruiter') => (await adapter.kpiSnapshot(scope, win, channel)).opened;
+    const independent = async (workspaceId: string | null, channels?: string[]) => {
+      const rows = await prisma.$queryRaw<{ n: bigint }[]>`
+        SELECT COUNT(*) AS n FROM "EmailJob" j JOIN "Campaign" c ON c."id" = j."campaignId"
+        WHERE j."status" = 'SENT' AND j."sentAt" >= ${utcTimestamp(win.from)} AND j."sentAt" < ${utcTimestamp(win.to)}
+          AND c."organizationId" = ${w.orgId} AND (${workspaceId}::text IS NULL OR c."workspaceId" = ${workspaceId})
+          AND (${channels ?? null}::text[] IS NULL OR (CASE WHEN c."description" = ANY(ARRAY['Quick Send', 'QUICK_SEND_SEND_ON_APPROVAL']) THEN 'QUICK_SEND' ELSE 'CAMPAIGN' END) = ANY(${channels ?? []}::text[]))
+          AND NOT EXISTS (SELECT 1 FROM "EmailSuppression" s WHERE s."workspaceId" IN (SELECT wo."id" FROM "Workspace" wo WHERE wo."organizationId" = c."organizationId") AND s."reason" = 'BOUNCED' AND lower(s."email") = lower(j."toEmail") AND s."createdAt" >= j."sentAt")
+          AND EXISTS (SELECT 1 FROM "EmailTrackingEvent" e WHERE e."emailJobId" = j."id" AND e."type" = 'OPEN' AND e."automated" = false AND e."createdAt" >= j."sentAt" + interval '60 seconds')`;
+      return Number(rows[0]?.n ?? 0);
+    };
+    const ws1 = await opened(scopeOf('ADMIN', w.ws1), 'all');
+    expect(ws1.count).toBe(await independent(w.ws1));
+    expect((await drill.loadDrill(dq('emails-sent', { outcome: 'opened' }, { org: false }))).total).toBe(ws1.count);
+    const org = await opened(scopeOf('SUPER_ADMIN', null), 'all');
+    expect(org.count).toBe(await independent(null));
+    expect((await drill.loadDrill(dq('emails-sent', { outcome: 'opened' }))).total).toBe(org.count);
+    expect(org.count).toBeGreaterThanOrEqual(ws1.count);
+    // One mail channel opens only that channel's emails, in the tile and in its list; a Recruiter-only view has no mail opens.
+    for (const [channel, key] of [['campaign', 'CAMPAIGN'], ['quick', 'QUICK_SEND']] as const) {
+      const one = await opened(scopeOf('ADMIN', w.ws1), channel);
+      expect(one.count, channel).toBe(await independent(w.ws1, [key]));
+      expect((await drill.loadDrill(dq('emails-sent', { outcome: 'opened', channel: key }, { org: false }))).total, channel).toBe(one.count);
+    }
+    expect((await opened(scopeOf('ADMIN', w.ws1), 'recruiter')).count).toBe(0);
+    // a rate is never above 100% and divides by delivered
+    expect(ws1.pct === null || ws1.pct <= 100).toBe(true);
   });
 
   it('Replied: human replies in the window, split mail / recruiter, equal to the home-replies list', async () => {
     const all = await adapter.kpiSnapshot(scopeOf('ADMIN', w.ws1), win, 'all');
     expect(all.replied.count).toBe(3); // k1, k2 (mail) + k3 (recruiter); not the auto-reply, not 40 days ago, not the other workspace
+    // the same function the Dashboard's "Replies received" tile calls
+    const dash = await (await import('@/lib/metrics/replies')).repliesByChannel({ workspaceId: w.ws1 }, win, { includeRecruiter: true });
+    expect(dash.received.total).toBe(all.replied.count);
     const mail = await adapter.kpiSnapshot(scopeOf('ADMIN', w.ws1), win, 'campaign');
     expect(mail.replied.count).toBe(2);
     expect(mail.replied.basis).toMatch(/cannot be told apart/);
