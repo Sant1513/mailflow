@@ -34,7 +34,7 @@ export function channelsFor(channel: Channel, scope: Pick<HomeScope, 'role'>): S
 
 const num = (v: unknown): number => Number(v ?? 0);
 
-/** `WITH …, cohort AS (…)`: the rows described above. Columns: channel, account_id, person, bounced, category, ref_id, ws, at. */
+/** `WITH …, cohort AS (…)`: the rows described above. Columns: channel, account_id, person, bounced, category, unsub, ref_id, ws, at. */
 export function cohortWith(scope: HomeScope, win: TimeWindow, channels: SendChannel[]): Prisma.Sql {
   const from = utcTimestamp(win.from);
   const to = utcTimestamp(win.to);
@@ -77,7 +77,14 @@ export function cohortWith(scope: HomeScope, win: TimeWindow, channels: SendChan
   if (!parts.length) {
     parts.push(Prisma.sql`SELECT NULL::text AS channel, NULL::text AS account_id, NULL::text AS person, FALSE AS bounced, NULL::text AS category, NULL::text AS ref_id, NULL::text AS ws, NULL::timestamp AS at WHERE FALSE`);
   }
-  ctes.push(Prisma.sql`cohort AS (${Prisma.join(parts, ' UNION ALL ')})`);
+  ctes.push(Prisma.sql`cohort_raw AS (${Prisma.join(parts, ' UNION ALL ')})`);
+  // Unsubscribed = the person opted out after this send (one UNSUBSCRIBED suppression per address, organisation-wide).
+  ctes.push(Prisma.sql`usup AS (
+      SELECT lower(s."email") AS email, MIN(s."createdAt") AS at
+      FROM "EmailSuppression" s JOIN "Workspace" w ON w."id" = s."workspaceId"
+      WHERE s."reason" = 'UNSUBSCRIBED' AND w."organizationId" = ${scope.organizationId} GROUP BY lower(s."email"))`);
+  ctes.push(Prisma.sql`cohort AS (
+      SELECT cr.*, (usup.email IS NOT NULL AND usup.at >= cr.at) AS unsub FROM cohort_raw cr LEFT JOIN usup ON usup.email = cr.person)`);
   return Prisma.sql`WITH ${Prisma.join(ctes, ', ')}`;
 }
 
@@ -90,6 +97,8 @@ export interface ChannelTotals {
   bounced: number;
   /** Different people with a bounced send. */
   bouncedPeople: number;
+  /** Different people who unsubscribed after being emailed. */
+  unsubscribedPeople: number;
 }
 
 export interface CohortTotals {
@@ -98,18 +107,19 @@ export interface CohortTotals {
   all: ChannelTotals;
 }
 
-const zero = (): ChannelTotals => ({ sends: 0, people: 0, bounced: 0, bouncedPeople: 0 });
+const zero = (): ChannelTotals => ({ sends: 0, people: 0, bounced: 0, bouncedPeople: 0, unsubscribedPeople: 0 });
 
 export async function cohortTotals(scope: HomeScope, win: TimeWindow, channels: SendChannel[]): Promise<CohortTotals> {
   const out: CohortTotals = { byChannel: { campaign: zero(), quick: zero(), recruiter: zero() }, all: zero() };
   if (!channels.length) return out;
-  const rows = await prisma.$queryRaw<{ channel: string | null; sends: bigint | number; people: bigint | number; bounced: bigint | number; bounced_people: bigint | number }[]>`
+  const rows = await prisma.$queryRaw<{ channel: string | null; sends: bigint | number; people: bigint | number; bounced: bigint | number; bounced_people: bigint | number; unsub_people: bigint | number }[]>`
     ${cohortWith(scope, win, channels)}
     SELECT channel, COUNT(*) AS sends, COUNT(DISTINCT person) AS people,
-           COUNT(*) FILTER (WHERE bounced) AS bounced, COUNT(DISTINCT person) FILTER (WHERE bounced) AS bounced_people
+           COUNT(*) FILTER (WHERE bounced) AS bounced, COUNT(DISTINCT person) FILTER (WHERE bounced) AS bounced_people,
+           COUNT(DISTINCT person) FILTER (WHERE unsub) AS unsub_people
     FROM cohort GROUP BY GROUPING SETS ((channel), ())`;
   for (const r of rows) {
-    const t: ChannelTotals = { sends: num(r.sends), people: num(r.people), bounced: num(r.bounced), bouncedPeople: num(r.bounced_people) };
+    const t: ChannelTotals = { sends: num(r.sends), people: num(r.people), bounced: num(r.bounced), bouncedPeople: num(r.bounced_people), unsubscribedPeople: num(r.unsub_people) };
     if (r.channel === null) out.all = t;
     else out.byChannel[r.channel as SendChannel] = t;
   }
