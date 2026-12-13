@@ -10,7 +10,7 @@ import {
   type SendChannel,
   type SoftBounceStats,
 } from '@/lib/home/cohort';
-import { mailboxWhere, type HomeScope } from '@/lib/home/scope';
+import { isReviewerRole, mailboxWhere, type HomeScope } from '@/lib/home/scope';
 import {
   adviceFor,
   bounceLevel,
@@ -131,8 +131,17 @@ export async function mailboxHealthReport(scope: HomeScope, win: TimeWindow, cha
     return broken(b) - broken(a) || b.sent - a.sent || a.emailAddress.localeCompare(b.emailAddress);
   });
 
-  const sent = cohort.reduce((a, c) => a + c.sentA, 0);
-  const bounced = cohort.reduce((a, c) => a + c.bouncedA, 0);
+  // Someone who sees only their own mailboxes gets totals of those mailboxes, so the table adds up to the headline.
+  const visible = new Set(accounts.map((a) => a.id));
+  const seesAll = isReviewerRole(scope.role);
+  const counted = seesAll ? cohort : cohort.filter((c) => c.accountId !== null && visible.has(c.accountId));
+  const overallCats: Record<string, number> = {};
+  for (const [acc, m] of Object.entries(cats.byAccount)) {
+    if (!seesAll && !visible.has(acc)) continue;
+    for (const [k, n] of Object.entries(m)) overallCats[k] = (overallCats[k] ?? 0) + n;
+  }
+  const sent = counted.reduce((a, c) => a + c.sentA, 0);
+  const bounced = counted.reduce((a, c) => a + c.bouncedA, 0);
   return {
     generatedAt: now.toISOString(),
     window: { from: win.from.toISOString(), to: win.to.toISOString() },
@@ -143,9 +152,9 @@ export async function mailboxHealthReport(scope: HomeScope, win: TimeWindow, cha
       bounced,
       ratePct: ratePct(bounced, sent),
       level: bounceLevel(bounced, sent),
-      categories: cats.overall,
-      share: categoryShare(cats.overall),
-      advice: adviceFor({ bounced, sent, counts: cats.overall }),
+      categories: overallCats,
+      share: categoryShare(overallCats),
+      advice: adviceFor({ bounced, sent, counts: overallCats }),
     },
     soft,
   };
