@@ -24,6 +24,8 @@ interface Status {
   failing: { email: string; error: string }[];
   unreadable: { email: string; status: string }[];
   notices: number;
+  /** Other people's failing / disconnected mailboxes, as a count (only sent to people who may not see their addresses). */
+  othersNotChecked?: number;
   canSync?: boolean;
   mailboxes?: MailboxLine[];
 }
@@ -107,8 +109,8 @@ export function BounceScanStatus({ onSynced }: { onSynced?: () => void }) {
     onSynced?.();
   }
 
-  if (!s || s.connected + s.unreadable.length === 0) return null;
-  const problems = s.failing.length + s.unreadable.length;
+  if (!s || s.connected + s.unreadable.length + (s.othersNotChecked ?? 0) === 0) return null;
+  const problems = s.failing.length + s.unreadable.length + (s.othersNotChecked ?? 0);
   const allFresh = s.fresh === s.connected && s.never === 0;
   const lines = s.mailboxes ?? [];
   const queued = Object.values(runs);
@@ -127,6 +129,12 @@ export function BounceScanStatus({ onSynced }: { onSynced?: () => void }) {
       {s.unreadable.length > 0 && (
         <div className="mt-1">
           <b>Not being checked</b> (reconnect these in Settings, or their bounces are missed): {s.unreadable.map((u) => `${u.email} (${u.status.toLowerCase()})`).join(', ')}
+        </div>
+      )}
+
+      {!!s.othersNotChecked && (
+        <div className="mt-1" data-others-not-checked>
+          {s.othersNotChecked} other mailbox{s.othersNotChecked === 1 ? ' is' : 'es are'} not being checked or could not finish; a Super Admin can see which.
         </div>
       )}
 
