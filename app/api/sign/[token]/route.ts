@@ -50,13 +50,16 @@ export const GET = withErrorHandling(async (_req, { params }: { params: { token:
   }
 
   const now = new Date();
-  if (request.status === 'EXPIRED' || (request.expiresAt && request.expiresAt < now)) {
+  // A signed document stays signed whatever its link's expiry date says: only an unsigned request
+  // can expire (ADM-04; before this, opening a signed link after its expiry turned it EXPIRED).
+  if (request.status !== 'SIGNED' && (request.status === 'EXPIRED' || (request.expiresAt && request.expiresAt < now))) {
     if (request.status !== 'EXPIRED') {
-      await prisma.signingRequest.update({
-        where: { id: request.id },
+      // Conditional write: a signature landing at the same moment must win.
+      const expired = await prisma.signingRequest.updateMany({
+        where: { id: request.id, status: { in: ['SENT', 'VIEWED'] } },
         data: { status: 'EXPIRED' },
       });
-      await syncSigningStatusToRecord(request.id);
+      if (expired.count > 0) await syncSigningStatusToRecord(request.id);
     }
     return NextResponse.json({ error: 'expired' }, { status: 410 });
   }
@@ -158,11 +161,11 @@ export const POST = withErrorHandling(async (req, { params }: { params: { token:
   // Check expiry
   const now = new Date();
   if (request.expiresAt && request.expiresAt < now) {
-    await prisma.signingRequest.update({
-      where: { id: request.id },
+    const expired = await prisma.signingRequest.updateMany({
+      where: { id: request.id, status: { in: ['SENT', 'VIEWED'] } },
       data: { status: 'EXPIRED' },
     });
-    await syncSigningStatusToRecord(request.id);
+    if (expired.count > 0) await syncSigningStatusToRecord(request.id);
     return NextResponse.json({ error: 'expired' }, { status: 410 });
   }
 
