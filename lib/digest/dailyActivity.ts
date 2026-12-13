@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
+import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { ledgerReport, type LedgerReport, type LedgerSource } from '@/lib/analytics/sendLedger';
 
 /**
@@ -176,6 +177,26 @@ export function responseTimes(msgs: { dir: string; at: Date }[], from: Date, to:
   return { frt, art };
 }
 
+/**
+ * Conversations that turned RESOLVED or CLOSED in [from, to), per person (the assignee; the person who closed it when nobody is assigned).
+ * One conversation counts once: by `resolvedAt` when it has one, else by its audit row (resolved before resolvedAt existed).
+ * Exported so the test can hold it against an independent query.
+ */
+export async function closedConversations(organizationId: string, from: Date, to: Date): Promise<{ uid: string | null; n: bigint }[]> {
+  return prisma.$queryRaw<{ uid: string | null; n: bigint }[]>`
+    WITH done AS (
+      SELECT c."id" AS cid, c."assigneeId" AS uid
+      FROM "Conversation" c
+      WHERE c."organizationId" = ${organizationId} AND c."resolvedAt" >= ${utcTimestamp(from)} AND c."resolvedAt" < ${utcTimestamp(to)}
+      UNION
+      SELECT c."id", COALESCE(c."assigneeId", a."actorId")
+      FROM "AuditLog" a JOIN "Conversation" c ON c."id" = a."targetId"
+      WHERE a."organizationId" = ${organizationId} AND a."action" = 'CONVERSATION_STATUS_CHANGE' AND a."metadata"->>'to' IN ('RESOLVED', 'CLOSED')
+        AND a."createdAt" >= ${utcTimestamp(from)} AND a."createdAt" < ${utcTimestamp(to)} AND c."resolvedAt" IS NULL
+    )
+    SELECT uid, COUNT(DISTINCT cid) AS n FROM done GROUP BY uid`;
+}
+
 export async function collectDailyActivity(organizationId: string, window: ReportWindow): Promise<DailyActivity> {
   const { from, to, day: ymd } = window;
   const from30 = new Date(to.getTime() - 30 * DAY_MS);
@@ -200,13 +221,9 @@ export async function collectDailyActivity(organizationId: string, window: Repor
              WHERE m."conversationId" = c."id" AND ${noise}
              ORDER BY COALESCE(m."receivedAt", m."sentAt") DESC NULLS LAST LIMIT 1) = 'INBOUND'
       GROUP BY 1`,
-    // Closed (resolved/closed) during the day, credited to the person the conversation is assigned to.
-    prisma.$queryRaw<{ uid: string | null; n: bigint }[]>`
-      SELECT COALESCE(c."assigneeId", a."actorId") AS uid, COUNT(DISTINCT a."targetId") AS n
-      FROM "AuditLog" a LEFT JOIN "Conversation" c ON c."id" = a."targetId"
-      WHERE a."organizationId" = ${organizationId} AND a."action" = 'CONVERSATION_STATUS_CHANGE'
-        AND a."metadata"->>'to' IN ('RESOLVED', 'CLOSED') AND a."createdAt" >= ${from} AND a."createdAt" < ${to}
-      GROUP BY 1`,
+    // Closed (resolved/closed) during the day, credited to the person the conversation is assigned to. INS-16: from Conversation.resolvedAt
+    // (set the moment it is resolved); a conversation resolved before that column existed (resolvedAt NULL) still counts from its audit row.
+    closedConversations(organizationId, from, to),
   ]);
 
   // Per person: received (incoming on the day), response times (day and 30 days).

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/stats';
 import { istRange } from '@/lib/dates/istRange';
+import { activeUsersWhere } from '@/lib/analytics/activeUsers';
 import { htmlToText } from '@/lib/editor/convert';
 import { conversationScope, type Scope } from '@/lib/analytics/metrics';
 import { ledgerOpenedPeople, ledgerReplyIds, ledgerReport, ledgerRows, parseLedgerFilters, type LedgerRow, type LedgerSource, type OpenedPerson } from '@/lib/analytics/sendLedger';
@@ -765,14 +766,17 @@ async function users(c: DrillQuery): Promise<Loaded> {
   const range = istRange(c.since, c.until);
   const where: Prisma.UserWhereInput = {
     organizationId: orgId,
-    ...(c.view === 'active' ? { status: 'ACTIVE', lastLoginAt: { gte: range.gte ?? new Date(Date.now() - 30 * 86_400_000) } } : {}),
-    ...(c.q ? { OR: [{ name: ci(c.q) }, { email: ci(c.q) }] } : {}),
+    // Active = the Organization tile's own rule (lib/analytics/activeUsers.ts: a request or a sign-in since), ANDed with the search.
+    AND: [
+      ...(c.view === 'active' ? [activeUsersWhere(range.gte ?? new Date(Date.now() - 30 * 86_400_000))] : []),
+      ...(c.q ? [{ OR: [{ name: ci(c.q) }, { email: ci(c.q) }] }] : []),
+    ],
   };
   const [total, list] = await Promise.all([
     prisma.user.count({ where }),
     prisma.user.findMany({
       where, orderBy: [{ lastLoginAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }], skip: c.skip, take: c.take,
-      select: { id: true, name: true, email: true, role: true, status: true, lastLoginAt: true, createdAt: true, ownedWorkspaces: { select: { name: true } }, emailProviderAccounts: { select: { emailAddress: true, status: true } } },
+      select: { id: true, name: true, email: true, role: true, status: true, lastLoginAt: true, lastSeenAt: true, createdAt: true, ownedWorkspaces: { select: { name: true } }, emailProviderAccounts: { select: { emailAddress: true, status: true } } },
     }),
   ]);
   const rows: DrillRow[] = list.map((u) => ({
@@ -780,7 +784,7 @@ async function users(c: DrillQuery): Promise<Loaded> {
     title: u.name || u.email,
     subtitle: u.email,
     badge: { text: nice(u.status) ?? u.status, tone: u.status === 'ACTIVE' ? 'good' : 'bad' },
-    at: u.lastLoginAt ? `Last login ${ist(u.lastLoginAt)}` : 'Never logged in',
+    at: u.lastSeenAt ? `Last seen ${ist(u.lastSeenAt)}` : u.lastLoginAt ? `Last sign-in ${ist(u.lastLoginAt)}` : 'Never signed in',
     href: '/admin/users',
     fields: compact([
       f('Name', u.name),
@@ -789,11 +793,12 @@ async function users(c: DrillQuery): Promise<Loaded> {
       f('Status', nice(u.status)),
       f('Workspace', u.ownedWorkspaces.map((w) => w.name).join(', ')),
       f('Connected mailboxes', u.emailProviderAccounts.map((a) => `${a.emailAddress} (${nice(a.status)})`).join('\n'), { long: true }),
-      f('Last login', ist(u.lastLoginAt) ?? 'Never'),
+      f('Last seen (last request)', ist(u.lastSeenAt) ?? 'Not seen since this was tracked'),
+      f('Last sign-in', ist(u.lastLoginAt) ?? 'Never'),
       f('Joined', ist(u.createdAt)),
     ]),
   }));
-  return { title: c.view === 'active' ? 'Active users' : 'Users', description: c.view === 'active' ? `People who signed in ${windowText(c)}.` : 'Everyone in the organization.', total, rows };
+  return { title: c.view === 'active' ? 'Active users' : 'Users', description: c.view === 'active' ? `People who made a request or signed in ${windowText(c)}.` : 'Everyone in the organization.', total, rows };
 }
 
 async function workspaces(c: DrillQuery): Promise<Loaded> {

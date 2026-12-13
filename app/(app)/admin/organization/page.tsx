@@ -15,6 +15,7 @@ import { ViewWorkspaceButton } from '@/components/admin/ViewWorkspaceButton';
 import { SendLedger } from '@/components/admin/SendLedger';
 import { Suspense } from 'react';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { DefinitionNote } from '@/components/analytics/DefinitionNote';
 import { windowStart } from '@/lib/analytics/series';
 
 export const dynamic = 'force-dynamic';
@@ -103,6 +104,9 @@ export default async function AdminOrganizationPage({
           </Drill>
         ))}
       </div>
+      <DefinitionNote changed="14 Dec 2026">
+        &ldquo;Active&rdquo; now counts people who made a request or signed in during the period. It used to count sign-ins only, so a person whose session was still open (sessions last about 30 days) showed as inactive.
+      </DefinitionNote>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <ChartCard title="Campaign & Quick Send emails by day" hint={<Drill spec={drill('emails-sent', 'Emails sent')}>{`${series.emailsByDay.reduce((a, p) => a + p.value, 0)} sent in ${days} days`}</Drill>}>
@@ -184,7 +188,7 @@ export default async function AdminOrganizationPage({
               <tr>
                 <th className="px-4 py-2">User</th>
                 <th className="px-4 py-2">Role</th>
-                <th className="px-4 py-2">Last login</th>
+                <th className="px-4 py-2">Last seen</th>
                 <th className="px-4 py-2 text-right">Actions</th>
                 <th className="px-4 py-2 text-right">Emails sent</th>
                 <th className="px-4 py-2" />
@@ -236,7 +240,7 @@ async function UserRow({
   user,
   drill,
 }: {
-  user: { id: string; name: string; email: string; role: string; status: string; lastLoginAt: Date | null; actions: number; emailsSent: number };
+  user: { id: string; name: string; email: string; role: string; status: string; lastLoginAt: Date | null; lastSeenAt: Date | null; actions: number; emailsSent: number };
   drill: (kind: string, title: string, params?: Record<string, string | number | undefined>, windowed?: boolean) => DrillSpec;
 }) {
   const workspace = await prisma.workspace.findFirst({ where: { ownerId: user.id }, select: { id: true } });
@@ -250,7 +254,10 @@ async function UserRow({
         <span className={`badge ${user.status === 'ACTIVE' ? 'badge-neutral' : 'badge-danger'}`}>{user.role}</span>
       </td>
       <td className="px-4 py-2 text-muted-foreground">
-        {user.lastLoginAt ? user.lastLoginAt.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }) : 'never'}
+        {user.lastSeenAt ?? user.lastLoginAt
+          ? (user.lastSeenAt ?? user.lastLoginAt)!.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })
+          : 'never'}
+        {!user.lastSeenAt && user.lastLoginAt && <span className="ml-1 text-xs text-faint">(sign-in)</span>}
       </td>
       <td className="px-4 py-2 text-right tabular-nums">{user.actions ? <Drill spec={drill('audit-actions', `${user.name} · actions`, { userId: user.id })}>{user.actions}</Drill> : user.actions}</td>
       <td className="px-4 py-2 text-right tabular-nums">{user.emailsSent ? <Drill spec={drill('emails-sent', `${user.name} · emails sent`, { userId: user.id })}>{user.emailsSent}</Drill> : user.emailsSent}</td>

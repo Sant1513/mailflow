@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
+import { activeUsersWhere } from '@/lib/analytics/activeUsers';
 import { EmailJobStatus, MessageDirection, MessageClassification, Prisma } from '@prisma/client';
 import {
   barWidth,
@@ -406,6 +407,8 @@ export interface UserActivityRow {
   role: string;
   status: string;
   lastLoginAt: Date | null;
+  /** The last authenticated request (User.lastSeenAt); null until the person is seen after the column exists. */
+  lastSeenAt: Date | null;
   /** Audited actions by this user inside the window. */
   actions: number;
   emailsSent: number;
@@ -418,7 +421,7 @@ export async function userActivity(organizationId: string, days: number, now = n
     prisma.user.findMany({
       where: { organizationId },
       orderBy: { lastLoginAt: { sort: 'desc', nulls: 'last' } },
-      select: { id: true, name: true, email: true, role: true, status: true, lastLoginAt: true },
+      select: { id: true, name: true, email: true, role: true, status: true, lastLoginAt: true, lastSeenAt: true },
     }),
     prisma.auditLog.groupBy({
       by: ['actorId'],
@@ -467,7 +470,7 @@ export async function orgCounts(organizationId: string, days: number, now = new 
   const since = windowStart(days, now);
   const [users, activeUsers, workspaces, contacts, datasets, campaigns, aiCalls] = await Promise.all([
     prisma.user.count({ where: { organizationId } }),
-    prisma.user.count({ where: { organizationId, status: 'ACTIVE', lastLoginAt: { gte: since } } }),
+    prisma.user.count({ where: { organizationId, ...activeUsersWhere(since) } }),
     prisma.workspace.count({ where: { organizationId } }),
     prisma.contact.count({ where: { organizationId } }),
     prisma.dataset.count({ where: { workspace: { organizationId } } }),
