@@ -66,7 +66,7 @@ function ConversationTrend({ data }: { data: TrendPoint[] }) {
         label="Conversations opened and resolved per day"
         days={days}
         series={[
-          { key: 'opened', name: 'Opened', color: TREND_COLORS.primary, values: data.map((d) => d.opened) },
+          { key: 'opened', name: 'Opened', color: TREND_COLORS.info, values: data.map((d) => d.opened) },
           { key: 'resolved', name: 'Resolved', color: TREND_COLORS.success, values: data.map((d) => d.resolved) },
         ]}
         height={200}

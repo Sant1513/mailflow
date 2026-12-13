@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { todayIstYmd } from '@/lib/format';
 
 /**
  * A date field with a calendar: click it, pick the month and year from drop-downs (or step
@@ -22,9 +23,9 @@ const label = (v: string) => {
   const p = parse(v);
   return p ? `${p.d} ${MONTHS[p.m]!.slice(0, 3)} ${p.y}` : '';
 };
+/** India's calendar day (INS-29): the browser's own date is wrong near midnight outside IST. */
 function todayYmd() {
-  const n = new Date();
-  return toYmd(n.getFullYear(), n.getMonth(), n.getDate());
+  return todayIstYmd();
 }
 
 export interface DateInputProps {

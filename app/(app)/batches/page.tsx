@@ -100,7 +100,7 @@ export default function BatchesPage() {
           <div className="eyebrow mb-2">Sending</div>
           <h1 className="font-heading text-2xl font-bold tracking-tight">Batches</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Queue progress for every send. {meta.activeCount > 0 ? `${meta.activeCount} in flight — refreshing every 5s.` : 'Nothing is in flight.'}
+            Queue progress for every send. {meta.activeCount > 0 ? `${meta.activeCount} in flight — refreshing every 15 s.` : 'Nothing is in flight.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -170,7 +170,7 @@ export default function BatchesPage() {
                         <div className="h-2 overflow-hidden rounded bg-muted">
                           <div className="flex h-full">
                             <div className="h-full bg-success transition-all" style={{ width: `${b.total ? (b.sentCount / b.total) * 100 : 0}%` }} />
-                            <div className="h-full bg-primary transition-all" style={{ width: `${b.total ? (b.failedCount / b.total) * 100 : 0}%` }} />
+                            <div className="h-full bg-destructive transition-all" style={{ width: `${b.total ? (b.failedCount / b.total) * 100 : 0}%` }} />
                             <div className="h-full bg-faint/60 transition-all" style={{ width: `${b.total ? (b.skippedCount / b.total) * 100 : 0}%` }} />
                           </div>
                         </div>

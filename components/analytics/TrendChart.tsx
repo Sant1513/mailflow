@@ -14,6 +14,10 @@ export const TREND_COLORS = {
   info: 'hsl(var(--info))',
   success: 'hsl(var(--success))',
   warning: 'hsl(var(--warning))',
+  destructive: 'hsl(var(--destructive))',
+  /** Neutral series for plain counts (VIS-26): red, amber and green are kept for good and bad. */
+  neutral: 'hsl(var(--muted-foreground))',
+  strong: 'hsl(var(--foreground))',
 } as const;
 
 const GRID = 'hsl(var(--border))';

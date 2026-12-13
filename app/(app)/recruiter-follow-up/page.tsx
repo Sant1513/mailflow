@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { STATUS_STYLE } from '@/lib/recruiterSend/ui';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { fmtDate, fmtDateTime } from '@/lib/format';
+import { TruncationNote } from '@/components/ui/TruncationNote';
 
 interface Source {
   id: string; name: string; subject: string; mode: 'BCC' | 'INDIVIDUAL'; round: number; rootBlastId: string | null;
@@ -24,7 +25,7 @@ const AUDIENCE: Record<string, string> = {
 /** Mail → Recruiter Follow-up (admins): pick a finished send, write the next email, send it in the same thread. */
 export default function RecruiterFollowUpList() {
   const router = useRouter();
-  const [data, setData] = useState<{ sources: Source[]; followUps: FollowUp[] } | null>(null);
+  const [data, setData] = useState<{ sources: Source[]; followUps: FollowUp[]; totals?: { sources: number; followUps: number; cap: number } } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -71,6 +72,7 @@ export default function RecruiterFollowUpList() {
           <section className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-heading text-sm font-semibold">Finished sends to follow up</h2>
+              <TruncationNote shown={Math.min(data.totals?.cap ?? 100, data.totals?.sources ?? 0)} total={data.totals?.sources} what="finished sends" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or subject" className="w-64 rounded border bg-background px-2 py-1 text-sm" aria-label="Search finished sends" />
             </div>
             {sources.length === 0 ? (
@@ -115,7 +117,8 @@ export default function RecruiterFollowUpList() {
           </section>
 
           <section className="space-y-2">
-            <h2 className="font-heading text-sm font-semibold">Your follow-ups</h2>
+            <h2 className="font-heading text-sm font-semibold">Follow-ups</h2>
+            <TruncationNote shown={data.followUps.length} total={data.totals?.followUps} what="follow-ups" />
             {data.followUps.length === 0 ? (
               <p className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">No follow-ups yet.</p>
             ) : (

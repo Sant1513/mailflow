@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Bell } from 'lucide-react';
+import { fmtDayMonth, istDayOf, todayIstYmd } from '@/lib/format';
 
 interface Item {
   id: string;
@@ -54,14 +55,14 @@ function ago(iso: string) {
   return `${Math.round(m / 1440)}d ago`;
 }
 
+/** Today / Yesterday by the India calendar day, whatever the browser's time zone is. */
 function dateLabel(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const yesterday = new Date(today.getTime() - 86400_000);
-  if (d >= today) return 'Today';
-  if (d >= yesterday) return 'Yesterday';
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const day = istDayOf(new Date(iso));
+  const today = todayIstYmd();
+  const yesterday = istDayOf(new Date(Date.parse(`${today}T00:00:00Z`) - 86400_000));
+  if (day === today) return 'Today';
+  if (day === yesterday) return 'Yesterday';
+  return fmtDayMonth(day);
 }
 
 /** §87 notification centre: unread count, list, mark read.

@@ -9,6 +9,7 @@ import { ArrowDownUp, Check, ChevronDown, Download, Filter, Megaphone, MessageSq
 import { Avatar } from '@/components/ui/Avatar';
 import { CountUp, Skeleton, Stagger, StaggerItem } from '@/components/motion/Motion';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { todayIstYmd } from '@/lib/format';
 
 /**
  * Super Admin → Organization → "Everything sent": every email from every workspace — campaigns,
@@ -209,7 +210,7 @@ export function SendLedger() {
             return <button key={d} type="button" onClick={() => set({ ldays: d, lfrom: null, lto: null })} className={`rounded-full px-3 py-1 text-xs font-semibold ${on ? 'bg-ink text-ink-foreground' : 'text-muted-foreground hover:text-foreground'}`}>{d}d</button>;
           })}
         </div>
-        <label className="flex items-center gap-1 text-xs text-muted-foreground">From <DateInput value={filters.from} onChange={(e) => set({ lfrom: e.target.value, lto: filters.to || new Date().toISOString().slice(0, 10), ldays: null })} className="h-9 rounded-full border border-border-subtle bg-card px-2 text-xs" /></label>
+        <label className="flex items-center gap-1 text-xs text-muted-foreground">From <DateInput value={filters.from} onChange={(e) => set({ lfrom: e.target.value, lto: filters.to || todayIstYmd(), ldays: null })} className="h-9 rounded-full border border-border-subtle bg-card px-2 text-xs" /></label>
         <label className="flex items-center gap-1 text-xs text-muted-foreground">To <DateInput value={filters.to} onChange={(e) => set({ lto: e.target.value, lfrom: filters.from || e.target.value, ldays: null })} className="h-9 rounded-full border border-border-subtle bg-card px-2 text-xs" /></label>
         {data && (
           <>
@@ -361,7 +362,7 @@ export function SendLedger() {
               <div className="max-h-[420px] overflow-auto">
                 <table className="w-full min-w-[560px] text-sm">
                   <thead className="sticky top-0 border-y border-border-subtle bg-card text-left text-[11px] uppercase tracking-wide text-faint">
-                    <tr><th className="px-3 py-2 font-medium">Mailbox</th><th className="px-3 py-2 text-right font-medium">Emails</th><th className="px-3 py-2 font-medium">Who sent from it</th><th className="px-3 py-2 font-medium">Today</th></tr>
+                    <tr><th className="px-3 py-2 font-medium">Mailbox</th><th className="px-3 py-2 text-right font-medium">Emails</th><th className="px-3 py-2 font-medium">Who sent from it</th><th className="px-3 py-2 font-medium" title="Emails sent from this mailbox in the last 24 hours, against its daily limit">Last 24 hours</th></tr>
                   </thead>
                   <tbody>
                     {data.report.byMailbox.map((m) => {

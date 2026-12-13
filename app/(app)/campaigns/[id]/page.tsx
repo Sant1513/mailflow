@@ -491,7 +491,7 @@ export default function CampaignDetailPage() {
 
           <div className="mb-3 h-2 overflow-hidden rounded bg-muted">
             <div
-              className="h-full bg-primary transition-all"
+              className="h-full bg-success transition-all"
               style={{ width: `${liveBatch.total ? (liveBatch.sentCount / liveBatch.total) * 100 : 0}%` }}
             />
           </div>
@@ -995,10 +995,11 @@ function MiniChart({ trend }: { trend: { day: string; sent: number; opens: numbe
         label="Emails sent, opens, clicks and failures per day for this campaign"
         days={days}
         series={[
-          { key: 'sent', name: 'Sent', color: TREND_COLORS.primary, values: col('sent') },
-          { key: 'opens', name: 'Opens', color: TREND_COLORS.info, values: col('opens'), dash: '6 3' },
-          { key: 'clicks', name: 'Clicks', color: TREND_COLORS.success, values: col('clicks'), dash: '2 3' },
-          { key: 'failed', name: 'Failed', color: TREND_COLORS.warning, values: col('failed'), dash: '10 3 2 3' },
+          // Counts are neutral; only Failed is a status colour (VIS-26)
+          { key: 'sent', name: 'Sent', color: TREND_COLORS.info, values: col('sent') },
+          { key: 'opens', name: 'Opens', color: TREND_COLORS.neutral, values: col('opens'), dash: '6 3' },
+          { key: 'clicks', name: 'Clicks', color: TREND_COLORS.strong, values: col('clicks'), dash: '2 3' },
+          { key: 'failed', name: 'Failed', color: TREND_COLORS.destructive, values: col('failed'), dash: '10 3 2 3' },
         ]}
         note="Opens and clicks count every time, so one person can add several; the Results strip counts people. Days are India days."
       />

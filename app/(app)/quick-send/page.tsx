@@ -1000,7 +1000,7 @@ function QuickSendCompose() {
 
       {recent.length > 0 && (
         <section className="mt-8">
-          <h2 className="mb-2 text-sm font-semibold">Your recent Quick Sends</h2>
+          <h2 className="mb-2 text-sm font-semibold">Recent Quick Sends <span className="font-normal text-muted-foreground">· this workspace, latest 8</span></h2>
           <div className="overflow-x-auto rounded-lg border bg-card">
             <table className="w-full text-sm">
               <thead className="bg-muted/40 text-left text-xs uppercase text-muted-foreground">
