@@ -100,6 +100,17 @@ Code: `laptop-server/replication.mjs` (SQL), `laptop-server/pair.mjs` (tunnel an
 
 Query findings, measured on the real data with `EXPLAIN (ANALYZE, BUFFERS)` (read-only): the audit's "missing index" claims do not hold at today's size. `RecruiterBlastGroup` has 184k rows (58 MB); the reply lookup takes 3 ms, the next-pending query 16 ms, last-sent 7 ms, pending-per-mailbox 6 ms. No index was added (each one costs writes and sync). The real memory risk was many large emails being built at once: `lib/recruiterSend/memoryBudget.ts` now caps the bytes in flight (default 400 MB, `MAILFLOW_MIME_BUDGET_MB`), the video cache is a 48 MB LRU instead of growing forever, and the app has a heap cap (default 3 GB, `MAILFLOW_HEAP_MB`).
 
+## 6c. Go-live findings (13 Dec 2026, laptop to Oracle, 18:00 IST onwards)
+
+Phase 1 went live: laptop restarted once (5.5 minutes paused: rebuild plus `wal_level=logical`), the Oracle server followed. Real data exposed four things the throwaway drills could not:
+
+1. **Row-level security hid every row.** All 63 live tables have RLS on with no policies (a leftover of the old Supabase database). The first copy of a table is an ordinary SELECT, so the replication role saw nothing, copied 61 empty tables in 30 seconds and still reported "seeded". The laptop's data was never touched. Fixed: the role is created `BYPASSRLS` (`replication.mjs`), and after every start the follower now compares its row counts with the leader's and warns if a table is short (`checkSeed` in `pair.mjs`). The drills used a fresh schema without RLS; the end-to-end test now switches RLS on for every table first.
+2. **The laptop's upload is slow.** It sits on Wi-Fi with a 12 Mbps transmit rate; the uncompressed copy ran at 0.04 MB/s and slowed the public site (5 to 10 s per request). With SSH compression it ran at 1.6 MB/s and the copy finished 4 minutes after it was switched on (18:14:55 to 18:18:56). The tunnel now compresses.
+3. **A dropped tunnel could not come back.** After a Wi-Fi blip the server's sshd kept the dead session and its port 55433 (no keepalive), so every reconnect failed at once ("remote port forwarding failed") although the laptop retried every minute. The server now drops a silent session after 45 s (`/etc/ssh/sshd_config.d/50-mailflow-keepalive.conf`, also in `install-linux.sh`).
+4. **Row hashes differ when column order differs.** 11 tables have the same columns and types but a different physical order (the laptop's grew through migrations, the server's was created from the schema). Compare content with `to_jsonb(row)`, not `row::text`. Logical replication maps columns by name, so this is harmless.
+
+Verified after the second copy: 61 tables, 573,379 rows on both sides, 12 core tables identical by order-independent hash, laptop slot 0 bytes behind.
+
 ## 7. Assumptions to confirm (not blocking)
 
 - "Memory is saved" is read as *memory use*: the app and the sync must not hold more data than needed. If it meant data durability (backups), P4 covers it.

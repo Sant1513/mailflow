@@ -96,12 +96,15 @@ export async function ensureRole(c, password) {
   await c.query(
     `DO $$ BEGIN
        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ${lit(REPL_ROLE)}) THEN
-         CREATE ROLE ${REPL_ROLE} LOGIN REPLICATION PASSWORD ${lit(password)};
+         CREATE ROLE ${REPL_ROLE} LOGIN REPLICATION BYPASSRLS PASSWORD ${lit(password)};
        ELSE
-         ALTER ROLE ${REPL_ROLE} LOGIN REPLICATION PASSWORD ${lit(password)};
+         ALTER ROLE ${REPL_ROLE} LOGIN REPLICATION BYPASSRLS PASSWORD ${lit(password)};
        END IF;
      END $$`,
   );
+  // BYPASSRLS matters: the live tables have row-level security switched on (no policies, a leftover of the old
+  // cloud database), and the first copy of a table is an ordinary SELECT, so without it the role sees no rows and
+  // the follower "seeds" 61 empty tables without any error.
   await c.query(`GRANT USAGE ON SCHEMA public TO ${REPL_ROLE}`);
   await c.query(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${REPL_ROLE}`);
   await c.query(`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ${REPL_ROLE}`);

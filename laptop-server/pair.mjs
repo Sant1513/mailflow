@@ -86,7 +86,9 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
       const args = [
         '-N', '-i', cfg.tunnelKey,
         '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes',
-        '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'StrictHostKeyChecking=accept-new',
+        '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=20', '-o', 'StrictHostKeyChecking=accept-new',
+        // The first copy is mostly text and the laptop sits on Wi-Fi with a slow upload: compressed it ran 40 times faster.
+        '-o', 'Compression=yes',
         '-R', `127.0.0.1:${cfg.reversePort}:127.0.0.1:${pgPort}`,
         '-L', `127.0.0.1:${cfg.forwardPort}:127.0.0.1:${cfg.peerDbPort}`,
         cfg.tunnelTarget,
@@ -179,6 +181,32 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
     }
   }
 
+  /**
+   * After a copy: every table the leader has rows in must have most of them here. This catches a copy that moved nothing
+   * (the replication role could not see the rows) while everything still reported "seeded". Reads counts only; the
+   * leader's role bypasses row-level security, so its counts are the real ones.
+   */
+  async function checkSeed(c) {
+    const leader = new pg.Client({ host: '127.0.0.1', port: cfg.reversePort, database: dbName, user: R.REPL_ROLE, password: cfg.password, connectionTimeoutMillis: 8000 });
+    leader.on('error', () => {});
+    await leader.connect();
+    try {
+      const problems = [];
+      let rows = 0;
+      const tables = await R.replicatedTables(c);
+      for (const t of tables) {
+        const id = `"${t.replace(/"/g, '""')}"`;
+        const here = Number((await c.query(`select count(*)::bigint n from ${id}`)).rows[0].n);
+        const there = Number((await leader.query(`select count(*)::bigint n from ${id}`)).rows[0].n);
+        rows += here;
+        if (there > 0 && here < there * 0.98 - 20) problems.push(`${t}: ${here} of ${there}`);
+      }
+      return { tables: tables.length, rows, problems };
+    } finally {
+      await leader.end().catch(() => {});
+    }
+  }
+
   let seeding = false;
   let lastRefresh = 0;
   async function subscriberTick() {
@@ -208,6 +236,13 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
       if (state.note === 'seeding' && st.seeded) {
         log(`Sync: seeded (${st.tablesReady} tables); now following changes.`);
         state.note = '';
+      }
+      if (st.seeded && !state.seedChecked && (await leaderReachable())) {
+        state.seedChecked = true; // once per start; a seed that was cut short or copied nothing shows up here
+        const r = await checkSeed(c).catch((err) => ({ error: String(err?.message ?? err).slice(0, 160) }));
+        if (r.error) { state.seedChecked = false; log(`Sync: seed check could not run (${r.error}).`); }
+        else if (r.problems.length) alertOnce('seed-check', `The copy on this server looks incomplete (${r.problems.slice(0, 5).join('; ')}${r.problems.length > 5 ? `; and ${r.problems.length - 5} more` : ''}). Nothing is lost on the other server; this server must be seeded again.`);
+        else log(`Sync: seed checked: ${r.rows} rows in ${r.tables} tables, as many as the other server has.`);
       }
       if (!st.enabled) {
         alertOnce('sub-disabled', 'The sync from the other server is switched off on this server.');

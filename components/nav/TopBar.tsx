@@ -7,6 +7,7 @@ import { signOut } from 'next-auth/react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronDown, CornerDownLeft, LogOut, Monitor, Moon, Search, Sun, Repeat } from 'lucide-react';
 import { NotificationBell } from '@/components/nav/NotificationBell';
+import { ServerBadge } from '@/components/nav/ServerBadge';
 import { ADMIN_ITEMS, REVIEWER_ITEMS, SETTINGS_ITEM, initials } from '@/components/nav/AppNav';
 import { FALLBACK_ICON, NAV_ICON } from '@/components/nav/navMeta';
 import { applyTheme, readTheme, THEME_KEY, type ThemePreference } from '@/components/theme/ThemeToggle';
@@ -43,6 +44,7 @@ export function TopBar({ user }: { user: { name?: string | null; email?: string 
           <kbd className="hidden shrink-0 rounded-md border border-border bg-card px-1.5 py-0.5 font-sans text-[10px] text-faint xl:inline">Ctrl K</kbd>
         </button>
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          <ServerBadge />
           <ThemeSwitch />
           <NotificationBell compact />
           <ProfileMenu user={user} />

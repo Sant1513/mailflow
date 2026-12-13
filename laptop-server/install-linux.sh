@@ -71,6 +71,13 @@ sudo mkdir -p /etc/systemd/logind.conf.d
 printf '[Login]\nRemoveIPC=no\n' | sudo tee /etc/systemd/logind.conf.d/50-mailflow-no-removeipc.conf >/dev/null
 sudo systemctl restart systemd-logind
 
+say "SSH keepalive for the laptop's sync tunnel"
+# The laptop reaches this server through one SSH tunnel (docs/failover-sync-spec.md). When that connection
+# drops without a goodbye (Wi-Fi), sshd keeps the dead session, and its port 55433, for hours unless it
+# probes: the laptop then cannot reconnect ("remote port forwarding failed"). Drop a silent session after 45 s.
+printf 'ClientAliveInterval 15\nClientAliveCountMax 3\n' | sudo tee /etc/ssh/sshd_config.d/50-mailflow-keepalive.conf >/dev/null
+sudo sshd -t && sudo systemctl reload ssh
+
 say "systemd service"
 UNIT=/etc/systemd/system/mailflow.service
 sudo tee "$UNIT" >/dev/null <<EOF
