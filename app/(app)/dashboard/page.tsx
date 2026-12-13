@@ -26,6 +26,7 @@ import { BarTrend, Donut, Greeting, HeroCard, QuickAction, StatCard, type TrendD
 import { Reveal, Stagger, StaggerItem } from '@/components/motion/Motion';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { plural, windowStart } from '@/lib/analytics/series';
+import { ExceptionsLoader } from '@/components/home/ExceptionsLoader';
 
 export const dynamic = 'force-dynamic';
 
@@ -183,6 +184,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
           <Link href="/campaigns" className="btn-primary !py-1.5 text-sm">+ New campaign</Link>
         </div>
       </div>
+
+      {/* What needs you today: the same exceptions strip as on Home (DASH-10). */}
+      <Suspense fallback={null}>
+        <ExceptionsLoader orgView={orgView} />
+      </Suspense>
 
       {/* Row 1: highlight card · four headline numbers · email outcomes */}
       <Stagger className="grid gap-4 lg:grid-cols-12">

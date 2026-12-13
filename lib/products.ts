@@ -28,6 +28,7 @@ export interface NavItem {
 export const MAIL_NAV: NavItem[] = [
   { href: '/quick-send', label: 'Quick Send' },
   { href: '/quick-send-follow-up', label: 'Quick Send Follow-up' },
+  { href: '/home', label: 'Home' },
   { href: '/dashboard', label: 'Dashboard' },
   { href: '/inbox', label: 'Inbox' },
   { href: '/data', label: 'Data' },
@@ -39,6 +40,7 @@ export const MAIL_NAV: NavItem[] = [
   { href: '/batches', label: 'Batches' },
   { href: '/suppressions', label: 'Suppressions' },
   { href: '/deliverability', label: 'Deliverability' },
+  { href: '/deliverability-health', label: 'Deliverability & Health' },
   { href: '/performance', label: 'Performance' },
   { href: '/reports', label: 'Reports' },
   { href: '/history', label: 'History' },
@@ -55,8 +57,8 @@ export const SIGN_NAV: NavItem[] = [
 export const PRODUCT_NAV: Record<Product, NavItem[]> = { mail: MAIL_NAV, sign: SIGN_NAV };
 
 const MAIL_PREFIXES = [
-  '/quick-send', '/quick-send-follow-up', '/dashboard', '/inbox', '/data', '/contacts', '/campaigns', '/templates',
-  '/automations', '/batches', '/suppressions', '/deliverability', '/recruiter-send', '/recruiter-follow-up', '/mailbox-usage', '/performance', '/reports', '/history',
+  '/quick-send', '/quick-send-follow-up', '/home', '/dashboard', '/inbox', '/data', '/contacts', '/campaigns', '/templates',
+  '/automations', '/batches', '/suppressions', '/deliverability', '/deliverability-health', '/recruiter-send', '/recruiter-follow-up', '/mailbox-usage', '/performance', '/reports', '/history',
 ];
 
 const SIGN_DOCUMENT_SECTIONS = new Set(['new', 'bulk', 'templates', 'analytics']);
