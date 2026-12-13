@@ -353,7 +353,7 @@ export async function ingestInboundMessage(account: AccountShape, message: Parse
         messageCount: { increment: 1 },
         // Only a human reply lights up the inbox (§52). A bounce is still
         // stored, but it is not "unread mail from a student".
-        ...(isReply ? { unread: true, status: 'OPEN' } : {}),
+        ...(isReply ? { unread: true, status: 'OPEN', resolvedAt: null } : {}),
       },
     });
 

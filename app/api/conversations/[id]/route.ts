@@ -9,6 +9,7 @@ import { loadConversationForSession } from '@/lib/conversations/access';
 import { splitMessageBody } from '@/lib/conversations/messageView';
 import { notifyAssignment, notifyResolution } from '@/lib/conversations/notify';
 import { ConversationStatus } from '@prisma/client';
+import { resolvedAtFor } from '@/lib/conversations/resolution';
 import { dispatchWebhook } from '@/lib/webhooks/dispatch';
 
 export const GET = withErrorHandling(async (_req, { params }: { params: { id: string } }) => {
@@ -65,7 +66,7 @@ export const PATCH = withErrorHandling(async (req, { params }: { params: { id: s
   const updated = await prisma.conversation.update({
     where: { id: conversation.id },
     data: {
-      ...(body.status !== undefined ? { status: body.status } : {}),
+      ...(body.status !== undefined ? { status: body.status, ...resolvedAtFor(body.status, conversation.status) } : {}),
       ...(body.assigneeId !== undefined ? { assigneeId: body.assigneeId } : {}),
     },
   });

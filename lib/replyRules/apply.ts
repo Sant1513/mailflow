@@ -7,6 +7,7 @@ import { columnKeyFor } from '@/lib/rsvp/respond';
 import { renderTemplate, htmlToPlainText } from '@/lib/templates/variables';
 import { tagConversation, AI_DRAFT_STATUS } from '@/lib/ai/triage';
 import { notifyAssignment } from '@/lib/conversations/notify';
+import { resolvedAtFor } from '@/lib/conversations/resolution';
 import type { AppSession } from '@/lib/auth/session';
 import { pickRule, readReplyRules, REPLY_TYPES, type ReplyRule } from '@/lib/replyRules/config';
 
@@ -127,7 +128,7 @@ export async function applyReplyRules(opts: { conversationId: string; intent: st
     if (a.setStatus && conversation.status !== a.setStatus) {
       await prisma.conversation.update({
         where: { id: conversation.id },
-        data: { status: a.setStatus as ConversationStatus, ...(a.setStatus === 'RESOLVED' ? { unread: false } : {}) },
+        data: { status: a.setStatus as ConversationStatus, ...(a.setStatus === 'RESOLVED' ? { unread: false } : {}), ...resolvedAtFor(a.setStatus, conversation.status) },
       });
       done.push(`status → ${a.setStatus.replace(/_/g, ' ').toLowerCase()}`);
     }

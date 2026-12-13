@@ -8,6 +8,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, Download, Exter
 import type { DrillResult, DrillRow } from '@/lib/analytics/drill';
 import { DRILL_CSV_ROWS } from '@/lib/export/csvCore';
 import { trapTab } from '@/lib/ui/focusTrap';
+import type { DrillLevels } from '@/lib/analytics/drillLevels';
 
 /**
  * Click a number, see everything behind it. Wrap any number (or card) in <Drill spec={…}>: a click opens
@@ -84,7 +85,19 @@ export function Drill({ spec, children, className = '', block = false, hint = 'C
   );
 }
 
-export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => void }) {
+/** The facets of the Outreach drill (lib/outreach/levels.ts FACET_PARAM): a click inside the panel replaces them as a set. */
+const FACET_KEYS = ['channel', 'ref', 'mailbox', 'workspace', 'user', 'domain', 'day', 'outcome', 'why'];
+
+export function DrillPanel({ spec: opened, onClose }: { spec: DrillSpec; onClose: () => void }) {
+  // Levels (doc 05): the Outreach drill answers with a breadcrumb, a breakdown and the causes around its list. Clicking one of them
+  // replaces the facets with the complete set that level stands for (the server builds every set, so nothing the person chose is lost).
+  const [facet, setFacet] = useState<Record<string, string> | null>(null);
+  const [by, setBy] = useState('');
+  const spec = useMemo<DrillSpec>(() => {
+    if (!facet) return opened;
+    const rest = Object.fromEntries(Object.entries(opened.params ?? {}).filter(([k]) => !FACET_KEYS.includes(k)));
+    return { ...opened, params: { ...rest, ...facet } };
+  }, [opened, facet]);
   const [page, setPage] = useState(1);
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
@@ -97,7 +110,12 @@ export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
-  const specKey = JSON.stringify([spec.kind, spec.params]);
+  const specKey = JSON.stringify([spec.kind, spec.params, by]);
+  const go = useCallback((params: Record<string, string>) => {
+    setFacet(params);
+    setBy('');
+    setPage(1);
+  }, []);
 
   // Search waits for a pause in typing, then starts again from page 1.
   useEffect(() => {
@@ -108,7 +126,7 @@ export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => 
     return () => clearTimeout(t);
   }, [typed]);
 
-  const query = useMemo(() => paramsString(spec, { q, page: String(page) }).toString(),
+  const query = useMemo(() => paramsString(spec, { q, page: String(page), by }).toString(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [specKey, q, page]);
 
@@ -177,7 +195,7 @@ export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => 
         <header className="border-b border-border-subtle px-5 py-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="font-heading text-lg font-bold leading-tight text-foreground">{spec.title}</h2>
+              <h2 className="font-heading text-lg font-bold leading-tight text-foreground">{facet && data?.title ? `${data.title} · ${(opened.params?.from as string) ?? ''}${opened.params?.to ? ` to ${opened.params.to}` : ''}` : spec.title}</h2>
               <p className="mt-1 text-xs text-faint">{data ? data.description : 'Loading the details…'}</p>
             </div>
             <button ref={closeBtn} type="button" onClick={onClose} aria-label="Close" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-elevated hover:text-foreground">
@@ -204,6 +222,7 @@ export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => 
         </header>
 
         <div className={`min-h-0 flex-1 overflow-y-auto transition-opacity ${loading && data ? 'opacity-60' : ''}`}>
+          {!error && data?.levels && <Levels levels={data.levels} onFacet={go} onBy={(v) => { setBy(v); setPage(1); }} />}
           {error && (
             <div className="p-5 text-sm">
               <p className="text-destructive">{error}</p>
@@ -240,6 +259,89 @@ export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => 
       </motion.aside>
     </div>,
     document.body,
+  );
+}
+
+const LEVEL_NUM = 'px-2 py-1.5 text-right tabular-nums';
+
+/** Breadcrumb, breakdown and causes around the list. The rows of the breakdown add up to its total; the tail is one "Other" row that is said, not hidden. */
+function Levels({ levels, onFacet, onBy }: { levels: DrillLevels; onFacet: (p: Record<string, string>) => void; onBy: (v: string) => void }) {
+  const { crumbs, breakdown, why } = levels;
+  // The column the list was opened from comes first, so it is on screen on a phone; its rows add up to the list.
+  const cols = breakdown ? [...breakdown.columns.filter((c) => c.key === breakdown.focus), ...breakdown.columns.filter((c) => c.key !== breakdown.focus)] : [];
+  return (
+    <div className="space-y-4 border-b border-border-subtle px-5 py-4" data-testid="drill-levels">
+      {crumbs.length > 1 && (
+        <nav aria-label="Where you are" className="flex flex-wrap items-center gap-1 text-xs" data-testid="drill-crumbs">
+          {crumbs.map((c, i) =>
+            i === crumbs.length - 1 ? (
+              <span key={i} aria-current="page" className="font-medium text-foreground">{c.label}</span>
+            ) : (
+              <span key={i} className="flex items-center gap-1">
+                <button type="button" onClick={() => onFacet(c.params)} className="text-primary hover:underline">{c.label}</button>
+                <ChevronRight size={12} className="text-faint" aria-hidden />
+              </span>
+            ),
+          )}
+        </nav>
+      )}
+
+      {breakdown && (
+        <section aria-label="Break this number down" data-testid="drill-breakdown">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Break it down by</h3>
+            <select value={breakdown.by} onChange={(e) => onBy(e.target.value)} aria-label="Break down by" className="rounded border border-border-subtle bg-background px-2 py-1 text-xs">
+              {breakdown.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </div>
+          <div className="overflow-x-auto rounded-lg border border-border-subtle">
+            <table className="min-w-full text-xs">
+              <thead>
+                <tr className="border-b border-border-subtle text-muted-foreground">
+                  <th className="px-2 py-1.5 text-left font-medium" />
+                  {cols.map((c) => <th key={c.key} className={`px-2 py-1.5 text-right font-medium ${c.key === breakdown.focus ? 'text-foreground' : ''}`}>{c.label}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {breakdown.rows.map((r, i) => (
+                  <tr key={r.key ?? `other-${i}`} className={`border-b border-border-subtle last:border-0 ${r.params ? '' : 'text-muted-foreground'}`}>
+                    <td className="min-w-[9rem] max-w-[16rem] px-2 py-1.5 [overflow-wrap:anywhere]">
+                      {r.params ? <button type="button" onClick={() => onFacet(r.params!)} className="text-left text-primary hover:underline">{r.label}</button> : r.label}
+                    </td>
+                    {cols.map((c) => <td key={c.key} className={`${LEVEL_NUM} ${c.key === breakdown.focus ? 'font-semibold text-foreground' : ''}`}>{fmt(r.counts[c.key] ?? 0)}</td>)}
+                  </tr>
+                ))}
+                <tr className="bg-muted/40 font-medium">
+                  <td className="px-2 py-1.5">Total</td>
+                  {cols.map((c) => <td key={c.key} className={LEVEL_NUM}>{fmt(breakdown.total[c.key] ?? 0)}</td>)}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          {breakdown.note && <p className="mt-1 text-[11px] text-muted-foreground" data-testid="drill-breakdown-note">{breakdown.note}</p>}
+        </section>
+      )}
+
+      {why && (
+        <section aria-label={why.title} data-testid="drill-why">
+          <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{why.title} <span className="font-normal normal-case">({fmt(why.total)})</span></h3>
+          <ul className="divide-y divide-border-subtle rounded-lg border border-border-subtle text-xs">
+            {why.rows.map((w) => (
+              <li key={w.key}>
+                <button type="button" onClick={() => onFacet(w.params)} className="flex w-full items-start justify-between gap-3 px-3 py-2 text-left hover:bg-elevated/60">
+                  <span className="min-w-0">
+                    <span className="block font-medium text-foreground">{w.label}{w.statusCode ? <span className="ml-1 font-normal text-muted-foreground">({w.statusCode})</span> : null}</span>
+                    {w.remark && <span className="block text-muted-foreground">{w.remark}</span>}
+                  </span>
+                  <span className="shrink-0 tabular-nums text-foreground">{fmt(w.count)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {why.note && <p className="mt-1 text-[11px] text-muted-foreground">{why.note}</p>}
+        </section>
+      )}
+    </div>
   );
 }
 

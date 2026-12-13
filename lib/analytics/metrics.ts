@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db/client';
 import { emailsSentByUser } from '@/lib/metrics/userEmails';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
+import { activeUsersWhere } from '@/lib/analytics/activeUsers';
 import { EmailJobStatus, MessageDirection, MessageClassification, Prisma } from '@prisma/client';
 import { conversationBuckets, resolutionRate } from '@/lib/metrics/conversations';
 import { campaignEngagement, campaignEngagementByCampaign, campaignOpenHits } from '@/lib/metrics/engagement';
@@ -400,6 +401,8 @@ export interface UserActivityRow {
   role: string;
   status: string;
   lastLoginAt: Date | null;
+  /** The last authenticated request (User.lastSeenAt); null until the person is seen after the column exists. */
+  lastSeenAt: Date | null;
   /** Audited actions by this user inside the window. */
   actions: number;
   /** Everything this person launched in the window, from the send ledger: campaigns, Quick Send, Recruiter Bulk Send (a Bcc message is one email) and inbox replies. */
@@ -427,7 +430,7 @@ export async function userActivityReport(organizationId: string, days: number, n
     prisma.user.findMany({
       where: { organizationId },
       orderBy: { lastLoginAt: { sort: 'desc', nulls: 'last' } },
-      select: { id: true, name: true, email: true, role: true, status: true, lastLoginAt: true },
+      select: { id: true, name: true, email: true, role: true, status: true, lastLoginAt: true, lastSeenAt: true },
     }),
     prisma.auditLog.groupBy({
       by: ['actorId'],
@@ -466,7 +469,7 @@ export async function orgCounts(organizationId: string, days: number, now = new 
   const since = windowStart(days, now);
   const [users, activeUsers, workspaces, contacts, datasets, campaigns, aiCalls] = await Promise.all([
     prisma.user.count({ where: { organizationId } }),
-    prisma.user.count({ where: { organizationId, status: 'ACTIVE', lastLoginAt: { gte: since } } }),
+    prisma.user.count({ where: { organizationId, ...activeUsersWhere(since) } }),
     prisma.workspace.count({ where: { organizationId } }),
     prisma.contact.count({ where: { organizationId } }),
     prisma.dataset.count({ where: { workspace: { organizationId } } }),

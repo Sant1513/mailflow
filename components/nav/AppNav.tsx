@@ -34,6 +34,7 @@ export const ADMIN_ITEMS: NavItem[] = [
   { href: '/admin/conversations', label: 'All Conversations' },
   { href: '/admin/audit-logs', label: 'Audit Logs' },
   { href: '/admin/system-settings', label: 'System Settings' },
+  { href: '/admin/scheduled-reports', label: 'Scheduled reports' },
 ];
 
 const COLLAPSE_KEY = 'mailflow.nav.collapsed';

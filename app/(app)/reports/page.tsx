@@ -310,6 +310,11 @@ export default function ReportsPage() {
             className="rounded-md border border-border bg-card px-2 py-1.5 text-xs text-foreground"
           />
 
+          {/* Outreach report (admins): Campaigns, Quick Send and Recruiter Bulk Send side by side */}
+          <a href={`/reports/outreach?from=${from}&to=${to}`} className="btn-secondary !py-1.5 text-xs">
+            Outreach report
+          </a>
+
           {/* Export */}
           <a
             href={exportUrl}

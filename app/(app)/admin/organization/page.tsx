@@ -15,6 +15,7 @@ import { ViewWorkspaceButton } from '@/components/admin/ViewWorkspaceButton';
 import { SendLedger } from '@/components/admin/SendLedger';
 import { Suspense } from 'react';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { DefinitionNote } from '@/components/analytics/DefinitionNote';
 import { windowStart } from '@/lib/analytics/series';
 import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 
@@ -106,6 +107,9 @@ export default async function AdminOrganizationPage({
           </Drill>
         ))}
       </div>
+      <DefinitionNote changed="14 Dec 2026">
+        &ldquo;Active&rdquo; now counts people who made a request or signed in during the period. It used to count sign-ins only, so a person whose session was still open (sessions last about 30 days) showed as inactive.
+      </DefinitionNote>
 
       <div className="mt-3">
         <DefinitionChanges page="organization" />
@@ -191,7 +195,7 @@ export default async function AdminOrganizationPage({
               <tr>
                 <th className="px-4 py-2">User</th>
                 <th className="px-4 py-2">Role</th>
-                <th className="px-4 py-2">Last login</th>
+                <th className="px-4 py-2">Last seen</th>
                 <th className="px-4 py-2 text-right">Actions</th>
                 <th className="px-4 py-2 text-right">Emails sent</th>
                 <th className="px-4 py-2" />
@@ -251,7 +255,7 @@ async function UserRow({
   drill,
   days,
 }: {
-  user: { id: string; name: string; email: string; role: string; status: string; lastLoginAt: Date | null; actions: number; emailsSent: number; emailsBySource: { campaign: number; quickSend: number; recruiter: number; inboxReply: number } };
+  user: { id: string; name: string; email: string; role: string; status: string; lastLoginAt: Date | null; lastSeenAt: Date | null; actions: number; emailsSent: number; emailsBySource: { campaign: number; quickSend: number; recruiter: number; inboxReply: number } };
   drill: (kind: string, title: string, params?: Record<string, string | number | undefined>, windowed?: boolean) => DrillSpec;
   days: number;
 }) {
@@ -266,7 +270,10 @@ async function UserRow({
         <span className={`badge ${user.status === 'ACTIVE' ? 'badge-neutral' : 'badge-danger'}`}>{user.role}</span>
       </td>
       <td className="px-4 py-2 text-muted-foreground">
-        {user.lastLoginAt ? user.lastLoginAt.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }) : 'never'}
+        {user.lastSeenAt ?? user.lastLoginAt
+          ? (user.lastSeenAt ?? user.lastLoginAt)!.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })
+          : 'never'}
+        {!user.lastSeenAt && user.lastLoginAt && <span className="ml-1 text-xs text-faint">(sign-in)</span>}
       </td>
       <td className="px-4 py-2 text-right tabular-nums">{user.actions ? <Drill spec={drill('audit-actions', `${user.name} · actions`, { userId: user.id })}>{user.actions}</Drill> : user.actions}</td>
       <td className="px-4 py-2 text-right tabular-nums" title={`Campaigns ${user.emailsBySource.campaign}, Quick Send ${user.emailsBySource.quickSend}, Recruiter Bulk Send ${user.emailsBySource.recruiter}, inbox replies ${user.emailsBySource.inboxReply}`}>
