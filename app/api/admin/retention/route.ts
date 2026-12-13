@@ -4,6 +4,8 @@ import { prisma } from '@/lib/db/client';
 import { requireRole } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { audit } from '@/lib/audit/log';
+import { auditKeepDays } from '@/lib/retention/housekeeping';
+import { auditPurgeInfo } from '@/lib/retention/auditPurge';
 import {
   EMPTY_POLICY,
   cutoffFor,
@@ -54,6 +56,12 @@ async function preview(organizationId: string, policy: RetentionPolicyInput, now
   return { messageBodies, emailJobBodies, auditLogs };
 }
 
+/** What the nightly clean-up does to audit rows regardless of this policy (365 days, or longer if the policy says so). */
+async function auditPurge(organizationId: string, policy: RetentionPolicyInput) {
+  const oldest = await prisma.auditLog.findFirst({ where: { organizationId }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
+  return auditPurgeInfo(oldest?.createdAt ?? null, auditKeepDays(policy.auditLogDays));
+}
+
 /** Current policy plus the live impact preview. `?preview=` accepts a draft policy (JSON) to preview before saving. */
 export const GET = withErrorHandling(async (req) => {
   const session = await requireRole([Role.SUPER_ADMIN]);
@@ -67,6 +75,7 @@ export const GET = withErrorHandling(async (req) => {
   return NextResponse.json({
     policy,
     preview: await preview(session.organizationId, draft ?? policy),
+    auditPurge: await auditPurge(session.organizationId, draft ?? policy),
     enforcement: 'none',
   });
 });
@@ -95,6 +104,7 @@ export const PUT = withErrorHandling(async (req) => {
   return NextResponse.json({
     policy: await currentPolicy(session.organizationId),
     preview: await preview(session.organizationId, next),
+    auditPurge: await auditPurge(session.organizationId, next),
     enforcement: 'none',
   });
 });

@@ -33,12 +33,15 @@ const BADGE: Record<string, string> = {
   CANCELLED: 'badge-neutral',
 };
 
+/** How often the page re-reads while a batch is moving; the header text is built from it so the two cannot drift. */
+const POLL_MS = 15_000;
+
 /** §40 batch monitor: every send batch in the workspace with live progress and queue controls. */
 export default function BatchesPage() {
   const [tab, setTab] = useState<'active' | 'done' | 'all'>('all');
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<BatchRow[]>([]);
-  const [meta, setMeta] = useState({ total: 0, activeCount: 0, page: 1, pageCount: 1 });
+  const [meta, setMeta] = useState({ total: 0, activeCount: 0, pausedCount: 0, page: 1, pageCount: 1 });
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -52,7 +55,7 @@ export default function BatchesPage() {
     }
     const json = await res.json();
     setRows(json.batches ?? []);
-    setMeta({ total: json.total, activeCount: json.activeCount, page: json.page, pageCount: json.pageCount });
+    setMeta({ total: json.total, activeCount: json.activeCount, pausedCount: json.pausedCount ?? 0, page: json.page, pageCount: json.pageCount });
     setLoading(false);
   }, [tab, q, page]);
 
@@ -61,18 +64,19 @@ export default function BatchesPage() {
     return () => clearTimeout(t);
   }, [load, q]);
 
-  // Live refresh while anything is in flight.
+  // Live refresh while a batch is actually moving (a paused batch does not change on its own: it used to keep this running for ever).
+  const moving = Math.max(0, meta.activeCount - meta.pausedCount);
   useEffect(() => {
-    if (meta.activeCount === 0) return;
+    if (moving === 0) return;
     // Paused while the tab is hidden (saves the database's monthly data allowance).
-    const t = setInterval(() => { if (!document.hidden) load(); }, 15_000);
+    const t = setInterval(() => { if (!document.hidden) load(); }, POLL_MS);
     const onVisible = () => { if (!document.hidden) load(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       clearInterval(t);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [meta.activeCount, load]);
+  }, [moving, load]);
 
   async function control(batch: BatchRow, action: 'PAUSE' | 'RESUME' | 'CANCEL' | 'RETRY_FAILED' | 'DRAIN') {
     if (action === 'CANCEL' && !confirm(`Cancel ${batch.label}? Queued emails will not be sent.`)) return;
@@ -100,7 +104,8 @@ export default function BatchesPage() {
           <div className="eyebrow mb-2">Sending</div>
           <h1 className="font-heading text-2xl font-bold tracking-tight">Batches</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Queue progress for every send. {meta.activeCount > 0 ? `${meta.activeCount} in flight — refreshing every 5s.` : 'Nothing is in flight.'}
+            Queue progress for every send. {moving > 0 ? `${moving} in flight — refreshing every ${POLL_MS / 1000} s.` : 'Nothing is in flight.'}
+            {meta.pausedCount > 0 ? ` ${meta.pausedCount} paused (waiting for you to resume or cancel; not refreshed).` : ''}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -145,7 +150,7 @@ export default function BatchesPage() {
                   <th className="px-4 py-2">Batch</th>
                   <th className="px-4 py-2">Progress</th>
                   <th className="hidden px-4 py-2 md:table-cell">Sent / Failed / Skipped</th>
-                  <th className="hidden px-4 py-2 lg:table-cell">Started</th>
+                  <th className="hidden px-4 py-2 lg:table-cell">Created</th>
                   <th className="px-4 py-2" />
                 </tr>
               </thead>

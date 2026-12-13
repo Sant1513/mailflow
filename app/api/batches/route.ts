@@ -27,7 +27,7 @@ export const GET = withErrorHandling(async (req) => {
     ...(q ? { OR: [{ label: { contains: q, mode: 'insensitive' } }, { campaign: { name: { contains: q, mode: 'insensitive' } } }] } : {}),
   };
 
-  const [batches, total, active] = await Promise.all([
+  const [batches, total, active, paused] = await Promise.all([
     prisma.batch.findMany({
       where,
       orderBy: { createdAt: 'desc' },
@@ -50,6 +50,8 @@ export const GET = withErrorHandling(async (req) => {
     }),
     prisma.batch.count({ where }),
     prisma.batch.count({ where: { campaign: { workspaceId }, status: { in: ACTIVE } } }),
+    // A paused batch is "active" but nothing moves: the page must not poll for it (CAMP-25).
+    prisma.batch.count({ where: { campaign: { workspaceId }, status: BatchStatus.PAUSED } }),
   ]);
 
   // Queued/sending counts per batch on this page, so progress is live rather than the cached counters alone.
@@ -66,6 +68,7 @@ export const GET = withErrorHandling(async (req) => {
     batches: batches.map((b) => ({ ...b, pendingCount: pendingBy.get(b.id) ?? 0 })),
     total,
     activeCount: active,
+    pausedCount: paused,
     page,
     pageSize,
     pageCount: Math.max(1, Math.ceil(total / pageSize)),
