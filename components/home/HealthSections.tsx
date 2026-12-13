@@ -276,7 +276,7 @@ function MailboxRow({ r, ctx, until, d7, d1 }: { r: MailboxHealthRow; ctx: Ctx; 
 export function HealthLinks() {
   return (
     <p className="text-xs text-faint">
-      Looking for the old campaign-only page? It is still at <Link href="/deliverability" className="text-primary hover:underline">Deliverability</Link>.
+      Looking for the old campaign-only page? It is still at <Link href="/deliverability" className="text-primary underline underline-offset-2">Deliverability</Link>.
     </p>
   );
 }
