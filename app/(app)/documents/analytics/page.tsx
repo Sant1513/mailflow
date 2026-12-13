@@ -164,7 +164,7 @@ export default function SigningAnalyticsPage() {
             />
           </div>
           <p className="-mt-4 text-xs text-muted-foreground" data-definition-note>
-            Definitions changed {data.definitionChangedOn}: Viewed counts documents the signer opened (it showed 0 before), the sign rate leaves voided documents out, and time to sign is a median in the unit that fits (it read "0 days" before).
+            Definitions changed {data.definitionChangedOn}: Viewed counts documents the signer opened (it showed 0 before), the sign rate leaves voided documents out, and time to sign is a median in the unit that fits (it read &quot;0 days&quot; before).
           </p>
 
           {/* Trend chart */}

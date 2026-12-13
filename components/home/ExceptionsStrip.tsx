@@ -106,7 +106,7 @@ export function ExceptionsStrip({ list, headingId = 'exceptions-title' }: { list
           {(rules.length ? rules : []).map(([id, rule]) => (
             <li key={id}>{rule}</li>
           ))}
-          <li>Things that are fine are not listed. If a check fails to run it is listed above as "could not check", never as fine.</li>
+          <li>Things that are fine are not listed. If a check fails to run it is listed above as &quot;could not check&quot;, never as fine.</li>
         </ul>
       </details>
     </section>

@@ -69,7 +69,7 @@ export function ResultsStrip({
           );
         })}
       </div>
-      <DefinitionChangedNote date="2026-12-14" className="mt-3">Each percentage now says what it divides by ("of 2,035 delivered": opened, clicked and replied are shares of the emails that arrived, not of everything sent), and the same measure has one name: Opened (before: Read, Unique opens).</DefinitionChangedNote>
+      <DefinitionChangedNote date="2026-12-14" className="mt-3">Each percentage now says what it divides by (&quot;of 2,035 delivered&quot;: opened, clicked and replied are shares of the emails that arrived, not of everything sent), and the same measure has one name: Opened (before: Read, Unique opens).</DefinitionChangedNote>
     </section>
   );
 }

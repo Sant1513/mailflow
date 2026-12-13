@@ -31,7 +31,7 @@ export function DefinitionNote({ health = false }: { health?: boolean }) {
           </li>
           {health && (
             <li>
-              A mailbox or channel with fewer than {MIN_SAMPLE} sends shows "too few sends" instead of a percentage. Bands: 2% watch, 5% high, 10% rest the mailbox. Policy and spam blocks above 10% of the bounces mean the sender is distrusted: cleaning the list will not fix that.
+              A mailbox or channel with fewer than {MIN_SAMPLE} sends shows &quot;too few sends&quot; instead of a percentage. Bands: 2% watch, 5% high, 10% rest the mailbox. Policy and spam blocks above 10% of the bounces mean the sender is distrusted: cleaning the list will not fix that.
             </li>
           )}
           <li>
@@ -39,7 +39,7 @@ export function DefinitionNote({ health = false }: { health?: boolean }) {
           </li>
         </ul>
         <p>
-          <strong className="text-foreground">Changed {HOME_DEFINITIONS_CHANGED_ON}:</strong> these pages count bounces and unsubscribes against the same emails across all channels (the old Deliverability page covered campaigns only, about 3% of the sends), by India-time days. Numbers here can differ from the Dashboard's, which still counts the last 30 days as a rolling window and shows replies and unsubscribes its own way.
+          <strong className="text-foreground">Changed {HOME_DEFINITIONS_CHANGED_ON}:</strong> these pages count bounces and unsubscribes against the same emails across all channels (the old Deliverability page covered campaigns only, about 3% of the sends), by India-time days. Numbers here can differ from the Dashboard&apos;s, which still counts the last 30 days as a rolling window and shows replies and unsubscribes its own way.
         </p>
       </div>
     </details>

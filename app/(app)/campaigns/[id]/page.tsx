@@ -1227,7 +1227,7 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
 
   return (
     <div className="mb-6" data-campaign-analytics>
-      <DefinitionChangedNote date="2026-12-14" className="mb-3">The strip below now shows counts, each with what its percentage divides by ("36% of 2,035 delivered": opened, clicked and replied are shares of the emails that arrived). Before it showed percentages of sent only, so Sent read 100% and Failed was divided by sent. "Read" and "Unique opens" are now both called Opened.</DefinitionChangedNote>
+      <DefinitionChangedNote date="2026-12-14" className="mb-3">The strip below now shows counts, each with what its percentage divides by (&quot;36% of 2,035 delivered&quot;: opened, clicked and replied are shares of the emails that arrived). Before it showed percentages of sent only, so Sent read 100% and Failed was divided by sent. &quot;Read&quot; and &quot;Unique opens&quot; are now both called Opened.</DefinitionChangedNote>
       {/* Stat tabs */}
       <div className="mb-5 flex flex-wrap gap-0 overflow-x-auto rounded-lg border bg-card" role="group" aria-label="Results by outcome">
         {ANALYTICS_TABS.map((t) => {
