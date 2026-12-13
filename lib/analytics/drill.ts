@@ -1256,7 +1256,8 @@ async function recruiterMessages(c: DrillQuery): Promise<Loaded> {
  */
 async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
   if (!c.isAdmin) throw new DrillError('Only an Admin can open this.', 403);
-  const view = c.view === 'first' || c.view === 'follow-up' ? c.view : 'all';
+  // 'bounced' and 'delivered' are the Deliverability page's numbers: the same recruiters, cut by what happened to the address afterwards.
+  const view = c.view === 'first' || c.view === 'follow-up' || c.view === 'bounced' || c.view === 'delivered' ? c.view : 'all';
   const range = istRange(c.since, c.until);
   const blast: Prisma.RecruiterBlastWhereInput = {
     ...('workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { organizationId: c.scope.organizationId }),
@@ -1264,7 +1265,7 @@ async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
   };
   const where: Prisma.RecruiterBlastRecipientWhereInput = {
     // Went out in a Gmail message that was sent; a recruiter whose address later bounced was still emailed (like a bounced campaign email).
-    status: { in: ['SENT', 'BOUNCED'] },
+    status: view === 'bounced' ? 'BOUNCED' : view === 'delivered' ? 'SENT' : { in: ['SENT', 'BOUNCED'] },
     group: { status: 'SENT', ...(range.gte || range.lt ? { sentAt: range } : {}), blast },
     ...(c.q ? { OR: [{ email: ci(c.q) }, { name: ci(c.q) }, { blast: { name: ci(c.q) } }, { blast: { subject: ci(c.q) } }] } : {}),
   };
@@ -1314,7 +1315,7 @@ async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
       body: t ? { label: 'Email (as written; {{fields}} are filled in for each recruiter)', text: t } : undefined,
     };
   });
-  const names: Record<string, string> = { all: 'Recruiters emailed', first: 'Recruiters emailed by Recruiter Bulk Sends', 'follow-up': 'Recruiters emailed by follow-ups' };
+  const names: Record<string, string> = { all: 'Recruiters emailed', first: 'Recruiters emailed by Recruiter Bulk Sends', 'follow-up': 'Recruiters emailed by follow-ups', bounced: 'Recruiters whose address bounced', delivered: 'Recruiters delivered so far (not bounced)' };
   return { title: names[view]!, description: `${names[view]} (one row per recruiter) — ${windowText(c)}.`, total, rows };
 }
 

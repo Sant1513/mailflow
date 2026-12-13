@@ -18,5 +18,9 @@ export const GET = withErrorHandling(async (req) => {
         ? [session.workspaceId]
         : [];
   if (!workspaceIds.length) return NextResponse.json({ error: 'No workspace on your account.' }, { status: 400 });
-  return NextResponse.json({ scope: session.role === Role.SUPER_ADMIN ? 'organisation' : 'workspace', ...(await deliverabilityReport(workspaceIds, days)) });
+  const isSuper = session.role === Role.SUPER_ADMIN;
+  // Recruiter Bulk Send is part of the numbers for admins only (nobody else can open those sends).
+  const includeRecruiter = isSuper || session.role === Role.ADMIN;
+  const scope = isSuper ? { organizationId: session.organizationId } : { workspaceId: workspaceIds[0]! };
+  return NextResponse.json({ scope: isSuper ? 'organisation' : 'workspace', ...(await deliverabilityReport(workspaceIds, days, { scope, includeRecruiter })) });
 });
