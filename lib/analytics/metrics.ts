@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db/client';
+import { emailsSentByUser } from '@/lib/metrics/userEmails';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { EmailJobStatus, MessageDirection, MessageClassification, Prisma } from '@prisma/client';
 import { conversationBuckets, resolutionRate } from '@/lib/metrics/conversations';
@@ -401,13 +402,28 @@ export interface UserActivityRow {
   lastLoginAt: Date | null;
   /** Audited actions by this user inside the window. */
   actions: number;
+  /** Everything this person launched in the window, from the send ledger: campaigns, Quick Send, Recruiter Bulk Send (a Bcc message is one email) and inbox replies. */
   emailsSent: number;
+  /** Of `emailsSent`: by channel, so the column can say what it is made of. */
+  emailsBySource: { campaign: number; quickSend: number; recruiter: number; inboxReply: number };
+}
+
+export interface UserActivityReport {
+  rows: UserActivityRow[];
+  /** The send ledger's total for the same window (the footer), and the part of it with no person to attribute it to. */
+  emailsTotal: number;
+  emailsUnattributed: number;
 }
 
 /** §127 "User activity": audited actions + emails sent per user in the window. */
 export async function userActivity(organizationId: string, days: number, now = new Date()): Promise<UserActivityRow[]> {
+  return (await userActivityReport(organizationId, days, now)).rows;
+}
+
+/** Per-person activity with the send ledger's total for the same window (ADM-02: the Emails sent column is the ledger, not campaign emails only). */
+export async function userActivityReport(organizationId: string, days: number, now = new Date()): Promise<UserActivityReport> {
   const since = windowStart(days, now);
-  const [users, actions, sent] = await Promise.all([
+  const [users, actions, emails] = await Promise.all([
     prisma.user.findMany({
       where: { organizationId },
       orderBy: { lastLoginAt: { sort: 'desc', nulls: 'last' } },
@@ -418,32 +434,22 @@ export async function userActivity(organizationId: string, days: number, now = n
       where: { organizationId, createdAt: { gte: since }, actorId: { not: null } },
       _count: { _all: true },
     }),
-    prisma.emailJob.groupBy({
-      by: ['campaignId'],
-      where: { campaign: { organizationId }, status: EmailJobStatus.SENT, sentAt: { gte: since } },
-      _count: { _all: true },
-    }),
+    emailsSentByUser(organizationId, { from: since, to: now }),
   ]);
 
-  // Emails are attributed to the campaign creator — the person who pressed send.
-  const creators = sent.length
-    ? await prisma.campaign.findMany({
-        where: { id: { in: sent.map((s) => s.campaignId) } },
-        select: { id: true, createdById: true },
-      })
-    : [];
-  const sentByUser = new Map<string, number>();
-  for (const s of sent) {
-    const creator = creators.find((c) => c.id === s.campaignId)?.createdById;
-    if (creator) sentByUser.set(creator, (sentByUser.get(creator) ?? 0) + s._count._all);
-  }
   const actionsByUser = new Map(actions.map((a) => [a.actorId as string, a._count._all]));
+  const none = { campaign: 0, quickSend: 0, recruiter: 0, inboxReply: 0 };
 
-  return users.map((u) => ({
-    ...u,
-    actions: actionsByUser.get(u.id) ?? 0,
-    emailsSent: sentByUser.get(u.id) ?? 0,
-  }));
+  return {
+    rows: users.map((u) => ({
+      ...u,
+      actions: actionsByUser.get(u.id) ?? 0,
+      emailsSent: emails.byUser.get(u.id)?.emails ?? 0,
+      emailsBySource: emails.byUser.get(u.id)?.bySource ?? none,
+    })),
+    emailsTotal: emails.total.emails,
+    emailsUnattributed: emails.unattributed.emails,
+  };
 }
 
 export interface OrgCounts {

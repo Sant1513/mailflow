@@ -220,6 +220,8 @@ export interface BlastSpec {
   recipients: { email: string; status: 'PENDING' | 'QUEUED' | 'SENT' | 'SKIPPED' | 'FAILED' | 'BOUNCED'; sentAt?: Date; openCount?: number }[];
   groups?: { seq: number; status: 'PENDING' | 'SENDING' | 'SENT' | 'FAILED'; recipientCount: number; sentAt?: Date }[];
   workspaceId?: string;
+  /** who launched it (default: the world's first user) */
+  createdById?: string;
 }
 
 /** Adds a Recruiter Bulk Send (or one follow-up round of it) with its recruiters and Gmail messages. Returns its id. */
@@ -229,7 +231,7 @@ export async function seedBlast(db: Db, w: World, spec: BlastSpec): Promise<stri
   await noFk(db, async (tx) => {
     await tx.recruiterBlast.create({
       data: {
-        id, organizationId: w.orgId, workspaceId, createdById: w.userId, name: `Send ${spec.key}`, mode: spec.mode ?? 'BCC', subject: `Subject ${spec.key}`, html: '<p>x</p>', plainText: 'x', body: 'x',
+        id, organizationId: w.orgId, workspaceId, createdById: spec.createdById ?? w.userId, name: `Send ${spec.key}`, mode: spec.mode ?? 'BCC', subject: `Subject ${spec.key}`, html: '<p>x</p>', plainText: 'x', body: 'x',
         status: 'COMPLETED', startedAt: spec.startedAt, createdAt: spec.startedAt ?? new Date(),
         ...(spec.parent ? { parentBlastId: spec.parent.id, rootBlastId: spec.parent.rootId, round: spec.parent.round } : {}),
       },
