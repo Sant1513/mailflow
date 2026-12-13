@@ -81,9 +81,9 @@ describeDb('Home cohort on a scratch database', () => {
       WHERE c."organizationId" = ${w.orgId} AND j."status" = 'SENT' AND j."sentAt" >= ${win.from} AND j."sentAt" < ${win.to}
         AND COALESCE(c."description", '') <> 'Quick Send'`;
     const t = await cohort.cohortTotals(scopeOf('SUPER_ADMIN', null), win, ['campaign']);
-    expect(Number(rows[0].sends)).toBe(t.byChannel.campaign.sends);
-    expect(Number(rows[0].bounced)).toBe(t.byChannel.campaign.bounced);
-    expect(Number(rows[0].people)).toBe(t.byChannel.campaign.people);
+    expect(Number(rows[0]!.sends)).toBe(t.byChannel.campaign.sends);
+    expect(Number(rows[0]!.bounced)).toBe(t.byChannel.campaign.bounced);
+    expect(Number(rows[0]!.people)).toBe(t.byChannel.campaign.people);
   });
 
   it('matches a plainly written second query for Recruiter Bulk Send', async () => {
@@ -92,9 +92,9 @@ describeDb('Home cohort on a scratch database', () => {
       FROM "RecruiterBlastRecipient" r JOIN "RecruiterBlastGroup" g ON g."id" = r."groupId" JOIN "RecruiterBlast" b ON b."id" = g."blastId"
       WHERE b."organizationId" = ${w.orgId} AND g."status" = 'SENT' AND r."status" IN ('SENT', 'BOUNCED') AND g."sentAt" >= ${win.from} AND g."sentAt" < ${win.to}`;
     const t = await cohort.cohortTotals(scopeOf('SUPER_ADMIN', null), win, ['recruiter']);
-    expect(Number(rows[0].sends)).toBe(t.byChannel.recruiter.sends);
-    expect(Number(rows[0].bounced)).toBe(t.byChannel.recruiter.bounced);
-    expect(Number(rows[0].people)).toBe(t.byChannel.recruiter.people);
+    expect(Number(rows[0]!.sends)).toBe(t.byChannel.recruiter.sends);
+    expect(Number(rows[0]!.bounced)).toBe(t.byChannel.recruiter.bounced);
+    expect(Number(rows[0]!.people)).toBe(t.byChannel.recruiter.people);
   });
 
   it('one workspace sees only its own rows; the other workspace is excluded', async () => {
@@ -134,7 +134,7 @@ describeDb('Home cohort on a scratch database', () => {
     expect(a1.byChannel.quick).toEqual({ sent: 10, bounced: 0 });
     expect(a1.byChannel.recruiter).toEqual({ sent: 20, bounced: 4 });
     // The worst mailbox is first; the expired one is listed (it carried sends), with its status.
-    expect(report.rows[0].status !== 'CONNECTED' || report.rows[0].id === w.acc.a1).toBe(true);
+    expect(report.rows[0]!.status !== 'CONNECTED' || report.rows[0]!.id === w.acc.a1).toBe(true);
     const expired = report.rows.find((r) => r.id === w.acc.expired)!;
     expect(expired.status).toBe('EXPIRED');
     expect(expired.sent).toBe(5);
@@ -159,7 +159,7 @@ describeDb('Home cohort on a scratch database', () => {
     const report = await health.mailboxHealthReport(scopeOf('OPERATOR', w.ws1), win, 'all', w.now);
     expect(report.rows.map((r) => r.id)).toEqual([w.acc.a2]);
     expect(report.channels).toEqual(['campaign', 'quick']);
-    expect(report.overall.sent).toBe(report.rows[0].sent);
+    expect(report.overall.sent).toBe(report.rows[0]!.sent);
     expect(report.overall.sent).toBe(w.ledger.filter((r) => inWindow(r) && r.accountId === w.acc.a2 && r.channel !== 'recruiter').length);
   });
 
@@ -249,7 +249,7 @@ describeDb('Home exceptions on a scratch database', () => {
     expect(e.count).toBe(2);
     expect(e.severity).toBe('critical');
     expect(e.items[0].label).toBe('Paused other team');
-    expect(list.exceptions[0].severity).toBe('critical');
+    expect(list.exceptions[0]!.severity).toBe('critical');
   });
 
   it('stuck Recruiter sends are for admins only', async () => {

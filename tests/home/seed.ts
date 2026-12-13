@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { days, hours, minutes, uid } from './db';
+import { days, hours, minutes, uid } from './time';
 
 /**
  * A small synthetic world for the Home / health tests: one organisation, two workspaces, fixture users of every role,

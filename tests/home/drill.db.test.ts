@@ -108,7 +108,7 @@ describeDb('Home drill (home-cohort) on a scratch database', () => {
   it('rows carry the details a person needs: who, which send, which mailbox, why it bounced', async () => {
     const res = await drill.loadDrill(query({ metric: 'bounced', channel: 'campaign', category: 'POLICY_BLOCK' }));
     expect(res.total).toBe(3);
-    const row = res.rows[0];
+    const row = res.rows[0]!;
     expect(row.badge?.text).toContain('Bounced');
     const labels = Object.fromEntries(row.fields.map((x) => [x.label, x.value]));
     expect(labels['Campaign']).toBe('C1 outreach');
@@ -133,7 +133,7 @@ describeDb('Home drill (home-cohort) on a scratch database', () => {
   it('people mode lists one row per person, with how many times they were emailed', async () => {
     const res = await drill.loadDrill(query({ metric: 'people', take: 100, q: 'p020' }));
     expect(res.total).toBe(1);
-    const labels = Object.fromEntries(res.rows[0].fields.map((x) => [x.label, x.value]));
+    const labels = Object.fromEntries(res.rows[0]!.fields.map((x) => [x.label, x.value]));
     expect(labels['Emails in this window']).toBe('3'); // C-ish: campaign C1, Quick Send Q1, Recruiter RB1
     expect(labels['Channels']).toContain('Recruiter');
   });

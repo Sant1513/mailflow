@@ -31,7 +31,7 @@ describeDb('Home KPI row on a scratch database', () => {
       await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
       const at = new Date(w.now.getTime() - days(1));
       await tx.emailTrackingEvent.createMany({
-        data: [ev(s.c1.id, jobs[0], false, at), ev(s.c1.id, jobs[0], false, new Date(at.getTime() + 60_000)), ev(s.c1.id, jobs[1], false, at), ev(s.c1.id, jobs[2], false, at), ev(s.c1.id, jobs[3], true, at), ev(s.c2.id, job2!, false, at)],
+        data: [ev(s.c1.id, jobs[0]!, false, at), ev(s.c1.id, jobs[0]!, false, new Date(at.getTime() + 60_000)), ev(s.c1.id, jobs[1]!, false, at), ev(s.c1.id, jobs[2]!, false, at), ev(s.c1.id, jobs[3]!, true, at), ev(s.c2.id, job2!, false, at)],
       });
     });
     // Replies: two to campaign mail, one to a Recruiter send, an auto-reply and a reply outside the window (not counted).
