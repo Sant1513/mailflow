@@ -1,0 +1,68 @@
+/*
+ * Print layout (audit VIS-20, VIS-27): a page printed from the signed-in app comes out as the page
+ * content only, on white, with no sidebar, top bar, buttons or banners, cards that do not split
+ * across pages, and sections that were waiting to be scrolled into view shown in full.
+ *
+ * Imported once by app/(app)/layout.tsx. Anything that should never print (a toolbar, a
+ * "view as table" toggle) can carry the `no-print` class; anything that should only print
+ * (a "printed on" line, a table version of a chart) carries `print-only`.
+ */
+.print-only { display: none; }
+
+@media print {
+  @page { size: A4; margin: 12mm; }
+
+  html, body { background: #fff !important; color: #000 !important; }
+  /* The dark theme's glow, glass and shadows are for screens. */
+  body { background-image: none !important; }
+  * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; box-shadow: none !important; text-shadow: none !important; }
+  .dark .panel, .glass, .dark .rounded-lg.border.bg-card, .dark .rounded-xl.border.bg-card, .rounded-lg.border.bg-card {
+    background: #fff !important;
+    border-color: #d4d4d8 !important;
+  }
+
+  /* The app shell: let the page flow over as many sheets as it needs (the shell is a
+     fixed-height, inner-scrolling box on screen, which would print only the first screenful). */
+  .print-shell, #app-scroll, #app-scroll > main, #app-scroll > main > div {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+  /* Navigation and chrome: sidebar, mobile header, top bar, view-as banner, toasts, install banner. */
+  .print-shell > aside,
+  .print-shell > header,
+  #app-scroll > div.sticky,
+  [role='status'][aria-live],
+  .no-print {
+    display: none !important;
+  }
+  .print-only { display: block !important; }
+  table.print-only { display: table !important; }
+
+  /* Sections that fade in on scroll (Reveal, Stagger) are shown in full. */
+  [style*='opacity: 0'], [style*='opacity:0'] {
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+
+  /* Cards, rows and charts stay in one piece. */
+  .panel, .rounded-lg.border, .rounded-xl.border, figure, tr, li, .avoid-break { break-inside: avoid; page-break-inside: avoid; }
+  h1, h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
+  thead { display: table-header-group; }
+
+  /* Scroll boxes print in full, not as a window onto their content. */
+  .overflow-x-auto, .overflow-y-auto, .overflow-auto, [class*='max-h-'] {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  /* Stacked-card tables print as tables (the desktop layout), so nothing is cut at A4 width. */
+  .rt-cards { display: none !important; }
+  .rt-table { display: block !important; }
+  .rt-hint { display: none !important; }
+
+  a { text-decoration: none; color: inherit !important; }
+  /* Muted text must stay readable on paper. */
+  .text-faint, .text-muted-foreground { color: #3f3f46 !important; }
+}

@@ -15,6 +15,7 @@ import { Role } from '@prisma/client';
 import { reviewScope } from '@/lib/permissions/reviewer';
 import { orgAccessFor, platformContacts } from '@/lib/orgs/status';
 import { OrgGate, type OrgGateInfo } from '@/components/org/OrgGate';
+import '../print.css';
 
 // The installable-app bits live here, not in the root layout: see the note in app/layout.tsx.
 export const metadata: Metadata = {
@@ -50,7 +51,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <MotionProvider>
       {/* On desktop only the page column scrolls (never the browser page behind it). */}
-      <div className="flex min-h-dvh flex-col lg:h-dvh lg:flex-row lg:overflow-hidden">
+      <div className="print-shell flex min-h-dvh flex-col lg:h-dvh lg:flex-row lg:overflow-hidden">
         <KeyboardShortcuts />
         <AppNav user={user} pendingApprovals={pendingApprovals} initialProduct={isProduct(lastProduct) ? lastProduct : 'mail'} />
         {/* The page column scrolls on its own (lg) so the floating sidebar and top bar stay put. */}
