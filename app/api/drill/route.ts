@@ -3,6 +3,7 @@ import { Role } from '@prisma/client';
 import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { DrillError, drillCsv, loadDrill, type DrillQuery } from '@/lib/analytics/drill';
+import { DRILL_CSV_ROWS, csvCapText } from '@/lib/export/csvCore';
 
 /**
  * "Click a number, see everything behind it" — GET /api/drill?kind=…
@@ -18,7 +19,7 @@ import { DrillError, drillCsv, loadDrill, type DrillQuery } from '@/lib/analytic
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
-const CSV_ROWS = 5000;
+const CSV_ROWS = DRILL_CSV_ROWS; // longer lists say "first N of M" in the file, its name and X-Export-* headers
 
 const text = (v: string | null, max = 200) => (v ? v.trim().slice(0, max) : undefined) || undefined;
 /** An id parameter: left out, or a plain id. Anything else is refused, never ignored (a lost filter would widen the list). */
@@ -83,9 +84,17 @@ export const GET = withErrorHandling(async (req) => {
   }
 
   if (p.get('format') === 'csv') {
-    const name = `mailflow-${query.kind}-${new Date().toISOString().slice(0, 10)}.csv`;
+    const partial = csvCapText(result.rows.length, result.total);
+    const name = `mailflow-${query.kind}-${new Date().toISOString().slice(0, 10)}${partial ? `-first-${result.rows.length}-of-${result.total}` : ''}.csv`;
     return new NextResponse(`\uFEFF${drillCsv(result)}`, {
-      headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' },
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${name}"`,
+        'Cache-Control': 'no-store',
+        'X-Export-Rows': String(result.rows.length),
+        'X-Export-Total': String(result.total),
+        'X-Export-Partial': partial ? '1' : '0',
+      },
     });
   }
   return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });

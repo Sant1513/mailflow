@@ -65,7 +65,9 @@ export const GET = withErrorHandling(async (req) => {
     // totals, and every row read costs the free plan's monthly data allowance.
     prisma.emailJob.groupBy({
       by: ['status'],
-      where: { campaign: { workspaceId }, sentAt: { gte: from, lte: to } },
+      // A failed email never gets a sentAt, so a sentAt-only window made "failed" structurally 0 (INS-07):
+      // failures are dated by their last attempt, as the dashboard and the drill list do.
+      where: { campaign: { workspaceId }, OR: [{ sentAt: { gte: from, lte: to } }, { status: 'FAILED', lastAttemptAt: { gte: from, lte: to } }] },
       _count: { _all: true },
     }),
 
@@ -162,6 +164,8 @@ export const GET = withErrorHandling(async (req) => {
       bounceRate: rate(byChannel.total.bounceRate),
       /** Each channel's messages and the people or addresses they reached (a Recruiter Bcc message reaches many). */
       channels: byChannel.channels.map((c) => ({ channel: c.channel, label: c.label, unit: c.unit, messages: c.messages, sent: c.sent, bounced: c.bounced })),
+      /** Campaign emails that failed in the period (dated by their last attempt: a failed email never gets a sentAt). */
+      emailsFailed,
     },
     inbox: {
       totalConversations,

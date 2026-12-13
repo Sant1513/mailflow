@@ -10,6 +10,7 @@ import { AppNav } from '@/components/nav/AppNav';
 import { TopBar } from '@/components/nav/TopBar';
 import { ViewAsBanner } from '@/components/nav/ViewAsBanner';
 import { KeyboardShortcuts } from '@/components/nav/KeyboardShortcuts';
+import { RouteTitle } from '@/components/nav/RouteTitle';
 import { MotionProvider, PageTransition } from '@/components/motion/Motion';
 import { Role } from '@prisma/client';
 import { reviewScope } from '@/lib/permissions/reviewer';
@@ -51,6 +52,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <MotionProvider>
       {/* On desktop only the page column scrolls (never the browser page behind it). */}
       <div className="flex min-h-dvh flex-col lg:h-dvh lg:flex-row lg:overflow-hidden">
+        {/* First stop in the tab order: jumps past the sidebar and top bar (the dashboard's first number was the 46th Tab stop, VIS-14). */}
+        <a href="#main-content" className="sr-only z-[200] rounded-full bg-card px-4 py-2 text-sm font-medium text-foreground shadow-card focus:not-sr-only focus:fixed focus:left-3 focus:top-3">
+          Skip to content
+        </a>
+        <RouteTitle />
         <KeyboardShortcuts />
         <AppNav user={user} pendingApprovals={pendingApprovals} initialProduct={isProduct(lastProduct) ? lastProduct : 'mail'} />
         {/* The page column scrolls on its own (lg) so the floating sidebar and top bar stay put. */}
@@ -65,7 +71,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               containing block for absolutely positioned bits (sr-only labels, hidden file inputs) so
               they stay inside the column instead of stretching the browser page and leaving a blank
               scroll area below the content. */}
-          <main className="relative min-h-0 flex-1 overflow-x-hidden">
+          <main id="main-content" tabIndex={-1} className="relative min-h-0 flex-1 overflow-x-hidden focus:outline-none">
             <OrgGate info={orgInfo} role={session.role} contacts={contacts}>
               <PageTransition>{children}</PageTransition>
             </OrgGate>

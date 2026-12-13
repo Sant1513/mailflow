@@ -6,6 +6,8 @@ import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, Download, ExternalLink, Search, X } from 'lucide-react';
 import type { DrillResult, DrillRow } from '@/lib/analytics/drill';
+import { DRILL_CSV_ROWS } from '@/lib/export/csvCore';
+import { trapTab } from '@/lib/ui/focusTrap';
 
 /**
  * Click a number, see everything behind it. Wrap any number (or card) in <Drill spec={…}>: a click opens
@@ -35,6 +37,13 @@ function paramsString(spec: DrillSpec, extra: Record<string, string>): URLSearch
   return u;
 }
 
+/**
+ * A number inside a sentence or a legend is 15-25 px tall: too small to hit on a phone (VIS-13, WCAG 2.5.8). Inline padding grows
+ * the clickable box without moving any text (an inline element's vertical padding takes no room in the line, and the side padding
+ * is cancelled by the negative margin), so the look is unchanged.
+ */
+export const HIT_AREA = '-mx-1 px-1 py-1.5';
+
 export function Drill({ spec, children, className = '', block = false, hint = 'Click to see the details' }: { spec: DrillSpec; children: ReactNode; className?: string; block?: boolean; /** The hover text (a count can say more about itself, then add the click hint). */ hint?: string }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
@@ -58,7 +67,7 @@ export function Drill({ spec, children, className = '', block = false, hint = 'C
             show(e);
           }
         }}
-        className={`cursor-pointer ${block ? 'block h-full' : 'underline decoration-dotted decoration-1 underline-offset-[3px] hover:text-primary'} ${className}`}
+        className={`cursor-pointer ${block ? 'block h-full' : `underline decoration-dotted decoration-1 underline-offset-[3px] hover:text-primary ${HIT_AREA}`} ${className}`}
       >
         {children}
       </Tag>
@@ -85,6 +94,7 @@ export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => 
   const [openRows, setOpenRows] = useState<Set<string>>(new Set());
   const [tries, setTries] = useState(0);
   const closeBtn = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const specKey = JSON.stringify([spec.kind, spec.params]);
@@ -127,7 +137,10 @@ export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => 
 
   // Esc closes; the page behind does not scroll while the panel is open.
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeRef.current();
+      else trapTab(e, dialogRef.current); // Tab and Shift+Tab stay inside the panel (VIS-15)
+    };
     document.addEventListener('keydown', key);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -150,9 +163,10 @@ export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => 
   const to = data ? Math.min(data.total, page * data.pageSize) : 0;
   const allOpen = !!data?.rows.length && data.rows.every((r) => openRows.has(r.id));
   const csv = `/api/drill?${paramsString(spec, { q, format: 'csv' }).toString()}`;
+  const csvCapped = !!data && data.total > DRILL_CSV_ROWS;
 
   return createPortal(
-    <div className="fixed inset-0 z-[100]" role="dialog" aria-modal="true" aria-label={spec.title}>
+    <div ref={dialogRef} className="fixed inset-0 z-[100]" role="dialog" aria-modal="true" aria-label={spec.title}>
       <motion.div className="absolute inset-0 bg-black/45 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={onClose} />
       <motion.aside
         className="absolute inset-y-0 right-0 flex w-full max-w-[46rem] flex-col border-l border-border-subtle bg-card shadow-2xl"
@@ -178,8 +192,8 @@ export function DrillPanel({ spec, onClose }: { spec: DrillSpec; onClose: () => 
             <button type="button" onClick={() => setOpenRows(allOpen ? new Set() : new Set(data?.rows.map((r) => r.id)))} disabled={!data?.rows.length} className="flex h-9 items-center gap-1.5 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40">
               <ChevronsUpDown size={13} /> {allOpen ? 'Collapse all' : 'Expand all'}
             </button>
-            <a href={csv} className={`flex h-9 items-center gap-1.5 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground hover:text-foreground ${data?.total ? '' : 'pointer-events-none opacity-40'}`}>
-              <Download size={13} /> CSV
+            <a href={csv} title={csvCapped ? `The file holds the first ${fmt(DRILL_CSV_ROWS)} of ${fmt(data!.total)} rows; narrow the search to get the rest.` : undefined} className={`flex h-9 items-center gap-1.5 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground hover:text-foreground ${data?.total ? '' : 'pointer-events-none opacity-40'}`}>
+              <Download size={13} /> CSV{csvCapped ? ` (first ${fmt(DRILL_CSV_ROWS)} of ${fmt(data!.total)})` : ''}
             </a>
             {spec.openHref && (
               <Link href={spec.openHref} onClick={onClose} className="flex h-9 items-center gap-1.5 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground hover:text-foreground">

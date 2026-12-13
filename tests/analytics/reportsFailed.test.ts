@@ -1,0 +1,47 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * INS-07: Reports showed "0% failure" for ever. A failed email never gets a sentAt, and the report's
+ * window filtered on sentAt only, so FAILED could never be in it. Failures are dated by their last
+ * attempt (as the dashboard and the "Failed emails" drill do).
+ */
+
+const db = {
+  signingRequest: { findMany: vi.fn(async () => []) },
+  campaign: { count: vi.fn(async () => 0) },
+  emailJob: { groupBy: vi.fn() },
+  emailTrackingEvent: { groupBy: vi.fn(async () => []) },
+  conversation: { groupBy: vi.fn(async () => []) },
+};
+vi.mock('@/lib/db/client', () => ({ prisma: db }));
+vi.mock('@/lib/auth/session', () => ({ requireSession: vi.fn(async () => ({ workspaceId: 'w1', organizationId: 'o1', role: 'ADMIN' })) }));
+
+const { GET } = await import('@/app/api/reports/route');
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('Reports: failed emails', () => {
+  it('the email window also takes failed jobs by their last attempt', async () => {
+    db.emailJob.groupBy.mockResolvedValue([]);
+    await GET(new Request('http://x/api/reports?from=2026-12-01&to=2026-12-07'), {} as never);
+    const where = (db.emailJob.groupBy.mock.calls[0] as unknown as [{ where: any }])[0].where;
+    expect(where.campaign).toEqual({ workspaceId: 'w1' });
+    const [bySent, byFailed] = where.OR;
+    expect(bySent.sentAt.gte.toISOString()).toBe('2026-11-30T18:30:00.000Z');
+    expect(byFailed.status).toBe('FAILED');
+    expect(byFailed.lastAttemptAt.gte.toISOString()).toBe('2026-11-30T18:30:00.000Z');
+    expect(byFailed.lastAttemptAt.lte.toISOString()).toBe('2026-12-07T18:29:59.999Z'); // the whole of 7 Dec IST
+  });
+
+  it('shows the failure rate and count once failed jobs are in the window', async () => {
+    db.emailJob.groupBy.mockResolvedValue([
+      { status: 'SENT', _count: { _all: 90 } },
+      { status: 'FAILED', _count: { _all: 10 } },
+    ]);
+    const res = await GET(new Request('http://x/api/reports?from=2026-12-01&to=2026-12-07'), {} as never);
+    const body = await res.json();
+    expect(body.campaigns.emailsSent).toBe(90);
+    expect(body.campaigns.emailsFailed).toBe(10);
+    expect(body.campaigns.failureRate).toBe(10);
+  });
+});

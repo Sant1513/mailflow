@@ -1,28 +1,12 @@
 /**
- * CSV downloads (opened / not-opened exports). Excel-friendly: a UTF-8 BOM so names in any
- * script open correctly, CRLF line ends, and every cell quoted. Cells that start with = + - @
- * (or a tab/CR) get a leading apostrophe so a recruiter's name can't run as a spreadsheet formula.
+ * CSV downloads (opened / not-opened exports, the drill, suppressions, signing, RSVP). The writing itself
+ * (cells, the formula guard, the "first N of M" notice) lives in csvCore.ts so browser code can share it;
+ * this file adds the Next.js response helpers.
  */
 import { NextResponse } from 'next/server';
+import { csvCapText } from '@/lib/export/csvCore';
 
-export type CsvValue = string | number | boolean | Date | null | undefined;
-
-const IST = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
-
-/** "11 Nov 2026, 06:26 pm" in IST, or "" when there is no date. */
-export function istDateTime(d: Date | null | undefined): string {
-  return d ? IST.format(d) : '';
-}
-
-export function csvCell(value: CsvValue): string {
-  let s = value instanceof Date ? istDateTime(value) : value === null || value === undefined ? '' : String(value);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return `"${s.replace(/"/g, '""')}"`;
-}
-
-export function toCsv(headers: string[], rows: CsvValue[][]): string {
-  return '﻿' + [headers, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
-}
+export * from '@/lib/export/csvCore';
 
 /** A safe file name from a send's name: "Dec Drive Invite - opened.csv". */
 export function csvFileName(name: string, suffix: string): string {
@@ -30,12 +14,15 @@ export function csvFileName(name: string, suffix: string): string {
   return `${base} - ${suffix}.csv`;
 }
 
-export function csvResponse(body: string, fileName: string): NextResponse {
+/** `cap` (rows in the file, rows that exist) adds X-Export-* headers when the file is only part of the list. */
+export function csvResponse(body: string, fileName: string, cap?: { shown: number; total: number | null }): NextResponse {
+  const partial = cap ? csvCapText(cap.shown, cap.total) : null;
   return new NextResponse(body, {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${fileName.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
       'Cache-Control': 'no-store',
+      ...(cap ? { 'X-Export-Rows': String(cap.shown), 'X-Export-Total': cap.total === null ? 'unknown' : String(cap.total), 'X-Export-Partial': partial ? '1' : '0' } : {}),
     },
   });
 }

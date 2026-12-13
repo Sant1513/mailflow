@@ -1,5 +1,6 @@
 'use client';
 
+import { csvCapNotice, csvLine } from '@/lib/export/csvCore';
 import Link from 'next/link';
 import { DateInput } from '@/components/ui/DateInput';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -44,11 +45,12 @@ interface Data {
 const fmt = (v: number) => v.toLocaleString('en-IN');
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 
-function toCsv(rows: (string | number)[][]): string {
-  return rows.map((r) => r.map((v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(',')).join('\n');
+// The shared writer: a name or subject that starts with = + - @ must not run as a spreadsheet formula (INS-32).
+function toCsv(rows: (string | number)[][], notice?: string | null): string {
+  return '\uFEFF' + [...rows.map((r) => csvLine(r)), ...(notice ? [csvLine([]), csvLine([notice])] : [])].join('\r\n') + '\r\n';
 }
-function download(name: string, rows: (string | number)[][]) {
-  const blob = new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' });
+function download(name: string, rows: (string | number)[][], notice?: string | null) {
+  const blob = new Blob([toCsv(rows, notice)], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -253,13 +255,14 @@ export function SendLedger() {
               { label: 'People who sent', value: fmt(t.senders), note: 'launched something', drill: ld('ledger-senders', 'People who sent') },
             ].map((s) => (
               <StaggerItem key={s.label}>
-                <Drill spec={s.drill} block>
-                  <div className="panel lift h-full p-4">
+                {/* The note is outside the tile's drill button: it may hold a drill of its own (a button inside a button, VIS-12). */}
+                <div className="panel lift h-full p-4">
+                  <Drill spec={s.drill} block>
                     <div className={`font-heading text-2xl font-bold ${s.warn ? 'text-warning' : 'text-foreground'}`}><CountUp value={s.value} /></div>
                     <div className="mt-0.5 text-sm font-medium text-foreground">{s.label}</div>
-                    {s.note && <div className="text-xs text-faint">{s.noteDrill ? <Drill spec={s.noteDrill}>{s.note}</Drill> : s.note}</div>}
-                  </div>
-                </Drill>
+                  </Drill>
+                  {s.note && <div className="text-xs text-faint">{s.noteDrill ? <Drill spec={s.noteDrill}>{s.note}</Drill> : s.note}</div>}
+                </div>
               </StaggerItem>
             ))}
           </Stagger>
@@ -272,10 +275,11 @@ export function SendLedger() {
               const Icon = s.icon;
               const toggleType = () => set({ ltype: on ? filters.type.filter((x) => x !== s.key) : [...filters.type, s.key] });
               return (
-                <div key={s.key} role="button" tabIndex={0} onClick={toggleType} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleType(); } }} className={`panel lift flex cursor-pointer items-start gap-3 p-4 text-left ${on ? 'ring-2 ring-ink' : ''}`} title="Click the card to filter by this type; click a number to see the emails">
+                <div key={s.key} onClick={toggleType} className={`panel lift flex cursor-pointer items-start gap-3 p-4 text-left ${on ? 'ring-2 ring-ink' : ''}`} title="Click the card to filter by this type; click a number to see the emails">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white" style={{ background: s.color }}><Icon size={18} /></span>
                   <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-foreground">{s.label}</span>
+                    {/* The card is a mouse shortcut; the keyboard control is this button, because the card holds drills of its own (no button inside a button, VIS-12). */}
+                    <button type="button" aria-pressed={on} onClick={(e) => { e.stopPropagation(); toggleType(); }} className="block text-left text-sm font-semibold text-foreground">{s.label}</button>
                     <span className="block text-xs text-muted-foreground"><Drill spec={ld('ledger', `${s.label} sent`, { type: s.key, only: 'sent' })}>{fmt(r?.emails ?? 0)} emails</Drill> · <Drill spec={ld('ledger', `${s.label} · people reached`, { type: s.key, only: 'sent' })}>{fmt(r?.people ?? 0)} people</Drill></span>
                     <span className="block text-[11px] text-faint"><Drill spec={ld('ledger', `${s.label} from others' mailboxes`, { type: s.key, only: 'sent', borrowed: '1' })}>{fmt(r?.borrowed ?? 0)} from others&apos; mailboxes</Drill>{r?.failed ? <> · <Drill spec={ld('ledger', `${s.label} failed`, { type: s.key, only: 'failed' })}>{fmt(r.failed)} failed</Drill></> : ''}</span>
                   </span>
@@ -412,7 +416,7 @@ export function SendLedger() {
           <div className="panel overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4">
               <div className="font-heading text-sm font-semibold text-foreground">Every send <span className="font-normal text-faint">({fmt(data.report.sends.length)}{data.report.sends.length === 200 ? '+' : ''})</span></div>
-              <button type="button" onClick={() => download('mailflow-sends.csv', [['Type', 'Name', 'Launched by', 'Workspace', 'Mailboxes', 'Emails', 'People', 'Failed', 'Replies', 'First sent', 'Last sent', "Used others' mailboxes"], ...data.report.sends.map((s) => [LABEL[s.source], s.name, s.launchedByName, s.workspace ?? '', s.mailboxes.join('; '), s.emails, s.people, s.failed, s.replies, s.firstAt, s.lastAt, s.borrowed ? 'yes' : 'no'])])} className="flex items-center gap-1 text-xs text-faint hover:text-foreground"><Download size={13} /> CSV</button>
+              <button type="button" onClick={() => download('mailflow-sends.csv', [['Type', 'Name', 'Launched by', 'Workspace', 'Mailboxes', 'Emails', 'People', 'Failed', 'Replies', 'First sent', 'Last sent', "Used others' mailboxes"], ...data.report.sends.map((s) => [LABEL[s.source], s.name, s.launchedByName, s.workspace ?? '', s.mailboxes.join('; '), s.emails, s.people, s.failed, s.replies, s.firstAt, s.lastAt, s.borrowed ? 'yes' : 'no'])], data.report.sends.length >= 200 ? csvCapNotice(200, null, 'sends') : null)} className="flex items-center gap-1 text-xs text-faint hover:text-foreground"><Download size={13} /> CSV</button>
             </div>
             <div className="max-h-[560px] overflow-auto">
               <table className="w-full min-w-[960px] text-sm">

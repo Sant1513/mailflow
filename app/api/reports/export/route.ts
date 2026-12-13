@@ -1,41 +1,45 @@
+import { NextResponse } from 'next/server';
 import { requireSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/client';
+import { withErrorHandling } from '@/lib/api/respond';
+import { istDayEndExclusive, istDayStart, istYmd } from '@/lib/dates/istRange';
+import { csvCapNotice, csvResponse, toCsv } from '@/lib/export/csv';
 
-function csvCell(value: string | number | null | undefined): string {
-  return `"${String(value ?? '').replace(/"/g, '""')}"`;
+/** A report file holds at most this many documents; beyond it the file says "first N of M" (INS-15). */
+const EXPORT_ROWS = 50_000;
+
+/** Hours between two moments, one decimal ("0.4", "26.5"); empty when either is missing or out of order. */
+function hoursBetween(from: Date | null, to: Date | null): string {
+  if (!from || !to || to < from) return '';
+  return (Math.round(((to.getTime() - from.getTime()) / 3_600_000) * 10) / 10).toString();
 }
 
-export async function GET(req: Request) {
-  try {
-    const session = await requireSession();
-    const workspaceId = session.workspaceId;
+export const GET = withErrorHandling(async (req) => {
+  const session = await requireSession();
+  const workspaceId = session.workspaceId;
+  if (!workspaceId) return NextResponse.json({ error: 'No workspace attached.' }, { status: 400 });
 
-    if (!workspaceId) {
-      return new Response(JSON.stringify({ error: 'No workspace attached.' }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
+  const url = new URL(req.url);
+  const now = new Date();
+  // India days, the To day in full (the same bounds as /api/reports; UTC midnight cut today off).
+  const fromParam = url.searchParams.get('from');
+  const toParam = url.searchParams.get('to');
+  const from = fromParam ? istDayStart(fromParam) : new Date(now.getTime() - 30 * 86_400_000);
+  const to = toParam ? istDayEndExclusive(toParam) : new Date(now.getTime() + 1);
+  const statusFilter = url.searchParams.get('status') ?? undefined;
 
-    const url = new URL(req.url);
-    const now = new Date();
-    const defaultFrom = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const where = {
+    workspaceId,
+    sentAt: { gte: from, lt: to },
+    ...(statusFilter ? { status: statusFilter as never } : {}),
+  };
 
-    const from = url.searchParams.get('from') ? new Date(url.searchParams.get('from')!) : defaultFrom;
-    const to = url.searchParams.get('to') ? new Date(url.searchParams.get('to')!) : now;
-    const statusFilter = url.searchParams.get('status') ?? undefined;
-
-    const where: Record<string, unknown> = {
-      workspaceId,
-      sentAt: { gte: from, lte: to },
-    };
-    if (statusFilter) {
-      where.status = statusFilter;
-    }
-
-    const requests = await prisma.signingRequest.findMany({
+  const [total, requests] = await Promise.all([
+    prisma.signingRequest.count({ where }),
+    prisma.signingRequest.findMany({
       where,
       orderBy: { sentAt: 'desc' },
+      take: EXPORT_ROWS,
       select: {
         id: true,
         title: true,
@@ -46,44 +50,18 @@ export async function GET(req: Request) {
         signedAt: true,
         reminderCount: true,
       },
-    });
+    }),
+  ]);
 
-    const rows: string[][] = [
-      ['ID', 'Title', 'Recipient Name', 'Recipient Email', 'Status', 'Sent At', 'Signed At', 'Hours to Sign', 'Reminders'],
-      ...requests.map((r) => {
-        const hoursToSign =
-          r.signedAt && r.sentAt
-            ? String(Math.round((r.signedAt.getTime() - r.sentAt.getTime()) / (1000 * 60 * 60)))
-            : '';
-        return [
-          r.id,
-          r.title,
-          r.recipientName,
-          r.recipientEmail,
-          r.status,
-          r.sentAt ? r.sentAt.toISOString() : '',
-          r.signedAt ? r.signedAt.toISOString() : '',
-          hoursToSign,
-          String(r.reminderCount),
-        ];
-      }),
-    ];
-
-    const csv = rows.map((row) => row.map(csvCell).join(',')).join('\n');
-    const dateStr = now.toISOString().slice(0, 10);
-
-    return new Response(csv, {
-      headers: {
-        'Content-Type': 'text/csv',
-        'Content-Disposition': `attachment; filename="signing-report-${dateStr}.csv"`,
-      },
-    });
-  } catch (err: unknown) {
-    const status = (err as { status?: number })?.status ?? 500;
-    const message = err instanceof Error ? err.message : 'Internal error';
-    return new Response(JSON.stringify({ error: message }), {
-      status,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-}
+  const body = toCsv(
+    ['ID', 'Title', 'Recipient Name', 'Recipient Email', 'Status', 'Sent At (IST)', 'Signed At (IST)', 'Hours to Sign', 'Reminders'],
+    requests.map((r) => [r.id, r.title, r.recipientName, r.recipientEmail, r.status, r.sentAt, r.signedAt, hoursBetween(r.sentAt, r.signedAt), r.reminderCount]),
+    { notice: csvCapNotice(requests.length, total, 'documents') },
+  );
+  const partial = requests.length < total;
+  return csvResponse(
+    body,
+    `signing-report-${istYmd(now)}${partial ? `-first-${requests.length}-of-${total}` : ''}.csv`,
+    { shown: requests.length, total },
+  );
+});

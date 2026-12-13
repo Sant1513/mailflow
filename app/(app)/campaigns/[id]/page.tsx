@@ -22,6 +22,7 @@ import { SortTh } from '@/components/ui/SortTh';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 import { sortRows, nextSort, type SortDir } from '@/lib/ui/sort';
+import { hasSentMail, STARTED_STATUSES } from '@/lib/campaigns/analyticsAvailable';
 
 interface Simulation {
   total: number;
@@ -99,7 +100,7 @@ export default function CampaignDetailPage() {
   const campaign = data?.campaign;
   const latestBatch = campaign?.batches?.[0];
 
-  const TERMINAL = new Set(['COMPLETED', 'FAILED', 'PARTIALLY_FAILED', 'CANCELLED']);
+  const TERMINAL = new Set(['COMPLETED', 'PARTIALLY_FAILED', 'CANCELLED']);
   const isLive = campaign && !TERMINAL.has(campaign.status) && campaign.status !== 'DRAFT' && campaign.status !== 'APPROVED' && campaign.status !== 'PENDING_APPROVAL' && campaign.status !== 'REJECTED' && campaign.status !== 'SCHEDULED';
   // While a batch is live, refresh only the batch (counts, status, one page of jobs) every 15 s,
   // and the whole campaign only when the batch or campaign status changes. Paused while the tab
@@ -428,9 +429,9 @@ export default function CampaignDetailPage() {
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
         {/* Who opened / didn't, as CSV, once anything has gone out */}
-        {['COMPLETED', 'PARTIALLY_FAILED', 'FAILED', 'SENDING', 'RUNNING', 'PAUSED', 'CANCELLED'].includes(campaign.status) && <ExportMenu href={`/api/campaigns/${campaign.id}/export`} />}
-        {/* View toggle — analytics only for sent campaigns */}
-        {['COMPLETED', 'PARTIALLY_FAILED', 'FAILED', 'SENDING'].includes(campaign.status) && (
+        {(STARTED_STATUSES as readonly string[]).includes(campaign.status) && <ExportMenu href={`/api/campaigns/${campaign.id}/export`} />}
+        {/* View toggle: analytics for any campaign that has sent at least one email (running and paused ones too) */}
+        {hasSentMail(campaign.batches) && (
           <div className="flex gap-1 rounded-lg border border-border bg-card p-1">
             {(['details', 'analytics'] as const).map((v) => (
               <button

@@ -6,6 +6,7 @@ import { withErrorHandling } from '@/lib/api/respond';
 import { requireCanWrite } from '@/lib/permissions/workspace';
 import { audit } from '@/lib/audit/log';
 import { loadCampaignForSession, senderAccountFor } from '@/lib/campaigns/context';
+import { forViewer } from '@/lib/campaigns/reviewerRemarks';
 import { CampaignStatus } from '@prisma/client';
 import { istDayStart, istYmd } from '@/lib/dates/istRange';
 
@@ -33,7 +34,7 @@ export const GET = withErrorHandling(async (_req, { params }: { params: { id: st
   });
 
   return NextResponse.json({
-    campaign,
+    campaign: forViewer(campaign, session.role),
     sender: sender ? { emailAddress: sender.emailAddress, status: sender.status } : null,
     viewerRole: session.role,
     viewerIsCreator: campaign.createdById === session.userId,
@@ -135,7 +136,7 @@ export const PATCH = withErrorHandling(async (req, { params }: { params: { id: s
 
   await audit(session, 'CAMPAIGN_UPDATE', { targetType: 'Campaign', targetId: campaign.id, metadata: body });
 
-  return NextResponse.json({ campaign: updated });
+  return NextResponse.json({ campaign: forViewer(updated, session.role) });
 });
 
 export const DELETE = withErrorHandling(async (_req, { params }: { params: { id: string } }) => {
