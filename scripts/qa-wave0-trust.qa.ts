@@ -225,7 +225,18 @@ describe('INS-07 / CAMP-11: Reports counts failed emails; remarks stay with revi
              count(*) FILTER (WHERE j.status = 'FAILED' AND j."lastAttemptAt" >= ${lo} AND j."lastAttemptAt" < ${hi})::int failed
       FROM "EmailJob" j JOIN "Campaign" c ON c.id = j."campaignId" WHERE c."workspaceId" = ${ids.wsA}`);
     expect(sql).toEqual({ sent: 8, failed: 2 });
-    expect(body.campaigns.emailsSent).toBe(sql.sent);
+    // "Emails sent" is the Gmail messages of every channel since package B (the send ledger's count): the 8 campaign emails plus the
+    // Recruiter Bulk Send messages sent in the window (one per message group, REC-01 above). Independent SQL of a different shape.
+    const msgs = await one<{ n: number }>(Prisma.sql`
+      SELECT (
+        (SELECT count(*) FROM "EmailJob" j WHERE j.status = 'SENT' AND j."sentAt" >= ${lo} AND j."sentAt" < ${hi}
+           AND j."campaignId" IN (SELECT id FROM "Campaign" WHERE "workspaceId" = ${ids.wsA}))
+        + (SELECT count(*) FROM "RecruiterBlastGroup" g WHERE g.status = 'SENT' AND g."recipientCount" > 0 AND g."sentAt" >= ${lo} AND g."sentAt" < ${hi}
+             AND g."blastId" IN (SELECT id FROM "RecruiterBlast" WHERE "workspaceId" = ${ids.wsA})
+             AND EXISTS (SELECT 1 FROM "RecruiterBlastRecipient" r WHERE r."groupId" = g.id AND r.status IN ('SENT', 'BOUNCED')))
+      )::int AS n`);
+    expect(body.campaigns.emailsSent).toBe(msgs.n);
+    expect(msgs.n).toBeGreaterThanOrEqual(sql.sent);
     expect(body.campaigns.emailsFailed).toBe(sql.failed);
     expect(body.campaigns.failureRate).toBe(Math.round((sql.failed / (sql.sent + sql.failed)) * 100)); // 20
     const list = await loadDrill(query({ kind: 'emails-failed', since: from, until: to }));
