@@ -33,8 +33,8 @@ const base = {
 };
 const past = new Date(Date.now() - 10 * DAY);
 const get = () => GET(new Request('https://mailflow.test/api/sign/tok'), { params: { token: 'tok' } });
-const expiryWrites = () => [...prisma.signingRequest.update.mock.calls, ...prisma.signingRequest.updateMany.mock.calls]
-  .filter(([a]) => JSON.stringify((a as { data?: unknown }).data).includes('EXPIRED'));
+const expiryWrites = () => ([...prisma.signingRequest.update.mock.calls, ...prisma.signingRequest.updateMany.mock.calls] as unknown as [{ data?: unknown }][])
+  .filter(([a]) => JSON.stringify(a.data).includes('EXPIRED'));
 
 describe('opening a signing link after its expiry date', () => {
   beforeEach(() => {
