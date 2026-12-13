@@ -1,6 +1,8 @@
 # Data corrections (dashboard audit, package C): runbook
 
-**Status: prepared and rehearsed on a scratch database. NOT applied to production. Applying needs the owner's separate approval** (roadmap items 1.11 and 1.12, both marked 🔒: they write to existing rows).
+**Status: APPLIED to production on 14 Dec 2026 (owner approved "Approve, backup first" in the session), after a whole-database backup and the row-level backups. Dry-runs matched the expected numbers below exactly; the results are in "What happened on 14 Dec" at the end. Do not run `apply` again** (a new dry-run shows 0 / 0 / 0). The text below is kept as the record of how it was done and how to roll it back.
+
+(Roadmap items 1.11 and 1.12, both marked 🔒: they write to existing rows.)
 
 | Item | What it does to production | Rows |
 |---|---|---|
@@ -71,7 +73,9 @@ cd C:\Users\abhis\code\mailflow
 
 **1. Deploy the additive migration (needed only for 1.11 B)**
 
-`20261214100000_recruiter_opens_estimated` adds one column with a constant default (no rewrite; pre-approved class). Per the failover spec (D8) apply it on the standby (Oracle) first, then on the laptop; `prisma migrate deploy` does it when the laptop server restarts, which needs your OK. Until then `dry-run` works and `backup` / `apply` refuse with "opensEstimated is missing". (1.12 does not need it.)
+`20261214100000_recruiter_opens_estimated` adds one column with a constant default (no rewrite; pre-approved class). Per the failover spec (D8) apply it on the standby (Oracle) first, then on the laptop (logical replication carries no DDL: a follower that lacks a column stalls on the first changed row of that table). Until it is there `dry-run` works and `backup` / `apply` refuse with "opensEstimated is missing". (1.12 does not need it.)
+
+Done with `apply-column-migration.cjs` (needs only `pg`; `NODE_PATH=<mailflow>\laptop-server\node_modules`): adds the column in one transaction (`lock_timeout` 5 s) and writes the `_prisma_migrations` row the way `prisma migrate deploy` would, so a later deploy from the merged branch finds it applied and does nothing. `--dry-run` only reads; a live run needs `--confirm=<db name>`; re-running says "Nothing to do". `--line-endings=crlf` on the laptop (Windows checkout, the checksum Prisma computes there) and `lf` on Oracle. `_prisma_migrations` is not replicated, so each server gets its own record.
 
 **2. Dry-run both and compare with the expected numbers (writes nothing)**
 
@@ -143,6 +147,12 @@ npx tsx scripts/data-corrections/rollback.ts --db-json=C:\Users\abhis\mailflow-d
 
 Last resort only (replaces the whole database with the whole-database backup, everything written since is lost): `node laptop-server\restore-backup.mjs <folder>` with the server started passive (see its header).
 
+## What happened on 14 Dec 2026
+
+Sequence: whole-database backup (`backups\pre-data-corrections-2026-12-14`, 63 tables, 573,477 rows, 45 MB) → column added on Oracle, then on the laptop (replication stayed streaming, lag 0) → both dry-runs (identical to the expected numbers; plan hashes `61b144bb1c184c17` and `62788e916c3f46a7`) → row-level backups (`backups\data-corrections\2026-12-14-1.11` and `…-1.12`) → apply 1.12 (1 request back to SIGNED, 0 Data rows, 1 audit row) → apply 1.11 (2,520 events flagged, 57 sends marked estimated, 2 audit rows).
+
+Verified afterwards (read only, laptop and the Oracle follower give the same figures): people-opens 1,978; flagged events 2,962 (442 + 2,520); sends marked estimated 57; SIGNED 11, EXPIRED 2, SIGNING_REQUEST_SIGNED audit events 11; the audit's ADM-04 query returns no row and `signed_rows` 11 = `signed_audit_events` 11; three `DATA_CORRECTION_*` audit rows; re-run dry-runs show 0 to flag, 0 to mark, 0 to restore (sends opened 1,242, recipients 1,050 unchanged). To undo, use the rollback commands above with those two backup folders.
+
 ## What changes for people, and what does not
 
 - Dashboard, Campaign analytics, Reports and Deliverability read `automated = false`, so Campaign / Quick Send open figures fall as soon as 1.11 A is applied (4,498 → 1,978 people-opens all time). Show a dated "definition changed" note with it (package B owns the dashboard copy).
@@ -158,7 +168,8 @@ Last resort only (replaces the whole database with the whole-database backup, ev
 | `scanner-backfill.ts`, `restore-signed.ts` | the two corrections |
 | `rollback.ts` | rollback for either, picked from the backup folder |
 | `common.ts` | connection, read-only / write transactions, guards, backup files |
-| `full-backup.mjs` | whole-database backup (pg_dump is not installed here) |
+| `full-backup.mjs` | whole-database backup (pg_dump is not installed here); from a worktree add `--laptop-server=<mailflow>\laptop-server` |
+| `apply-column-migration.cjs` | adds `RecruiterBlast.opensEstimated` on one server and records the migration (standby first, then the laptop) |
 | `scratch-seed.ts`, `verify-scratch.ts` | the rehearsal on a scratch database (synthetic data shaped like production) |
 | `tests/data-corrections/` | unit tests; the scratch rehearsal runs as an integration test when `DC_SCRATCH_DATABASE_URL` is set |
 
