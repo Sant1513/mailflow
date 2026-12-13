@@ -1,9 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { fmtDateTime, fmtNumber } from '@/lib/format';
+import { ResultsStrip } from '@/components/campaign/ResultsStrip';
+import { DefinitionChangedNote } from '@/components/ui/DefinitionChangedNote';
+import { resultMeasures } from '@/lib/campaigns/resultRates';
+import { hasResults as campaignHasResults, resolveTab, resolveView, showPreSendReview, viewQuery, type AnalyticsTabKey, type CampaignView } from '@/lib/campaigns/pageView';
 import { LoadError, loadErrorMessage } from '@/components/ui/LoadError';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Avatar } from '@/components/ui/Avatar';
 import { toast } from 'sonner';
@@ -13,6 +18,7 @@ import { FallbackSenders } from '@/components/campaign/FallbackSenders';
 import { CampaignRsvp } from '@/components/rsvp/CampaignRsvp';
 import { CampaignReplyRules } from '@/components/replyRules/CampaignReplyRules';
 import { CampaignReview, type CampaignPreview } from '@/components/campaign/CampaignReview';
+import { EmailPreview } from '@/components/email-preview/EmailPreview';
 import { CampaignDocuments } from '@/components/campaign/CampaignDocuments';
 import { useDocumentPreview } from '@/components/documents/PdfPreviewDialog';
 import { ExportMenu } from '@/components/ui/ExportMenu';
@@ -64,9 +70,13 @@ export default function CampaignDetailPage() {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   // ── Analytics ─────────────────────────────────────────────────────────────
-  const [mainView, setMainView] = useState<'details' | 'analytics'>('details');
-  const [analyticsTab, setAnalyticsTab] = useState('overview');
+  // The view and the analytics tab live in the address (?view=details, ?tab=read) so a link opens the
+  // same screen and a reload keeps it (VIS-06). A campaign that has sent anything opens on its results.
+  const searchParams = useSearchParams();
+  const [viewParam, setViewParam] = useState<string | null>(searchParams.get('view'));
+  const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTabKey>(resolveTab(searchParams.get('tab')));
   const [analyticsData, setAnalyticsData] = useState<any>(null);
+  const [analyticsAt, setAnalyticsAt] = useState<Date | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsPage, setAnalyticsPage] = useState(1);
   const [analyticsView, setAnalyticsView] = useState({ q: '', sort: '', dir: '', pageSize: 50 });
@@ -171,6 +181,16 @@ export default function CampaignDetailPage() {
   // The batch endpoint's copy is fresher than the campaign's while the poll above runs.
   const liveBatch = latestBatch && batch?.batch?.id === latestBatch.id ? { ...latestBatch, ...batch.batch } : latestBatch;
 
+  // Results exist once anything has been sent (also while running or paused), not only when finished.
+  const results = campaignHasResults(campaign?.status, (liveBatch?.sentCount ?? 0) + (liveBatch?.failedCount ?? 0));
+  const mainView: CampaignView = resolveView(viewParam, results);
+  const setMainView = (v: CampaignView) => setViewParam(v);
+  useEffect(() => {
+    if (!campaign) return;
+    const next = viewQuery(mainView, analyticsTab, results);
+    if (next !== window.location.search) window.history.replaceState(null, '', `${window.location.pathname}${next}${window.location.hash}`);
+  }, [campaign, mainView, analyticsTab, results]);
+
   useEffect(() => {
     loadBatch();
   }, [loadBatch]);
@@ -197,7 +217,9 @@ export default function CampaignDetailPage() {
   // The review is the point of this screen, so load it up front rather than
   // making the operator ask for it before sending.
   useEffect(() => {
-    if (data) loadPreview();
+    // Once emails have gone out the pre-send review is gone, and with it this request (an opened
+    // "Email preview" loads it on demand instead).
+    if (data && showPreSendReview(results, data.campaign?.status)) loadPreview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.campaign?.id]);
 
@@ -279,7 +301,7 @@ export default function CampaignDetailPage() {
 
   async function send(skipApproval = false, overrideScheduledAt?: string) {
     const label = overrideScheduledAt
-      ? `Schedule send for ${new Date(overrideScheduledAt).toLocaleString('en-IN')}?`
+      ? `Schedule send for ${fmtDateTime(overrideScheduledAt)}?`
       : `Send this campaign${skipApproval ? ' without approval' : ''}? Emails will go out from your Gmail account.`;
     if (!confirm(label)) return;
     setBusy('send');
@@ -299,7 +321,7 @@ export default function CampaignDetailPage() {
       return;
     }
     if (json.scheduled) {
-      toast.success(`Scheduled for ${new Date(json.scheduledAt).toLocaleString('en-IN')} — ${json.batch.queued} emails queued.`, { duration: 8000 });
+      toast.success(`Scheduled for ${fmtDateTime(json.scheduledAt)} — ${fmtNumber(json.batch.queued)} emails queued.`, { duration: 8000 });
     } else {
       toast.success(`Batch ${json.batch.label} created — ${json.batch.queued} queued.`);
     }
@@ -372,14 +394,30 @@ export default function CampaignDetailPage() {
     if (analyticsView.dir) qs.set('dir', analyticsView.dir);
     const res = await fetch(`/api/campaigns/${params.id}/analytics?${qs}`);
     setAnalyticsLoading(false);
-    if (res.ok) setAnalyticsData(await res.json());
+    if (res.ok) {
+      setAnalyticsData(await res.json());
+      setAnalyticsAt(new Date());
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.id, analyticsTab, analyticsPage, analyticsView]);
 
+  // The results strip at the top needs the overview on every view; a list tab is only fetched while it is open.
   useEffect(() => {
-    if (mainView === 'analytics') loadAnalytics(analyticsTab, analyticsPage);
+    if (!results) return;
+    loadAnalytics(mainView === 'analytics' ? analyticsTab : 'overview', mainView === 'analytics' ? analyticsPage : 1);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mainView, analyticsTab, analyticsPage, analyticsView]);
+  }, [results, campaign?.id, mainView, analyticsTab, analyticsPage, analyticsView]);
+
+  // A campaign that is sending keeps its results current (once a minute, only while the tab is visible).
+  const sendingNow = campaign?.status === 'RUNNING' || campaign?.status === 'SENDING';
+  useEffect(() => {
+    if (!results || !sendingNow) return;
+    const t = setInterval(() => {
+      if (!document.hidden) loadAnalytics(mainView === 'analytics' ? analyticsTab : 'overview', mainView === 'analytics' ? analyticsPage : 1);
+    }, 60_000);
+    return () => clearInterval(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [results, sendingNow, loadAnalytics, mainView, analyticsTab, analyticsPage]);
 
   async function verifyAttachment(attachmentId: string) {
     const res = await fetch(`/api/attachments/${attachmentId}?verify=1`);
@@ -402,13 +440,115 @@ export default function CampaignDetailPage() {
   const canApprove = (data.viewerRole === 'ADMIN' || data.viewerRole === 'SUPER_ADMIN');
   const isAdmin = canApprove;
 
+  // The send itself (progress, pause / resume / cancel, job list) sits right under the action buttons once a send exists,
+  // not 2,000 px further down (VIS-06).
+  const batchPanel = liveBatch && (
+        <div className="mb-6 rounded-lg border bg-card p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              Batch {liveBatch.label} — {liveBatch.status.replace(/_/g, ' ')}
+              {isLive && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] text-success">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
+                  Live
+                </span>
+              )}
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              <ExplainButton
+                request={{ action: 'summarize_campaign', campaignId: params.id as string }}
+                label="AI summary"
+                className="rounded border border-primary/40 px-2 py-1 text-xs text-primary hover:bg-primary/10"
+                compact
+              />
+              <button onClick={drain} disabled={!!busy} className="rounded border px-2 py-1 text-xs hover:bg-elevated">
+                {busy === 'drain' ? 'Sending…' : 'Send now'}
+              </button>
+              <button onClick={() => batchControl('PAUSE')} disabled={!!busy} className="rounded border px-2 py-1 text-xs hover:bg-elevated">
+                Pause
+              </button>
+              <button onClick={() => batchControl('RESUME')} disabled={!!busy} className="rounded border px-2 py-1 text-xs hover:bg-elevated">
+                Resume
+              </button>
+              <button onClick={() => batchControl('CANCEL')} disabled={!!busy} className="rounded border px-2 py-1 text-xs hover:bg-elevated">
+                Cancel
+              </button>
+              <button onClick={() => batchControl('RETRY_FAILED')} disabled={!!busy} className="rounded border px-2 py-1 text-xs hover:bg-elevated">
+                Retry failed
+              </button>
+            </div>
+          </div>
+
+          <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Stat label="Total" value={liveBatch.total} drill={{ kind: 'emails-all', title: 'All emails of this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
+            <Stat label="Sent" value={liveBatch.sentCount} tone="good" drill={{ kind: 'emails-sent', title: 'Emails sent in this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
+            <Stat label="Failed" value={liveBatch.failedCount} tone={liveBatch.failedCount ? 'bad' : undefined} drill={{ kind: 'emails-failed', title: 'Emails that failed in this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
+            <Stat label="Skipped" value={liveBatch.skippedCount} drill={{ kind: 'emails-skipped', title: 'Emails skipped in this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
+          </div>
+
+          <div className="mb-3 h-2 overflow-hidden rounded bg-muted">
+            <div
+              className="h-full bg-primary transition-all"
+              style={{ width: `${liveBatch.total ? (liveBatch.sentCount / liveBatch.total) * 100 : 0}%` }}
+            />
+          </div>
+
+          {batch?.jobs?.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-xs text-muted-foreground">Job detail</summary>
+              <div className="mt-2 max-h-72 overflow-auto rounded border">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-muted">
+                    <tr>
+                      <th className="px-2 py-1 text-left">To</th>
+                      <th className="px-2 py-1 text-left">Status</th>
+                      <th className="px-2 py-1 text-left">Detail</th>
+                      <th className="px-2 py-1 text-left">PDF</th>
+                      <th className="px-2 py-1" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {batch.jobs.map((j: any) => (
+                      <tr key={j.id} className="border-t">
+                        <td className="px-2 py-1"><span className="flex items-center gap-2"><Avatar email={j.toEmail} size={20} />{j.toEmail}</span></td>
+                        <td className="px-2 py-1">{j.status}</td>
+                        <td className="px-2 py-1 text-muted-foreground">
+                          {j.errorMessage ?? j.skipReason ?? (j.gmailThreadId ? `thread ${j.gmailThreadId.slice(0, 10)}…` : '')}
+                        </td>
+                        <td className="px-2 py-1">
+                          {(j.attachments ?? []).map((a: any) => (
+                            <span key={a.id} className="mr-2 inline-flex items-center gap-1 whitespace-nowrap">
+                              <a href={`/api/attachments/${a.id}`} className="text-primary hover:underline" title={a.documentRef ?? ''}>
+                                📎 {a.filename}
+                              </a>
+                              {a.sha256 && (
+                                <button onClick={() => verifyAttachment(a.id)} className="text-[11px] text-muted-foreground hover:text-primary">
+                                  Verify
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                        </td>
+                        <td className="relative px-2 py-1 text-right">
+                          <ExplainButton request={{ action: 'explain_send', emailJobId: j.id }} label="Why?" className="text-[11px] text-muted-foreground hover:text-primary" compact />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
+        </div>
+  );
+
   return (
     <div className="p-6">
       <Link href="/campaigns" className="text-sm text-muted-foreground hover:text-foreground">
         ← Campaigns
       </Link>
 
-      <div className="mb-4 mt-2 flex items-start justify-between">
+      <div className="mb-4 mt-2 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="font-heading text-2xl font-bold tracking-tight">{campaign.name}</h1>
           <p className="text-sm text-muted-foreground">
@@ -428,16 +568,17 @@ export default function CampaignDetailPage() {
         <div className="flex flex-wrap items-center justify-end gap-2">
         {/* Who opened / didn't, as CSV, once anything has gone out */}
         {['COMPLETED', 'PARTIALLY_FAILED', 'FAILED', 'SENDING', 'RUNNING', 'PAUSED', 'CANCELLED'].includes(campaign.status) && <ExportMenu href={`/api/campaigns/${campaign.id}/export`} />}
-        {/* View toggle — analytics only for sent campaigns */}
-        {['COMPLETED', 'PARTIALLY_FAILED', 'FAILED', 'SENDING'].includes(campaign.status) && (
-          <div className="flex gap-1 rounded-lg border border-border bg-card p-1">
-            {(['details', 'analytics'] as const).map((v) => (
+        {/* View toggle: results for any campaign that has sent anything (also while running or paused) */}
+        {results && (
+          <div className="flex gap-1 rounded-lg border border-border bg-card p-1 no-print" role="group" aria-label="Campaign view">
+            {(['analytics', 'details'] as const).map((v) => (
               <button
                 key={v}
                 onClick={() => setMainView(v)}
+                aria-pressed={mainView === v}
                 className={`rounded-md px-3 py-1 text-sm font-medium transition ${mainView === v ? 'bg-primary text-white' : 'text-muted-foreground hover:text-foreground'}`}
               >
-                {v === 'details' ? 'Details' : 'Analytics'}
+                {v === 'details' ? 'Details and settings' : 'Results'}
               </button>
             ))}
           </div>
@@ -445,8 +586,25 @@ export default function CampaignDetailPage() {
         </div>
       </div>
 
+      {/* On the settings view the results still come first (the Results view has its own tab strip of the same numbers) */}
+      {results && mainView === 'details' && (
+        <ResultsStrip campaignId={params.id as string} stats={analyticsData?.stats} live={sendingNow} loading={analyticsLoading} asOf={analyticsAt} />
+      )}
+
+      {/* A campaign that is sending or paused says so on the results view too, with the way to its send controls */}
+      {mainView === 'analytics' && isLive && liveBatch && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-card px-4 py-2 text-sm" role="status">
+          <span className={`inline-flex items-center gap-1.5 font-medium ${sendingNow ? 'text-success' : 'text-warning'}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${sendingNow ? 'animate-pulse bg-success' : 'bg-warning'}`} aria-hidden />
+            {sendingNow ? 'Sending now' : campaign.status === 'PAUSED' ? 'Paused' : 'In progress'}
+          </span>
+          <span className="text-muted-foreground">{fmtNumber(liveBatch.sentCount)} of {fmtNumber(liveBatch.total)} sent</span>
+          <button type="button" onClick={() => setMainView('details')} className="text-primary underline-offset-2 hover:underline">Pause, resume or cancel</button>
+        </div>
+      )}
+
       {/* ── Analytics dashboard ──────────────────────────────────────────── */}
-      {mainView === 'analytics' && <CampaignAnalytics campaignId={params.id} data={analyticsData} loading={analyticsLoading} tab={analyticsTab} page={analyticsPage} view={analyticsView} onView={(v) => { setAnalyticsView((cur) => ({ ...cur, ...v })); setAnalyticsPage(1); }} onTabChange={(t) => { setAnalyticsTab(t); setAnalyticsPage(1); setAnalyticsView((cur) => ({ ...cur, q: '', sort: '', dir: '' })); }} onPageChange={setAnalyticsPage} />}
+      {mainView === 'analytics' && <CampaignAnalytics campaignId={params.id} data={analyticsData} loading={analyticsLoading} tab={analyticsTab} page={analyticsPage} view={analyticsView} onView={(v) => { setAnalyticsView((cur) => ({ ...cur, ...v })); setAnalyticsPage(1); }} onTabChange={(t) => { setAnalyticsTab(resolveTab(t)); setAnalyticsPage(1); setAnalyticsView((cur) => ({ ...cur, q: '', sort: '', dir: '' })); }} onPageChange={setAnalyticsPage} />}
 
       {mainView === 'details' && (<>
 
@@ -592,7 +750,7 @@ export default function CampaignDetailPage() {
           <div className="flex items-center gap-3">
             <span className="text-sm text-muted-foreground">
               Scheduled for{' '}
-              <strong>{campaign.scheduledAt ? new Date(campaign.scheduledAt).toLocaleString('en-IN') : '—'}</strong>
+              <strong>{fmtDateTime(campaign.scheduledAt)}</strong>
             </span>
             <button onClick={sendImmediately} disabled={!!busy} className="btn-secondary">
               {busy === 'sendNow' ? 'Sending…' : 'Send immediately'}
@@ -605,6 +763,8 @@ export default function CampaignDetailPage() {
           </button>
         )}
       </div>
+
+      {batchPanel}
 
       {/* §22 sender settings */}
       <div className="mb-6">
@@ -656,7 +816,7 @@ export default function CampaignDetailPage() {
       </div>
 
       {/* §113 pre-send review */}
-      {preview && (
+      {preview && showPreSendReview(results, campaign.status) && (
         <div className="mb-6">
           <h2 className="mb-2 text-sm font-semibold">
             Review — nothing has been sent
@@ -669,14 +829,30 @@ export default function CampaignDetailPage() {
           />
         </div>
       )}
+      {/* Once emails have gone out the review is not shown (it said "nothing has been sent"); the email itself stays one click away. */}
+      {!showPreSendReview(results, campaign.status) && (
+        <details className="mb-6 rounded-lg border bg-card p-4" onToggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open && !preview) loadPreview(); }}>
+          <summary className="cursor-pointer text-sm font-semibold">Email preview</summary>
+          {preview?.preview ? (
+            <div className="mt-3">
+              <p className="mb-2 text-xs text-muted-foreground">Subject: <strong>{preview.preview.subject}</strong> · shown for the first recipient</p>
+              <div className="overflow-hidden rounded-lg border bg-white">
+                <EmailPreview html={preview.preview.html} mode="desktop" />
+              </div>
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-muted-foreground">Loading the email…</p>
+          )}
+        </details>
+      )}
 
       {(campaign.submittedAt || campaign.rejectionReason || campaign.approvedAt) && (
         <div className="mb-4 rounded-md border border-border-subtle bg-elevated/30 p-3 text-xs">
           <div className="mb-1 font-semibold uppercase tracking-wider text-muted-foreground">Approval</div>
           <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-            {campaign.submittedAt && <div><dt className="text-faint">Submitted</dt><dd>{new Date(campaign.submittedAt).toLocaleString('en-IN')}</dd></div>}
-            {campaign.approvedAt && <div><dt className="text-faint">Approved</dt><dd className="text-success">{new Date(campaign.approvedAt).toLocaleString('en-IN')}</dd></div>}
-            {campaign.rejectedAt && <div><dt className="text-faint">Rejected</dt><dd className="text-primary">{new Date(campaign.rejectedAt).toLocaleString('en-IN')}</dd></div>}
+            {campaign.submittedAt && <div><dt className="text-faint">Submitted</dt><dd>{fmtDateTime(campaign.submittedAt)}</dd></div>}
+            {campaign.approvedAt && <div><dt className="text-faint">Approved</dt><dd className="text-success">{fmtDateTime(campaign.approvedAt)}</dd></div>}
+            {campaign.rejectedAt && <div><dt className="text-faint">Rejected</dt><dd className="text-primary">{fmtDateTime(campaign.rejectedAt)}</dd></div>}
             {campaign.approvalRequestEmail && <div><dt className="text-faint">Request email</dt><dd>{campaign.approvalRequestEmail}</dd></div>}
             {campaign.approvalDecisionEmail && <div><dt className="text-faint">Decision email</dt><dd>{campaign.approvalDecisionEmail}</dd></div>}
             {campaign.rejectionReason && <div className="sm:col-span-2"><dt className="text-faint">Reason</dt><dd className="text-primary">{campaign.rejectionReason}</dd></div>}
@@ -779,107 +955,6 @@ export default function CampaignDetailPage() {
         </div>
       )}
 
-      {/* Batch progress */}
-      {liveBatch && (
-        <div className="rounded-lg border bg-card p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              Batch {liveBatch.label} — {liveBatch.status.replace(/_/g, ' ')}
-              {isLive && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] text-success">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
-                  Live
-                </span>
-              )}
-            </h2>
-            <div className="flex flex-wrap gap-2">
-              <ExplainButton
-                request={{ action: 'summarize_campaign', campaignId: params.id as string }}
-                label="AI summary"
-                className="rounded border border-primary/40 px-2 py-1 text-xs text-primary hover:bg-primary/10"
-                compact
-              />
-              <button onClick={drain} disabled={!!busy} className="rounded border px-2 py-1 text-xs hover:bg-elevated">
-                {busy === 'drain' ? 'Sending…' : 'Send now'}
-              </button>
-              <button onClick={() => batchControl('PAUSE')} disabled={!!busy} className="rounded border px-2 py-1 text-xs hover:bg-elevated">
-                Pause
-              </button>
-              <button onClick={() => batchControl('RESUME')} disabled={!!busy} className="rounded border px-2 py-1 text-xs hover:bg-elevated">
-                Resume
-              </button>
-              <button onClick={() => batchControl('CANCEL')} disabled={!!busy} className="rounded border px-2 py-1 text-xs hover:bg-elevated">
-                Cancel
-              </button>
-              <button onClick={() => batchControl('RETRY_FAILED')} disabled={!!busy} className="rounded border px-2 py-1 text-xs hover:bg-elevated">
-                Retry failed
-              </button>
-            </div>
-          </div>
-
-          <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Stat label="Total" value={liveBatch.total} drill={{ kind: 'emails-all', title: 'All emails of this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
-            <Stat label="Sent" value={liveBatch.sentCount} tone="good" drill={{ kind: 'emails-sent', title: 'Emails sent in this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
-            <Stat label="Failed" value={liveBatch.failedCount} tone={liveBatch.failedCount ? 'bad' : undefined} drill={{ kind: 'emails-failed', title: 'Emails that failed in this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
-            <Stat label="Skipped" value={liveBatch.skippedCount} drill={{ kind: 'emails-skipped', title: 'Emails skipped in this send', params: { campaignId: params.id, batchId: liveBatch.id } }} />
-          </div>
-
-          <div className="mb-3 h-2 overflow-hidden rounded bg-muted">
-            <div
-              className="h-full bg-primary transition-all"
-              style={{ width: `${liveBatch.total ? (liveBatch.sentCount / liveBatch.total) * 100 : 0}%` }}
-            />
-          </div>
-
-          {batch?.jobs?.length > 0 && (
-            <details>
-              <summary className="cursor-pointer text-xs text-muted-foreground">Job detail</summary>
-              <div className="mt-2 max-h-72 overflow-auto rounded border">
-                <table className="w-full text-xs">
-                  <thead className="sticky top-0 bg-muted">
-                    <tr>
-                      <th className="px-2 py-1 text-left">To</th>
-                      <th className="px-2 py-1 text-left">Status</th>
-                      <th className="px-2 py-1 text-left">Detail</th>
-                      <th className="px-2 py-1 text-left">PDF</th>
-                      <th className="px-2 py-1" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {batch.jobs.map((j: any) => (
-                      <tr key={j.id} className="border-t">
-                        <td className="px-2 py-1"><span className="flex items-center gap-2"><Avatar email={j.toEmail} size={20} />{j.toEmail}</span></td>
-                        <td className="px-2 py-1">{j.status}</td>
-                        <td className="px-2 py-1 text-muted-foreground">
-                          {j.errorMessage ?? j.skipReason ?? (j.gmailThreadId ? `thread ${j.gmailThreadId.slice(0, 10)}…` : '')}
-                        </td>
-                        <td className="px-2 py-1">
-                          {(j.attachments ?? []).map((a: any) => (
-                            <span key={a.id} className="mr-2 inline-flex items-center gap-1 whitespace-nowrap">
-                              <a href={`/api/attachments/${a.id}`} className="text-primary hover:underline" title={a.documentRef ?? ''}>
-                                📎 {a.filename}
-                              </a>
-                              {a.sha256 && (
-                                <button onClick={() => verifyAttachment(a.id)} className="text-[11px] text-muted-foreground hover:text-primary">
-                                  Verify
-                                </button>
-                              )}
-                            </span>
-                          ))}
-                        </td>
-                        <td className="relative px-2 py-1 text-right">
-                          <ExplainButton request={{ action: 'explain_send', emailJobId: j.id }} label="Why?" className="text-[11px] text-muted-foreground hover:text-primary" compact />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          )}
-        </div>
-      )}
-
       {previewDialog}
       </>)}
     </div>
@@ -891,14 +966,12 @@ export default function CampaignDetailPage() {
 const ANALYTICS_TABS = [
   { key: 'overview', label: 'Overview' },
   { key: 'sent',     label: 'Sent' },
-  { key: 'read',     label: 'Read' },
+  { key: 'read',     label: 'Opened' },
   { key: 'clicked',  label: 'Clicked' },
   { key: 'replied',  label: 'Replied' },
   { key: 'unopened', label: 'Not opened' },
   { key: 'failed',   label: 'Failed' },
 ] as const;
-
-type AnalyticsTabKey = typeof ANALYTICS_TABS[number]['key'];
 
 function statCount(data: any, tab: AnalyticsTabKey): number {
   if (!data?.stats) return 0;
@@ -947,7 +1020,7 @@ function MiniChart({ trend }: { trend: { day: string; sent: number; opens: numbe
   );
 }
 
-const fmtDate = (d: string | Date | null | undefined) => (d ? new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
+const fmtDate = fmtDateTime; // India time, one format everywhere (lib/format.ts)
 /** 95 s → "1 min", 5400 s → "1.5 h", 200000 s → "2.3 d" */
 function fmtDuration(s: number | null | undefined): string {
   if (s === null || s === undefined) return '—';
@@ -1149,8 +1222,9 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
 }) {
   const s = data?.stats;
   const ins = data?.insights;
-  const sent = s?.sent ?? 0;
-  const pct = (n: number) => sent > 0 ? `${Math.round((n / sent) * 100)}%` : '0%';
+  // Every percentage below is worded with the number it divides by (VIS-07, CAMP-23): lib/campaigns/resultRates.ts.
+  const m = s ? resultMeasures(s) : null;
+  const tabMeasure = m ? ({ sent: m.sent, read: m.opened, clicked: m.clicked, replied: m.replied, unopened: m.unopened, failed: m.failed } as Record<string, (typeof m)['sent']>) : {};
   const hours = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
   const bestHour = ins ? ins.opensByHour.indexOf(Math.max(...ins.opensByHour)) : -1;
   const sp = ins?.speed ?? { within1h: 0, within24h: 0, later: 0 };
@@ -1159,24 +1233,27 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
 
   return (
     <div className="mb-6" data-campaign-analytics>
+      <DefinitionChangedNote date="2026-12-14" className="mb-3">The strip below now shows counts, each with what its percentage divides by ("36% of 2,035 sent"). Before it showed percentages of sent only, so Sent read 100% and Failed was divided by sent. "Read" and "Unique opens" are now both called Opened.</DefinitionChangedNote>
       {/* Stat tabs */}
-      <div className="mb-5 flex flex-wrap gap-0 overflow-x-auto rounded-lg border bg-card">
+      <div className="mb-5 flex flex-wrap gap-0 overflow-x-auto rounded-lg border bg-card" role="group" aria-label="Results by outcome">
         {ANALYTICS_TABS.map((t) => {
           const count = s ? statCount({ stats: s }, t.key) : 0;
           const active = tab === t.key;
+          const tm = tabMeasure[t.key];
           return (
             <button
               key={t.key}
               onClick={() => onTabChange(t.key)}
               data-analytics-tab={t.key}
+              aria-pressed={active}
+              title={tm?.tooltip}
               className={`flex flex-col items-start border-r border-border px-5 py-3 text-left transition last:border-r-0 ${active ? 'bg-primary/5 text-primary' : 'hover:bg-elevated text-foreground'}`}
             >
               <span className={`text-lg font-bold tabular-nums leading-none ${active ? 'text-primary' : ''}`}>
-                {s ? (t.key === 'overview' ? `${s.audience}` : t.key === 'unopened' ? `${count}` : `${pct(count)}`) : '—'}
+                {s ? fmtNumber(count) : '—'}
               </span>
-              <span className="mt-0.5 text-xs text-muted-foreground">
-                {t.key !== 'overview' && t.key !== 'unopened' && s ? `(${count}) ` : ''}{t.label}
-              </span>
+              <span className="mt-0.5 text-xs text-muted-foreground">{t.label}</span>
+              <span className="text-[11px] text-faint">{s ? (t.key === 'overview' ? 'in the audience' : tm?.text ?? '') : ''}</span>
               {active && <span className="mt-1.5 block h-0.5 w-full rounded-full bg-primary" />}
             </button>
           );
@@ -1188,15 +1265,15 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
         <>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: 'Audience', value: s.audience, sub: 'Total recipients', drill: cd('emails-all', 'Everyone in this campaign') },
-              { label: 'Sent', value: s.sent, sub: `${pct(s.sent)} of audience`, drill: cd('emails-sent', 'Emails sent') },
-              { label: 'Failed', value: s.failed, sub: `${s.failureRate}% failure rate`, warn: s.failed > 0, drill: cd('emails-failed', 'Emails that failed') },
+              { label: 'Audience', value: s.audience, sub: 'Total recipients', tip: 'Everyone the campaign was set up to send to.', drill: cd('emails-all', 'Everyone in this campaign') },
+              { label: 'Sent', value: s.sent, sub: m!.sent.text, tip: m!.sent.tooltip, drill: cd('emails-sent', 'Emails sent') },
+              { label: 'Failed', value: s.failed, sub: m!.failed.text, tip: m!.failed.tooltip, warn: s.failed > 0, drill: cd('emails-failed', 'Emails that failed') },
               { label: 'Skipped', value: s.skipped, sub: 'Already sent / no email / condition', drill: cd('emails-skipped', 'Emails skipped') },
             ].map((k) => (
               <Drill key={k.label} spec={k.drill} block>
-              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card">
+              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card" title={k.tip}>
                 <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{k.label}</div>
-                <div className={`text-2xl font-bold tabular-nums ${k.warn ? 'text-destructive' : 'text-foreground'}`}>{k.value}</div>
+                <div className={`text-2xl font-bold tabular-nums ${k.warn ? 'text-destructive' : 'text-foreground'}`}>{typeof k.value === 'number' ? fmtNumber(k.value) : k.value}</div>
                 <div className="mt-0.5 text-xs text-faint">{k.sub}</div>
               </div>
             </Drill>
@@ -1204,15 +1281,15 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
           </div>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: 'Unique opens', value: s.opens, sub: `${s.openRate}% open rate`, good: s.opens > 0, drill: cd('unique-opens', 'People who opened') },
-              { label: 'Total opens', value: s.totalOpens, sub: `${s.avgOpensPerOpener || 0} per person who opened`, good: s.totalOpens > 0, drill: cd('opens', 'Every open') },
-              { label: 'Clicked', value: s.clicks, sub: `${s.clickRate}% click rate · ${s.totalClicks} clicks in all`, good: s.clicks > 0, drill: cd('unique-clicks', 'People who clicked') },
-              { label: 'Replied', value: s.replied, sub: `${s.replyRate}% reply rate`, good: s.replied > 0, drill: cd('conversations', 'Conversations that started from this campaign') },
+              { label: 'Opened', value: s.opens, sub: `${m!.opened.text} · people, counted once`, tip: m!.opened.tooltip, good: s.opens > 0, drill: cd('unique-opens', 'People who opened') },
+              { label: 'Opens in all', value: s.totalOpens, sub: `${s.avgOpensPerOpener || 0} per person who opened`, tip: 'Every open recorded, including repeat opens by the same person.', good: s.totalOpens > 0, drill: cd('opens', 'Every open') },
+              { label: 'Clicked', value: s.clicks, sub: `${m!.clicked.text} · ${fmtNumber(s.totalClicks)} clicks in all`, tip: m!.clicked.tooltip, good: s.clicks > 0, drill: cd('unique-clicks', 'People who clicked') },
+              { label: 'Replied', value: s.replied, sub: m!.replied.text, tip: m!.replied.tooltip, good: s.replied > 0, drill: cd('conversations', 'Conversations that started from this campaign') },
             ].map((k) => (
               <Drill key={k.label} spec={k.drill} block>
-              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card">
+              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card" title={k.tip}>
                 <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{k.label}</div>
-                <div className={`text-2xl font-bold tabular-nums ${k.good ? 'text-success' : 'text-foreground'}`}>{k.value}</div>
+                <div className={`text-2xl font-bold tabular-nums ${k.good ? 'text-success' : 'text-foreground'}`}>{typeof k.value === 'number' ? fmtNumber(k.value) : k.value}</div>
                 <div className="mt-0.5 text-xs text-faint">{k.sub}</div>
               </div>
             </Drill>
@@ -1220,15 +1297,15 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
           </div>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: 'Not opened', value: s.unopened, sub: 'Sent, no open recorded (images blocked also counts)', drill: cd('emails-sent', 'Sent, but no open recorded', { engagement: 'unopened' }) },
+              { label: 'Not opened', value: s.unopened, sub: `${m!.unopened.text} · no open recorded (images blocked also counts)`, tip: m!.unopened.tooltip, drill: cd('emails-sent', 'Sent, but no open recorded', { engagement: 'unopened' }) },
               { label: 'Opened more than once', value: s.repeatOpeners, sub: 'Re-read or forwarded: a sign of interest', good: s.repeatOpeners > 0, drill: cd('unique-opens', 'People who opened more than once', { min: '2' }) },
-              { label: 'Click-to-open', value: `${s.clickToOpenRate}%`, sub: 'Of those who opened, who clicked', drill: cd('unique-clicks', 'People who clicked') },
+              { label: 'Click-to-open', value: `${s.clickToOpenRate}%`, sub: `of ${fmtNumber(s.opens)} who opened, the share who clicked`, tip: `${fmtNumber(s.clicks)} clicked, divided by ${fmtNumber(s.opens)} who opened.`, drill: cd('unique-clicks', 'People who clicked') },
               { label: 'Median time to open', value: fmtDuration(s.medianSecondsToOpen), sub: 'From sending to the first open', drill: cd('unique-opens', 'People who opened') },
             ].map((k) => (
               <Drill key={k.label} spec={k.drill} block>
-              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card">
+              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card" title={k.tip}>
                 <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{k.label}</div>
-                <div className={`text-2xl font-bold tabular-nums ${k.good ? 'text-success' : 'text-foreground'}`}>{k.value}</div>
+                <div className={`text-2xl font-bold tabular-nums ${k.good ? 'text-success' : 'text-foreground'}`}>{typeof k.value === 'number' ? fmtNumber(k.value) : k.value}</div>
                 <div className="mt-0.5 text-xs text-faint">{k.sub}</div>
               </div>
             </Drill>
@@ -1237,14 +1314,14 @@ function CampaignAnalytics({ campaignId, data, loading, tab, page, view, onView,
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
               { label: 'Delivered', value: s.delivered, sub: 'Sent minus bounced', drill: cd('emails-sent', 'Emails sent') },
-              { label: 'Bounced', value: s.bounced, sub: `${s.bounceRate}% bounce rate · added to suppression`, warn: s.bounced > 0, drill: cd('suppressions', 'Bounced addresses', { view: 'bounced' }) },
+              { label: 'Bounced', value: s.bounced, sub: `${s.bounceRate}% of ${fmtNumber(s.sent)} sent · added to suppression`, tip: `${fmtNumber(s.bounced)} bounced, divided by ${fmtNumber(s.sent)} emails sent.`, warn: s.bounced > 0, drill: cd('suppressions', 'Bounced addresses', { view: 'bounced' }) },
               { label: 'Opened within 1 hour', value: sp.within1h, sub: `${sp.within24h} within a day · ${sp.later} later`, drill: cd('unique-opens', 'People who opened') },
               { label: 'Best hour to open', value: bestHour >= 0 && Math.max(...ins.opensByHour) > 0 ? hours[bestHour] : '—', sub: 'India time', drill: cd('unique-opens', 'People who opened') },
             ].map((k) => (
               <Drill key={k.label} spec={k.drill} block>
-              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card">
+              <div className="rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card" title={k.tip}>
                 <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{k.label}</div>
-                <div className={`text-2xl font-bold tabular-nums ${k.warn ? 'text-destructive' : 'text-foreground'}`}>{k.value}</div>
+                <div className={`text-2xl font-bold tabular-nums ${k.warn ? 'text-destructive' : 'text-foreground'}`}>{typeof k.value === 'number' ? fmtNumber(k.value) : k.value}</div>
                 <div className="mt-0.5 text-xs text-faint">{k.sub}</div>
               </div>
             </Drill>
@@ -1277,7 +1354,7 @@ function Stat({ label, value, tone, drill }: { label: string; value: number; ton
   const color = tone === 'good' ? 'text-success' : tone === 'bad' ? 'text-primary' : '';
   const tile = (
     <div className={`rounded border p-2 ${drill && value > 0 ? 'transition hover:border-foreground/30' : ''}`}>
-      <div className={`text-lg font-semibold ${color}`}>{value}</div>
+      <div className={`text-lg font-semibold tabular-nums ${color}`}>{fmtNumber(value)}</div>
       <div className="text-xs text-muted-foreground">{label}</div>
     </div>
   );
