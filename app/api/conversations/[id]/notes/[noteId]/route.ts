@@ -3,10 +3,13 @@ import { prisma } from '@/lib/db/client';
 import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { audit } from '@/lib/audit/log';
+import { requireCanWrite } from '@/lib/permissions/workspace';
 import { accessFor, atLeast } from '@/lib/conversations/access';
 
 export const DELETE = withErrorHandling(async (_req, { params }: { params: { id: string; noteId: string } }) => {
   const session = await requireSession();
+  // Read-only under "view as" (ADM-11): no deleting a note as the workspace owner.
+  requireCanWrite(session);
 
   const note = await prisma.internalNote.findUnique({
     where: { id: params.noteId },
