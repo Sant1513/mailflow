@@ -1,6 +1,8 @@
 import { promises as dns } from 'node:dns';
-import { EmailJobStatus } from '@prisma/client';
+import { EmailJobStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
+import { utcTimestamp } from '@/lib/db/utcTimestamp';
+import { createTtlCache } from '@/lib/cache/ttl';
 import { dailyLimit, usageLast24h, backoffUntil, DAILY_UNIQUE_RECIPIENT_LIMIT } from '@/lib/queue/drain';
 
 /**
@@ -27,8 +29,17 @@ async function txt(name: string): Promise<string[] | null> {
   }
 }
 
-/** SPF, DKIM (Google Workspace selector) and DMARC for a sending domain. */
-export async function domainAuthentication(domain: string): Promise<Check[]> {
+// DNS records change a few times a year, yet every view of the page waited for three lookups per domain
+// (up to 5 s each when a resolver is slow, audit VIS-21). A good answer is kept 10 minutes; if any lookup
+// could not be made the answer is not kept, so the next view tries again.
+const authCache = createTtlCache<Check[]>({ ttlMs: (checks) => (checks.some((c) => /Could not look up/.test(c.detail)) ? 0 : 10 * 60_000), max: 50 });
+
+/** SPF, DKIM (Google Workspace selector) and DMARC for a sending domain (cached for 10 minutes). */
+export function domainAuthentication(domain: string): Promise<Check[]> {
+  return authCache.get(domain.toLowerCase(), () => lookupDomainAuthentication(domain));
+}
+
+async function lookupDomainAuthentication(domain: string): Promise<Check[]> {
   const [root, dkim, dmarc] = await Promise.all([txt(domain), txt(`google._domainkey.${domain}`), txt(`_dmarc.${domain}`)]);
   const checks: Check[] = [];
 
@@ -60,6 +71,27 @@ function rateCheck(label: string, count: number, sent: number, warnAt: number, b
   return { status, label, rate, detail: sent === 0 ? 'Nothing sent in this period.' : `${count} of ${sent} (${pct}).${status !== 'ok' ? ` ${advice}` : ''}` };
 }
 
+/** How many different sent emails of these workspaces' campaigns were opened (or clicked) by a person since `since`. */
+async function distinctEmailsWith(type: 'OPEN' | 'CLICK', workspaceIds: string[], since: Date): Promise<number> {
+  const rows = await prisma.$queryRaw<{ n: bigint }[]>`
+    SELECT COUNT(DISTINCT e."emailJobId") AS n FROM "EmailTrackingEvent" e JOIN "Campaign" c ON c."id" = e."campaignId"
+    WHERE c."workspaceId" = ANY(${workspaceIds}::text[]) AND e."type" = ${type} AND e."automated" = false AND e."createdAt" >= ${utcTimestamp(since)}`;
+  return Number(rows[0]?.n ?? 0);
+}
+
+/** The newest bounce of each of the last `take` different bounced addresses (the org-wide copies would repeat an address per workspace). */
+async function recentBouncedAddresses(workspaceIds: string[], take: number) {
+  const rows = await prisma.$queryRaw<{ email: string; detail: string | null; createdAt: Date; campaignId: string | null }[]>(Prisma.sql`
+    SELECT * FROM (
+      SELECT DISTINCT ON (s."email") s."email", s."detail", s."createdAt", s."campaignId"
+      FROM "EmailSuppression" s WHERE s."workspaceId" = ANY(${workspaceIds}::text[]) AND s."reason" = 'BOUNCED'
+      ORDER BY s."email", s."createdAt" DESC
+    ) t ORDER BY t."createdAt" DESC, t."email" LIMIT ${take}`);
+  const ids = [...new Set(rows.map((r) => r.campaignId).filter((x): x is string => !!x))];
+  const names = ids.length ? await prisma.campaign.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+  return rows.map((r) => ({ email: r.email, detail: r.detail, createdAt: r.createdAt, campaign: names.find((c) => c.id === r.campaignId) ?? null }));
+}
+
 /** The report for a set of workspaces over the last `days` days. */
 export async function deliverabilityReport(workspaceIds: string[], days: number) {
   const since = new Date(Date.now() - days * 86_400_000);
@@ -69,19 +101,14 @@ export async function deliverabilityReport(workspaceIds: string[], days: number)
     prisma.emailJob.count({ where: { ...campaignScope, status: EmailJobStatus.SENT, sentAt: { gte: since } } }),
     // Bounce rate = bounces of these workspaces' own campaign emails ÷ those emails sent. Copies of a
     // teammate's bounce (org-wide suppression) and recruiter-send bounces aren't part of "sent" here.
-    prisma.emailSuppression.findMany({ where: { workspaceId: { in: workspaceIds }, reason: 'BOUNCED', campaignId: { not: null }, createdAt: { gte: since } }, distinct: ['email'], select: { email: true } }).then((r) => r.length),
+    // Counted in SQL: Prisma's `distinct` reads every bounced row into memory (41,020 rows per view, audit INS-24).
+    prisma.$queryRaw<{ n: bigint }[]>`SELECT COUNT(DISTINCT s."email") AS n FROM "EmailSuppression" s WHERE s."workspaceId" = ANY(${workspaceIds}::text[]) AND s."reason" = 'BOUNCED' AND s."campaignId" IS NOT NULL AND s."createdAt" >= ${utcTimestamp(since)}`.then((r) => Number(r[0]?.n ?? 0)),
     prisma.emailSuppression.count({ where: { workspaceId: { in: workspaceIds }, reason: 'UNSUBSCRIBED', createdAt: { gte: since } } }),
-    prisma.emailTrackingEvent.groupBy({ by: ['emailJobId'], where: { ...campaignScope, type: 'OPEN', automated: false, createdAt: { gte: since } } }).then((r) => r.length),
-    prisma.emailTrackingEvent.groupBy({ by: ['emailJobId'], where: { ...campaignScope, type: 'CLICK', automated: false, createdAt: { gte: since } } }).then((r) => r.length),
+    distinctEmailsWith('OPEN', workspaceIds, since),
+    distinctEmailsWith('CLICK', workspaceIds, since),
     prisma.emailTrackingEvent.count({ where: { ...campaignScope, automated: true, createdAt: { gte: since } } }),
     // Each bounced address once (the org-wide copies would repeat it per workspace).
-    prisma.emailSuppression.findMany({
-      where: { workspaceId: { in: workspaceIds }, reason: 'BOUNCED' },
-      orderBy: { createdAt: 'desc' },
-      distinct: ['email'],
-      take: 20,
-      select: { email: true, detail: true, createdAt: true, campaign: { select: { id: true, name: true } } },
-    }),
+    recentBouncedAddresses(workspaceIds, 20),
     prisma.emailProviderAccount.findMany({
       where: { workspaceId: { in: workspaceIds } },
       select: { id: true, emailAddress: true, displayName: true, status: true },
