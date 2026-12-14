@@ -224,7 +224,8 @@ Design, proofs and known limits: `docs/failover-sync-spec.md` (sections 6b to 6d
 - Normal day: the laptop serves, the server follows. Laptop off for 5 minutes: the server serves (`Settings → Server` and the top-bar pill show it). Laptop back: it checks its own tail, follows the server, and after the server has served at least 10 minutes and the laptop has been caught up for a minute MailFlow is handed back (people see "switching servers" for a few seconds).
 - Deploying while both are on: ship to the server first, restart the laptop last; the server will serve for the minutes the laptop restarts (about 5 to 10) and hands back.
 - Slack tells you about every take-over, hand-back, and any full copy that was needed (the old copy is kept in `backups\pre-reseed-*`).
-- To turn it off again: remove `PAIR_FAILOVER=1` from both `app.env` files, restart the server first then the laptop, and put `MAILFLOW_LAPTOP_URL` back in Vercel. If the server is serving at that moment, wait for the hand-back first.
+- `MAILFLOW_PASSIVE=1` stays in the Oracle `app.env`: it is ignored while `PAIR_FAILOVER=1`, and it keeps the server passive (never serving) if the take-over is switched off.
+- To turn it off again: remove `PAIR_FAILOVER=1` from both `app.env` files, restart the server first then the laptop, and put `MAILFLOW_LAPTOP_URL` back in Vercel (remove `MAILFLOW_UPSTREAMS`). If the server is serving at that moment, wait for the hand-back first.
 - Drill timings can be shortened with `PAIR_*_S` keys (see `failover-logic.mjs`): never do that on the live pair.
 
 ## Connection pill (why a page is slow)
