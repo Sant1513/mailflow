@@ -209,6 +209,23 @@ The copy takes about a minute for today's data (about 450,000 rows, 250 MB). Run
 
 **If the server is ever lost:** `node laptop-server\restore-backup.mjs <backup folder>` loads the newest pulled backup into any MailFlow database (checks every table's row count before it commits).
 
+## Two servers: change-only sync and automatic take-over
+
+Design, proofs and known limits: `docs/failover-sync-spec.md` (sections 6b to 6d).
+
+**Phase 1, the copy (live since 13 Dec).** `PAIR_ROLE=publisher` on the laptop, `PAIR_ROLE=subscriber` on the Oracle server. The laptop opens one outbound SSH tunnel and the server follows every change by PostgreSQL logical replication (only changes travel, never whole tables).
+
+**Phase 2, the take-over (built 14 Dec, switched off until `PAIR_FAILOVER=1`).** When it is on, both servers run the same code and decide by themselves who serves, so MailFlow keeps working when the laptop is off, asleep or offline:
+
+- `app.env` on BOTH servers: `PAIR_FAILOVER=1` and `PAIR_PEER_URL=<the other server's public address>` (laptop: the Oracle Funnel address; server: the laptop's). Keep `PAIR_ROLE` as it is. Secrets must be identical on both (NEXTAUTH_SECRET, ENCRYPTION_KEY, CRON_SECRET, Google and SMTP credentials) or sign-ins and Gmail break after a take-over.
+- Vercel production: `MAILFLOW_UPSTREAMS=laptop=<laptop public address>,server=<server public address>` (replaces `MAILFLOW_LAPTOP_URL` while set), then redeploy.
+- Roll out: ship the code to the Oracle server first (the `ServerEpoch` migration is applied when it starts), then the laptop, then Vercel, then switch `PAIR_FAILOVER=1` on, server first.
+- Normal day: the laptop serves, the server follows. Laptop off for 5 minutes: the server serves (`Settings → Server` and the top-bar pill show it). Laptop back: it checks its own tail, follows the server, and after the server has served at least 10 minutes and the laptop has been caught up for a minute MailFlow is handed back (people see "switching servers" for a few seconds).
+- Deploying while both are on: ship to the server first, restart the laptop last; the server will serve for the minutes the laptop restarts (about 5 to 10) and hands back.
+- Slack tells you about every take-over, hand-back, and any full copy that was needed (the old copy is kept in `backups\pre-reseed-*`).
+- To turn it off again: remove `PAIR_FAILOVER=1` from both `app.env` files, restart the server first then the laptop, and put `MAILFLOW_LAPTOP_URL` back in Vercel. If the server is serving at that moment, wait for the hand-back first.
+- Drill timings can be shortened with `PAIR_*_S` keys (see `failover-logic.mjs`): never do that on the live pair.
+
 ## What keeps it running
 
 - **`install.mjs`** adds `MailFlow server.vbs` to the Windows Startup folder. The server starts with no window whenever you sign in, and starts again a minute after it ever stops. Only one copy ever runs (`server.lock`).

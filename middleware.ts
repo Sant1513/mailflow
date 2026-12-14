@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { offlineFallback } from '@/lib/system/offlineFallback';
+import { chooseUpstream, interpretPing, isSwitching, parseUpstreams, upstreamsHeader, type Probe, type Upstream } from '@/lib/system/frontDoor';
 
 /**
  * Front door for the server switch (lib/system/serverState.ts). MailFlow runs on the cloud
@@ -27,6 +28,99 @@ let cached: { at: number; state: EdgeState } | null = null;
 function pinnedLaptop(): string | null {
   const url = process.env.MAILFLOW_LAPTOP_URL?.trim();
   return url && /^https?:\/\//.test(url) ? url : null;
+}
+
+/**
+ * MAILFLOW_UPSTREAMS="laptop=https://…,server=https://…" is the two-server mode (automatic take-over, see
+ * docs/failover-sync-spec.md "Phase 2"): each server's /api/ping says whether it is the one running MailFlow, and
+ * everything is forwarded to that one. Probed in parallel, remembered 15 s per edge instance; a /api/ping that carries
+ * ?watchdog= forces a fresh look (at most once per 5 s). Takes the place of MAILFLOW_LAPTOP_URL when set.
+ */
+const PROBE_TTL_MS = 15_000;
+let probeCache: { at: number; key: string; probes: Probe[] } | null = null;
+let probing: Promise<Probe[]> | null = null;
+
+function upstreamList(): Upstream[] {
+  return parseUpstreams(process.env.MAILFLOW_UPSTREAMS);
+}
+
+async function probeOne(u: Upstream): Promise<Probe> {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const res = await fetch(`${u.url}/api/ping`, { cache: 'no-store', signal: AbortSignal.timeout(3500), headers: { 'accept-encoding': 'identity' } });
+      // 502/504 come from the tunnel, not the server: nobody answered. One more try, a clean answer needs none.
+      if ((res.status === 502 || res.status === 504) && attempt < 2) continue;
+      const body = await res.json().catch(() => null);
+      return { ...u, ...interpretPing(res.status, body) };
+    } catch {
+      /* try again once, then call it down */
+    }
+  }
+  return { ...u, state: 'down', epoch: 0 };
+}
+
+async function probeUpstreams(list: Upstream[], force: boolean): Promise<Probe[]> {
+  const key = list.map((u) => `${u.label}=${u.url}`).join(',');
+  const age = probeCache && probeCache.key === key ? Date.now() - probeCache.at : Infinity;
+  if (probeCache && age < (force ? 5_000 : PROBE_TTL_MS)) return probeCache.probes;
+  if (probing) return probing;
+  probing = Promise.all(list.map(probeOne))
+    .then((probes) => {
+      probeCache = { at: Date.now(), key, probes };
+      return probes;
+    })
+    .finally(() => {
+      probing = null;
+    });
+  return probing;
+}
+
+function withHeaders(res: Response, extra: Record<string, string>): Response {
+  try {
+    for (const [k, v] of Object.entries(extra)) res.headers.set(k, v);
+    return res;
+  } catch {
+    const headers = new Headers(res.headers);
+    for (const [k, v] of Object.entries(extra)) headers.set(k, v);
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  }
+}
+
+async function twoServerDoor(req: NextRequest, list: Upstream[]): Promise<Response> {
+  const { pathname } = req.nextUrl;
+  const isPing = pathname === '/api/ping' && (req.method === 'GET' || req.method === 'HEAD');
+  const probes = await probeUpstreams(list, isPing && req.nextUrl.searchParams.has('watchdog'));
+  // The servers read this to see what Vercel sees of each of them (the picture they decide a take-over from).
+  const seen: Record<string, string> = isPing ? { 'x-mailflow-upstreams': upstreamsHeader(probes) } : {};
+  const chosen = chooseUpstream(probes);
+
+  if (!chosen) {
+    if (isPing) return withHeaders(NextResponse.json({ ok: false, paused: true }, { status: 503, headers: { 'cache-control': 'no-store' } }), { ...seen, 'x-mailflow-paused': '1' });
+    if (isSwitching(probes)) {
+      return unavailable(req, 'MailFlow is switching servers', ['MailFlow is moving to the other server. This takes a minute or two, and nothing is lost: your work and sign-in carry over.', 'This page reloads by itself.']);
+    }
+    const fallback = await offlineFallback(req);
+    if (fallback) return fallback;
+    return unavailable(req, 'MailFlow is paused for now', [
+      'No MailFlow server is answering right now. Nothing is lost: everything is kept, and emails that were waiting will go out as soon as a server is back.',
+      'If the main server stays off, the backup server takes over by itself after about 5 minutes. This page reloads by itself.',
+    ]);
+  }
+
+  // The laptop and the server each run their own schedule; Vercel's and GitHub's triggers would run every job twice.
+  if (pathname.startsWith('/api/cron/')) return NextResponse.json({ skipped: 'MailFlow runs on its own server, which has its own schedule.' });
+  // Writes are forwarded once: retrying them could repeat an action.
+  if (req.method !== 'GET' && req.method !== 'HEAD') return NextResponse.rewrite(new URL(pathname + req.nextUrl.search, chosen.url));
+  const res = await forwardRead(req, chosen.url);
+  if (res) return isPing ? withHeaders(res, seen) : res;
+  probeCache = null; // the chosen server stopped answering: look again at the next request
+  if (isPing) return withHeaders(NextResponse.json({ ok: false, paused: true }, { status: 503, headers: { 'cache-control': 'no-store' } }), { ...seen, 'x-mailflow-paused': '1' });
+  const fallback = await offlineFallback(req);
+  if (fallback) return fallback;
+  return unavailable(req, 'MailFlow is paused for now', [
+    'The MailFlow server is not reachable right now. Nothing is lost: everything is kept, and emails that were waiting will go out as soon as it is back.',
+    'If it stays off, the backup server takes over by itself after about 5 minutes. This page reloads by itself.',
+  ]);
 }
 
 async function serverState(req: NextRequest): Promise<EdgeState> {
@@ -97,6 +191,11 @@ async function forwardRead(req: NextRequest, upstream: string): Promise<Response
         if (attempt < ATTEMPTS) continue;
         return null;
       }
+      // A server that is on standby (its supervisor answers instead of the app) is not serving MailFlow: no retry.
+      if (res.headers.get('x-mailflow-standby')) {
+        res.body?.cancel().catch(() => {});
+        return null;
+      }
       const out = new Headers(res.headers);
       out.delete('content-encoding');
       out.delete('content-length');
@@ -123,6 +222,10 @@ export async function middleware(req: NextRequest) {
   // "switching servers" page, which would also block its own health check during a handover.
   if (process.env.MAILFLOW_SERVER === 'laptop') return NextResponse.next();
   if (pathname === STATE_PATH) return NextResponse.next();
+
+  // Two servers configured: forward to whichever one says it is running MailFlow.
+  const servers = upstreamList();
+  if (servers.length) return twoServerDoor(req, servers);
 
   const state = await serverState(req);
 

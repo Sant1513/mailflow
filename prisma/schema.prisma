@@ -1535,6 +1535,24 @@ model SystemState {
   updatedAt         DateTime  @updatedAt
 }
 
+/// Who ran MailFlow, in order: one row each time the laptop or the Oracle server takes MailFlow over (and each
+/// hand-back). The highest epoch is the server that may run the app and the jobs. It is copied to the other server
+/// with the rest of the data, so a server coming back after an outage learns what happened while it was away
+/// (laptop-server/failover.mjs). Written only by the servers' supervisors, never by the app.
+model ServerEpoch {
+  id        String   @id @default(cuid())
+  epoch     Int
+  /// "laptop" | "server"
+  node      String
+  /// "failover" (the server took over) | "failback" (the laptop took over again) | "handover" (the server announces
+  /// the hand-back, its last write before it stops serving)
+  kind      String
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([epoch])
+}
+
 /// Inbox sharing (Settings → Inbox sharing). A user lets teammates see the conversations in
 /// their MailFlow inbox, and optionally reply to them from the user's own mailbox, in the same
 /// thread. granteeId null means everyone in the organization. Read by

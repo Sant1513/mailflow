@@ -11,6 +11,9 @@
  *   PAIR_REVERSE_PORT (55433)            on the server: loopback port that leads to the laptop's database
  *   PAIR_FORWARD_PORT (55434)            on the laptop: loopback port that leads to the server's database
  *   PAIR_PEER_DB_PORT (5433)             the server's database port
+ *   PAIR_FAILOVER=1                      automatic take-over (failover.mjs): either server may be the active one; needs
+ *                                        PAIR_PEER_URL, the other server's public address (https://...)
+ *   PAIR_NODE=laptop | server            which one this is (default: the publisher is the laptop, the subscriber the server)
  *
  * Neither database ever listens on anything but 127.0.0.1: the laptop opens ONE outbound SSH
  * tunnel with a key that can only forward those two loopback ports (no shell).
@@ -27,11 +30,22 @@ export function pairConfig(env) {
   if (role !== 'publisher' && role !== 'subscriber') return null;
   const password = String(env.PAIR_REPL_PASSWORD || '').trim();
   if (!password) return { role, error: 'PAIR_REPL_PASSWORD is not set in app.env' };
+  const failover = String(env.PAIR_FAILOVER || '') === '1';
+  const peerUrl = String(env.PAIR_PEER_URL || '').trim().replace(/\/+$/, '');
+  if (failover && !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$))/.test(peerUrl)) return { role, error: 'PAIR_FAILOVER=1 needs PAIR_PEER_URL (the other server\'s https address) in app.env' };
+  const node = String(env.PAIR_NODE || '').trim() || (role === 'publisher' ? 'laptop' : 'server');
+  const reversePort = Number(env.PAIR_REVERSE_PORT) || 55433;
+  const forwardPort = Number(env.PAIR_FORWARD_PORT) || 55434;
   return {
     role,
+    failover,
+    peerUrl,
+    node,
+    // The port this server reaches the OTHER server's database on: the laptop through its forward tunnel end, the server through the reverse one.
+    leaderPort: node === 'laptop' ? forwardPort : reversePort,
     password,
-    reversePort: Number(env.PAIR_REVERSE_PORT) || 55433,
-    forwardPort: Number(env.PAIR_FORWARD_PORT) || 55434,
+    reversePort,
+    forwardPort,
     peerDbPort: Number(env.PAIR_PEER_DB_PORT) || 5433,
     tunnelTarget: String(env.PAIR_TUNNEL_TARGET || '').trim(),
     tunnelKey: String(env.PAIR_TUNNEL_KEY || '').trim(),
@@ -63,6 +77,14 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
     await c.connect();
     return c;
   };
+  /** A connection to the OTHER server's database through the tunnel (replication login: reads, slots, nothing else). */
+  const openLeader = async () => {
+    const c = new pg.Client({ host: '127.0.0.1', port: cfg.leaderPort, database: dbName, user: R.REPL_ROLE, password: cfg.password, connectionTimeoutMillis: 6000 });
+    c.on('error', () => {});
+    await c.connect();
+    return c;
+  };
+  const autoSeed = !cfg.failover; // with automatic take-over the engine decides how a server (re)joins, never a bare seed
   const alerted = new Map();
   const alertOnce = (kind, text) => {
     log(`Warning: ${text}`);
@@ -70,7 +92,7 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
     alerted.set(kind, Date.now());
     slackDm?.(`:warning: ${text}`).catch(() => {});
   };
-  const state = { role: cfg.role, lastTickAt: 0, followerConnected: null, behindBytes: null, retainedBytes: null, silentSeconds: null, seeded: null, tablesReady: null, tablesTotal: null, note: '' };
+  const state = { role: cfg.role, following: null, seedProblem: false, slotName: null, lastTickAt: 0, followerConnected: null, behindBytes: null, retainedBytes: null, silentSeconds: null, seeded: null, tablesReady: null, tablesTotal: null, note: '' };
   let tunnel = null;
 
   // ---------- the tunnel (laptop side) ----------
@@ -141,12 +163,24 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
   }
 
   let downSince = 0;
+  const staleSlots = new Map();
   async function publisherTick() {
     const c = await open();
     try {
       await R.ensureReplicaIdentity(c); // a table a migration added without a primary key needs one before its updates and deletes can be sent
       await R.ensurePublication(c); // a table added by a migration joins the sync
-      const slot = await R.slotStatus(c);
+      // The follower's slot is mailflow_sub (the first seed) or mailflow_return (made at a take-over); at most one is in use.
+      const slots = [];
+      for (const name of [R.SUBSCRIPTION, R.RETURN_SLOT]) slots.push({ name, ...(await R.slotStatus(c, name)) });
+      const slot = slots.find((x) => x.exists && x.active) ?? slots.find((x) => x.exists) ?? { exists: false };
+      state.slotName = slot.exists ? slot.name : null;
+      for (const x of slots) {
+        // A slot nobody uses while another one is in use is a leftover of an earlier hand-over: it would hold log files for ever.
+        if (x.exists && !x.active && slot.active && x !== slot) {
+          if (!staleSlots.has(x.name)) staleSlots.set(x.name, Date.now());
+          else if (Date.now() - staleSlots.get(x.name) > 2 * 60_000) { await R.dropSlot(c, x.name); staleSlots.delete(x.name); log(`Sync: removed the unused slot ${x.name}.`); }
+        } else staleSlots.delete(x.name);
+      }
       state.lastTickAt = Date.now();
       state.followerConnected = Boolean(slot.exists && slot.active);
       state.behindBytes = slot.exists ? slot.behindBytes : null;
@@ -169,7 +203,7 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
 
   // ---------- subscriber side (the standby) ----------
   async function leaderReachable() {
-    const c = new pg.Client({ host: '127.0.0.1', port: cfg.reversePort, database: dbName, user: R.REPL_ROLE, password: cfg.password, connectionTimeoutMillis: 5000 });
+    const c = new pg.Client({ host: '127.0.0.1', port: cfg.leaderPort, database: dbName, user: R.REPL_ROLE, password: cfg.password, connectionTimeoutMillis: 5000 });
     c.on('error', () => {});
     try {
       await c.connect();
@@ -188,7 +222,7 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
    * leader's role bypasses row-level security, so its counts are the real ones.
    */
   async function checkSeed(c) {
-    const leader = new pg.Client({ host: '127.0.0.1', port: cfg.reversePort, database: dbName, user: R.REPL_ROLE, password: cfg.password, connectionTimeoutMillis: 8000 });
+    const leader = new pg.Client({ host: '127.0.0.1', port: cfg.leaderPort, database: dbName, user: R.REPL_ROLE, password: cfg.password, connectionTimeoutMillis: 8000 });
     leader.on('error', () => {});
     await leader.connect();
     try {
@@ -221,7 +255,13 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
       if (identity.length) log(`Sync: replica identity set (${identity.join(', ')}).`);
       const st = await R.subscriptionStatus(c);
       state.lastTickAt = Date.now();
+      state.following = st.exists;
       if (!st.exists) {
+        if (!autoSeed) {
+          state.followerConnected = null;
+          state.seeded = null;
+          return; // the failover engine (re)joins this server to the active one
+        }
         if (!(await leaderReachable())) {
           if (state.note !== 'waiting-tunnel') log(`Sync: waiting for the tunnel from the other server (port ${cfg.reversePort}).`);
           state.note = 'waiting-tunnel';
@@ -231,7 +271,7 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
         state.note = 'seeding';
         const emptied = await R.emptyReplicatedTables(c);
         log(`Sync: seeding from the other server (${emptied} tables emptied first; this copies everything once and takes several minutes).`);
-        await R.createSubscription(c, { conninfo: R.connInfo({ port: cfg.reversePort, dbname: dbName, password: cfg.password, appName: 'mailflow_follower' }), copyData: true });
+        await R.createSubscription(c, { conninfo: R.connInfo({ port: cfg.leaderPort, dbname: dbName, password: cfg.password, appName: 'mailflow_follower' }), copyData: true });
         return;
       }
       Object.assign(state, { followerConnected: st.running, silentSeconds: st.silentSeconds, seeded: st.seeded, tablesReady: st.tablesReady, tablesTotal: st.tablesTotal });
@@ -243,8 +283,13 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
         state.seedChecked = true; // once per start; a seed that was cut short or copied nothing shows up here
         const r = await checkSeed(c).catch((err) => ({ error: String(err?.message ?? err).slice(0, 160) }));
         if (r.error) { state.seedChecked = false; log(`Sync: seed check could not run (${r.error}).`); }
-        else if (r.problems.length) alertOnce('seed-check', `The copy on this server looks incomplete (${r.problems.slice(0, 5).join('; ')}${r.problems.length > 5 ? `; and ${r.problems.length - 5} more` : ''}). Nothing is lost on the other server; this server must be seeded again.`);
-        else log(`Sync: seed checked: ${r.rows} rows in ${r.tables} tables, as many as the other server has.`);
+        else if (r.problems.length) {
+          state.seedProblem = true; // the failover engine never lets an incomplete copy take over
+          alertOnce('seed-check', `The copy on this server looks incomplete (${r.problems.slice(0, 5).join('; ')}${r.problems.length > 5 ? `; and ${r.problems.length - 5} more` : ''}). Nothing is lost on the other server; this server must be seeded again.`);
+        } else {
+          state.seedProblem = false;
+          log(`Sync: seed checked: ${r.rows} rows in ${r.tables} tables, as many as the other server has.`);
+        }
       }
       if (!st.enabled) {
         alertOnce('sub-disabled', 'The sync from the other server is switched off on this server.');
@@ -274,8 +319,20 @@ export function createPair({ cfg, log, localUrl, dbName, pgPort, slackDm }) {
     }
   }
 
+  /** After a new subscription (a re-join or a re-seed) the copy is checked again once it has caught up. */
+  function resetSeedCheck() {
+    state.seedChecked = false;
+    state.seedProblem = false;
+    state.seeded = null;
+    state.following = null;
+    seeding = false;
+  }
+
   return {
     state,
+    open,
+    openLeader,
+    resetSeedCheck,
     startTunnel,
     stop() { tunnel?.stop(); },
     publisherPrepare,

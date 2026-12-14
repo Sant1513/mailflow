@@ -47,6 +47,8 @@ import { writeBackup } from './backup.mjs';
 import { copyDatabase } from './copy-db.mjs';
 import { NOW, stateUpdate } from './switch-sql.mjs';
 import { createPair, pairConfig, pairPostgresFlags } from './pair.mjs';
+import { createFailover } from './failover.mjs';
+import { failoverConfig } from './failover-logic.mjs';
 import { killTree, listenerPids, npmCliPath, pgBinDir, pgCtlName, tailscalePath } from './platform.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -151,6 +153,9 @@ const PAIR = PAIR_CFG && !PAIR_CFG.error
   ? createPair({ cfg: PAIR_CFG, log, localUrl: LOCAL_URL, dbName: db.database, pgPort: PG_PORT, slackDm })
   : null;
 if (PAIR_CFG?.error) log(`Pairing not started: ${PAIR_CFG.error}.`);
+// Automatic take-over between the two servers (failover.mjs; PAIR_FAILOVER=1 in app.env on both). Created at start-up below.
+const FAILOVER_ON = Boolean(PAIR && PAIR_CFG.failover);
+let FAILOVER = null;
 
 // ---------- helpers ----------
 const node = process.execPath;
@@ -484,7 +489,7 @@ async function stuckCloudSends() {
   return res.rows[0]?.n ?? 0;
 }
 async function tickCloudWatchdog() {
-  if (role !== 'standby' || !APP_ENV.CRON_SECRET || Date.now() - lastCloudWatch < 115_000) return;
+  if (FAILOVER_ON || role !== 'standby' || !APP_ENV.CRON_SECRET || Date.now() - lastCloudWatch < 115_000) return; // (no cloud in the two-server mode)
   lastCloudWatch = Date.now();
   try {
     if ((await stuckCloudSends()) === 0) return;
@@ -499,6 +504,7 @@ async function tickCloudWatchdog() {
 function tickJobs() {
   tickCloudWatchdog();
   if (role !== 'active' || handingOver) return; // only the active server runs jobs
+  if (FAILOVER && !FAILOVER.leaseValid()) return; // ... and with automatic take-over only while it holds the lease
   const state = readState();
   const now = Date.now();
   for (const job of JOBS) {
@@ -713,12 +719,14 @@ function startStandbyServer() {
   standbyServer = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/api/ping') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true, standby: true }));
+      // With automatic take-over this says who this server is, what it is doing (standby / claiming / switching) and its epoch.
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      return res.end(JSON.stringify(FAILOVER ? FAILOVER.pingInfo() : { ok: true, standby: true }));
     }
     const m = url.pathname.match(/^\/api\/archive\/(.+)$/);
     if (!m) {
-      res.writeHead(404);
+      // Not serving MailFlow: the front door reads this header and treats the server as not answering.
+      res.writeHead(503, { 'x-mailflow-standby': '1', 'cache-control': 'no-store' });
       return res.end();
     }
     const rel = m[1].split('/').map(decodeURIComponent).join('/');
@@ -843,13 +851,15 @@ async function becomeActive() {
   await stopScanRunner(); // and runs the mailbox jobs itself
   await stopStandbyServer();
   startApp();
-  if (await waitForApp()) tickJobs();
+  const up = await waitForApp();
+  if (up) tickJobs();
+  return up;
 }
 
 async function becomeStandby() {
   if (role === 'standby') return;
   role = 'standby';
-  log('Role: STANDBY — MailFlow runs on the cloud; this laptop keeps a copy.');
+  log(FAILOVER_ON ? 'Role: STANDBY — this server keeps a copy and does not serve MailFlow.' : 'Role: STANDBY — MailFlow runs on the cloud; this laptop keeps a copy.');
   await stopApp();
   startStandbyServer();
 }
@@ -1114,6 +1124,7 @@ async function shutdown(signal) {
   // The recruiter sender finishes the message it is on and exits by itself.
   try { runner?.stdin.write('stop\n'); } catch {}
   try { scanRunner?.stdin.write('stop\n'); } catch {}
+  try { FAILOVER?.stop(); } catch {}
   try { PAIR?.stop(); } catch {}
   await sleep(1500);
   try { await stopDatabase(); } catch (e) { log('Database stop:', String(e)); }
@@ -1197,7 +1208,41 @@ if (!fs.existsSync(path.join(APP_DIR, '.next', 'BUILD_ID')) || builtCommit !== c
   if (!runStep('Building the app', [NEXT_BIN, 'build'])) fail('build');
   fs.writeFileSync(BUILT_FILE, commit);
 }
-if (APP_ENV.MAILFLOW_PASSIVE === '1') {
+if (FAILOVER_ON) {
+  // Automatic take-over: both servers start as standby (the tiny server answers the front door's checks) and the engine
+  // decides when this one serves. MAILFLOW_PASSIVE has no meaning here: standby is how every start begins.
+  log('Automatic take-over is ON (PAIR_FAILOVER=1): starting as standby; the failover engine decides when this server serves.');
+  if (PAIR_CFG.role === 'publisher') PAIR.startTunnel(); // the laptop opens the one outbound tunnel
+  await PAIR.publisherPrepare().catch((err) => log('Sync publisher not ready:', String(err?.message ?? err).slice(0, 300))); // the role the other server logs in with, and the publication
+  await becomeStandby();
+  FAILOVER = createFailover({
+    me: PAIR_CFG.node,
+    cfg: failoverConfig(APP_ENV),
+    pair: PAIR,
+    pairCfg: PAIR_CFG,
+    log,
+    slackDm,
+    dataDir: DATA,
+    publicUrl: PUBLIC_URL,
+    peerUrl: PAIR_CFG.peerUrl,
+    dbName: db.database,
+    hooks: {
+      // The app learns which server it is and the take-over number from its environment (/api/ping answers with them).
+      activate: async (epoch) => {
+        APP_ENV.MAILFLOW_NODE = PAIR_CFG.node;
+        APP_ENV.MAILFLOW_EPOCH = String(epoch);
+        await standaloneHeartbeat().catch((err) => log('Standalone heartbeat failed:', String(err?.message ?? err)));
+        const wasActive = role === 'active';
+        if (wasActive) await becomeStandby(); // restart the app so it starts with the new epoch
+        return (await becomeActive()) !== false;
+      },
+      deactivate: () => becomeStandby(),
+      backup: (label) => backupTo(label),
+    },
+  });
+  FAILOVER.start();
+  setInterval(() => { if (role === 'active') standaloneHeartbeat().catch(() => {}); }, 30_000);
+} else if (APP_ENV.MAILFLOW_PASSIVE === '1') {
   // Used while a new server is being filled (docs: README.md, "Moving to a Linux server"): the
   // database, its tables and the build are ready, but the app, the jobs, the sender and the
   // heartbeat are NOT running, so nothing can send or write while the data is copied in.
@@ -1217,13 +1262,15 @@ if (APP_ENV.MAILFLOW_PASSIVE === '1') {
   }
   await new Promise(() => {}); // stay up (the database keeps running)
 }
-if (PAIR?.state.role === 'publisher') {
+if (!FAILOVER_ON && PAIR?.state.role === 'publisher') {
   // The active server publishes its changes; the tunnel is opened from here, outbound only.
   PAIR.startTunnel();
   await PAIR.publisherPrepare().catch((err) => log('Sync publisher not ready:', String(err?.message ?? err).slice(0, 300)));
   setInterval(() => PAIR.publisherTick().catch((err) => log('Sync check failed:', String(err?.message ?? err).slice(0, 300))), 30_000);
 }
-if (control) {
+if (FAILOVER_ON) {
+  log('No server switch in this mode: the failover engine decides who serves.');
+} else if (control) {
   log(`Server switch: following the cloud database${LAPTOP_PUBLIC_URL ? `; public address ${LAPTOP_PUBLIC_URL}` : ' (LAPTOP_PUBLIC_URL not set in app.env!)'}.`);
   await controlTick();
   setInterval(controlTick, 15_000);
