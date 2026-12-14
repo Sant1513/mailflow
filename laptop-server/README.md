@@ -63,7 +63,7 @@ Without `mailflow-data\supabase.env` there is no switch, and the laptop is alway
 2. Applies new migrations (`prisma migrate deploy`).
 3. Runs `npm install` when `package-lock.json` changed since the last start, so a version that adds a library also builds here.
 4. Rebuilds the app when the git commit differs from the last build, so the laptop never runs an older MailFlow than the cloud.
-5. Follows the switch (above). While active, it runs the app, restarts it if it stops unexpectedly, and runs these jobs:
+5. Follows the switch (above). While active, it runs the app, restarts it if it stops unexpectedly, and runs these jobs (the list and the rules for when a job is due are in `schedule.mjs`):
 
 | Job | When (laptop, UTC) |
 | --- | --- |
@@ -74,6 +74,8 @@ Without `mailflow-data\supabase.env` there is no switch, and the laptop is alway
 | `scheduled-send`, `scheduled-replies` | 00:00 |
 | `weekly-report` | Mondays 03:30 (09:00 IST) |
 | `sla-check` | 08:00 |
+| `deliverability-digest` (bounces and unsubscribes per mailbox; sent when a mailbox is over the bounce line, and as a summary on Mondays) | every 30 minutes from 03:00 to 08:35 (08:30-14:05 IST). The route does its work once per IST day and tries again on the next call when nothing could be sent. |
+| `exceptions-report` (what is stuck, stale, unread or not arriving; only when there is something to say) | every 30 minutes from 03:15 to 08:50 (08:45-14:20 IST), same rule |
 | `signing-reminders` | 09:00 |
 | `housekeeping` | 20:30 (2 AM IST) |
 | `daily-digest`, the 8 PM IST daily report | 14:35 (20:05 IST). The route skips weekends and a day already sent. |

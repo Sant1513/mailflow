@@ -51,6 +51,7 @@ import { createFailover } from './failover.mjs';
 import { failoverConfig } from './failover-logic.mjs';
 import { killTree, listenerPids, npmCliPath, pgBinDir, pgCtlName, tailscalePath } from './platform.mjs';
 import { startNetstats } from './netstats.mjs';
+import { JOBS, isDue } from './schedule.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(HERE, '..');
@@ -413,48 +414,14 @@ async function waitForApp() {
 }
 
 // ---------- background jobs ----------
-// Same jobs as vercel.json + .github/workflows; times are UTC.
-const JOBS = [
-  { name: 'send-queue', path: '/api/cron/send-queue?reason=laptop', everyMin: 1 },
-  { name: 'recruiter-send', path: '/api/cron/recruiter-send?reason=laptop', everyMin: 1 },
-  { name: 'gmail-sync', path: '/api/cron/gmail-sync', everyMin: 15 },
-  { name: 'bounce-scan', path: '/api/cron/bounce-scan', everyMin: 15 },
-  { name: 'reply-scan', path: '/api/cron/reply-scan', everyMin: 10 },
-  { name: 'follow-ups', path: '/api/cron/follow-ups', everyMin: 15 },
-  { name: 'sheets-sync', path: '/api/cron/sheets-sync', everyMin: 15 },
-  { name: 'scheduled-send', path: '/api/cron/scheduled-send', dailyAt: [0, 0] },
-  { name: 'scheduled-replies', path: '/api/cron/scheduled-replies', dailyAt: [0, 0] },
-  // The 8 PM IST daily report (Mon–Fri; the route skips weekends and anything already sent).
-  { name: 'daily-digest', path: '/api/cron/daily-digest', dailyAt: [14, 35] },
-  { name: 'sla-check', path: '/api/cron/sla-check', dailyAt: [8, 0] },
-  { name: 'signing-reminders', path: '/api/cron/signing-reminders', dailyAt: [9, 0] },
-  { name: 'weekly-report', path: '/api/cron/weekly-report', dailyAt: [3, 30], weekday: 1 },
-  // Old notifications / audit entries / sessions out, free-plan size warning (2 AM IST).
-  { name: 'housekeeping', path: '/api/cron/housekeeping', dailyAt: [20, 30] },
-];
-// A daily job missed while the laptop was off still runs when it is back, unless it is
-// more than this late (a digest arriving in the evening helps nobody).
-const DAILY_CATCH_UP_MS = 12 * 3600_000;
+// What runs and when (the job list and the rules for when a job is due) lives in schedule.mjs, which tests/system/jobSchedule.test.ts covers.
+// Times are UTC. A daily job missed while the laptop was off still runs when it is back, unless it is more than 12 hours late.
 
 function readState() {
   try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { return { lastRun: {} }; }
 }
 function writeState(state) {
   try { fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2)); } catch {}
-}
-
-/** The most recent time this daily/weekly job was due, at or before `now`. */
-function lastDue(job, now) {
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), job.dailyAt[0], job.dailyAt[1]));
-  while (d > now || (job.weekday !== undefined && d.getUTCDay() !== job.weekday)) d.setUTCDate(d.getUTCDate() - 1);
-  return d;
-}
-
-function isDue(job, last, now) {
-  if (job.everyMin) return !last || now - last >= job.everyMin * 60_000 - 5_000;
-  const due = lastDue(job, new Date(now));
-  if (last && last >= due.getTime()) return false;
-  return now - due.getTime() <= DAILY_CATCH_UP_MS;
 }
 
 const running = new Set();
