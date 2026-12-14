@@ -50,6 +50,7 @@ import { createPair, pairConfig, pairPostgresFlags } from './pair.mjs';
 import { createFailover } from './failover.mjs';
 import { failoverConfig } from './failover-logic.mjs';
 import { killTree, listenerPids, npmCliPath, pgBinDir, pgCtlName, tailscalePath } from './platform.mjs';
+import { startNetstats } from './netstats.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(HERE, '..');
@@ -145,6 +146,12 @@ if (!CLOUD_URL) APP_ENV.MAILFLOW_STANDALONE = '1';
 const FILES_DIR = path.join(DATA, 'files');
 fs.mkdirSync(FILES_DIR, { recursive: true });
 APP_ENV.ARCHIVE_DIR = FILES_DIR;
+
+// What this machine is doing (Wi-Fi signal and speed, CPU, free memory), sampled every ~45 s into one small file that
+// /api/server-info reads for the connection pill in the top bar (netstats.mjs). The app works without it.
+const NETSTATS_FILE = path.join(DATA, 'netstats.json');
+APP_ENV.MAILFLOW_NETSTATS_FILE = NETSTATS_FILE;
+startNetstats({ file: NETSTATS_FILE, log });
 
 // Pairing with the other server (docs/failover-sync-spec.md): change-only sync through one outbound
 // SSH tunnel. Off unless PAIR_ROLE is set in app.env; the databases still listen on 127.0.0.1 only.

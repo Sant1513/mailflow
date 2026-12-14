@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { offlineFallback } from '@/lib/system/offlineFallback';
-import { chooseUpstream, interpretPing, isSwitching, parseUpstreams, upstreamsHeader, type Probe, type Upstream } from '@/lib/system/frontDoor';
+import { chooseUpstream, interpretPing, isSwitching, parseUpstreams, upstreamTiming, upstreamsHeader, type Probe, type Upstream } from '@/lib/system/frontDoor';
 
 /**
  * Front door for the server switch (lib/system/serverState.ts). MailFlow runs on the cloud
@@ -111,7 +111,7 @@ async function twoServerDoor(req: NextRequest, list: Upstream[]): Promise<Respon
   if (pathname.startsWith('/api/cron/')) return NextResponse.json({ skipped: 'MailFlow runs on its own server, which has its own schedule.' });
   // Writes are forwarded once: retrying them could repeat an action.
   if (req.method !== 'GET' && req.method !== 'HEAD') return NextResponse.rewrite(new URL(pathname + req.nextUrl.search, chosen.url));
-  const res = await forwardRead(req, chosen.url);
+  const res = await forwardRead(req, chosen.url, chosen.label);
   if (res) return isPing ? withHeaders(res, seen) : res;
   probeCache = null; // the chosen server stopped answering: look again at the next request
   if (isPing) return withHeaders(NextResponse.json({ ok: false, paused: true }, { status: 503, headers: { 'cache-control': 'no-store' } }), { ...seen, 'x-mailflow-paused': '1' });
@@ -160,8 +160,14 @@ function unavailable(req: NextRequest, title: string, lines: string[]) {
     : new NextResponse(title, { status: 503, headers: { 'retry-after': '30', 'cache-control': 'no-store' } });
 }
 
-/** Forwards a read to the laptop, retrying when the connection fails. Null if every try failed. */
-async function forwardRead(req: NextRequest, upstream: string): Promise<Response | null> {
+/**
+ * Forwards a read to the laptop, retrying when the connection fails. Null if every try failed. The reply carries
+ * `Server-Timing: <label>;dur=<ms>, tries;desc="<n>"` (the wait for the server's first byte over all tries, and how many
+ * it took; lib/system/frontDoor.ts upstreamTiming), which the top bar's connection pill uses to tell a slow link between
+ * the cloud and the laptop from a slow connection of the person's own. `label` names the server (the two-server door
+ * passes the label it was configured with).
+ */
+async function forwardRead(req: NextRequest, upstream: string, label: string = 'laptop'): Promise<Response | null> {
   const publicOrigin = req.nextUrl.origin;
   const headers = new Headers(req.headers);
   headers.delete('host');
@@ -200,6 +206,7 @@ async function forwardRead(req: NextRequest, upstream: string): Promise<Response
       out.delete('content-encoding');
       out.delete('content-length');
       out.delete('transfer-encoding');
+      out.append('server-timing', upstreamTiming(label, Date.now() - started, attempt)); // headers are in: all tries so far
       // Redirects must be absolute here, and must point at the public address, not the laptop.
       const location = out.get('location');
       if (location) {

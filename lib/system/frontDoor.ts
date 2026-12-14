@@ -71,3 +71,15 @@ export function parseUpstreamsHeader(value: string | null | undefined): Record<s
 export function isSwitching(probes: Probe[]): boolean {
   return !chooseUpstream(probes) && probes.some((p) => p.state === 'switching');
 }
+
+/**
+ * The Server-Timing header the front door puts on every read it forwards, so the browser can tell how long the cloud
+ * waited for the server: `laptop;dur=412, tries;desc="1"`. `dur` runs from the first try until the server's first byte
+ * (failed tries and the pauses between them included), `tries` is how many it took. The entry is named after the server
+ * that answered (the label in MAILFLOW_UPSTREAMS, "laptop" when pinned to the laptop). The page's connection pill reads
+ * it (components/nav/requestSamples.ts); it costs no extra request.
+ */
+export function upstreamTiming(label: string, ms: number, tries: number): string {
+  const name = /^[a-z][a-z0-9_-]{0,15}$/.test(label) ? label : 'laptop';
+  return `${name};dur=${Math.max(0, Math.round(ms))}, tries;desc="${Math.max(1, Math.floor(tries))}"`;
+}

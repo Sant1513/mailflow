@@ -1,45 +1,25 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { Server } from 'lucide-react';
 import type { ServerIdentity } from '@/lib/system/serverIdentity';
+import { ConnectionPill } from '@/components/nav/ConnectionPill';
+import { useServerStatus } from '@/components/nav/useServerStatus';
 
 /**
  * A small pill in the top bar that says which server is answering (Laptop / Oracle server / Cloud), so it is
- * clear where MailFlow is running, especially after it moves. It asks again every minute and when the tab
- * comes back, so a tab left open shows the new server after a move. Nothing is shown until the first answer.
+ * clear where MailFlow is running, especially after it moves, and next to it the connection pill (signal bars and
+ * the typical response time) that says why pages are slow when they are. One poll serves both: it asks again every
+ * minute and when the tab comes back, so a tab left open shows the new server after a move. Nothing is shown until the
+ * first answer.
  */
 export function ServerBadge() {
-  const [info, setInfo] = useState<ServerIdentity | null>(null);
-  const [offline, setOffline] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    const load = async () => {
-      try {
-        const res = await fetch('/api/server-info', { cache: 'no-store' });
-        if (!res.ok) throw new Error(String(res.status));
-        const data = (await res.json()) as ServerIdentity;
-        if (live) {
-          setInfo(data);
-          setOffline(false);
-        }
-      } catch {
-        if (live) setOffline(true);
-      }
-    };
-    void load();
-    const timer = setInterval(load, 60_000);
-    const onVisible = () => document.visibilityState === 'visible' && void load();
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      live = false;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, []);
-
-  return <ServerBadgeView info={info} offline={offline} />;
+  const { info, offline, samples, health } = useServerStatus();
+  return (
+    <>
+      <ServerBadgeView info={info} offline={offline} />
+      <ConnectionPill info={info} offline={offline} samples={samples} health={health} />
+    </>
+  );
 }
 
 /** The pill itself (nothing until the first answer arrives). Exported for tests. */

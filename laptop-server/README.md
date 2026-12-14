@@ -55,6 +55,7 @@ Without `mailflow-data\supabase.env` there is no switch, and the laptop is alway
 | Pre-pull backups | `mailflow-data\backups\pre-pull-*`. The laptop's own data is backed up before anything is copied into it. The last 5 are kept. |
 | Archived files | `mailflow-data\files` |
 | Build markers | `mailflow-data\built-commit.txt`, `deps-hash.txt` |
+| Connection readings | `mailflow-data\netstats.json`: Wi-Fi signal and link speed (numbers only), CPU and free memory, rewritten about every 45 s by `netstats.mjs`; read by `/api/server-info` for the connection pill. Safe to delete; the app works without it. |
 
 ## What `start.mjs` does
 
@@ -225,6 +226,23 @@ Design, proofs and known limits: `docs/failover-sync-spec.md` (sections 6b to 6d
 - Slack tells you about every take-over, hand-back, and any full copy that was needed (the old copy is kept in `backups\pre-reseed-*`).
 - To turn it off again: remove `PAIR_FAILOVER=1` from both `app.env` files, restart the server first then the laptop, and put `MAILFLOW_LAPTOP_URL` back in Vercel. If the server is serving at that moment, wait for the hand-back first.
 - Drill timings can be shortened with `PAIR_*_S` keys (see `failover-logic.mjs`): never do that on the live pair.
+
+## Connection pill (why a page is slow)
+
+The top bar shows a small pill next to the server badge: signal bars and the typical response time (the median time to first byte of the page's last ~30 requests), green under 0.8 s, amber under 2 s, red above. Pressing it lists where the time goes and says in one line which of three places is slow:
+
+| Reading | How it is measured | Where it comes from |
+| --- | --- | --- |
+| Round trip | median time from sending a request to its first byte | the browser's Performance API (no extra request) |
+| Your connection | round trip minus the cloud's wait for the server | `Server-Timing: laptop;dur=…, tries;desc="…"` added by `middleware.ts` (`forwardRead`) to every read it forwards, over all tries |
+| Cloud to laptop | the `/api/server-info` request's wait for the server minus the route's own handling time (`health.handledMs`) | the pill pairs the two from the poll the server badge already makes every minute |
+| Laptop work | what is left of the cloud's wait after the link time | derived |
+| Laptop database | a timed `select 1` (1.5 s limit, cached 5 s) | `/api/server-info` |
+| App lag | event-loop delay of the app process (p99 over the last minute, idle baseline subtracted) | `perf_hooks.monitorEventLoopDelay` |
+| Wi-Fi signal, link speed | `netsh wlan show interfaces`, numbers only (never the network name or addresses) | `netstats.mjs` in this supervisor, Windows only; left out on a cable, on Linux, or when Windows refuses (Windows 11 24H2+ may ask for Location permission before it answers) |
+| CPU, free memory | `os.cpus()` average since the previous reading, `os.freemem()` | `netstats.mjs` |
+
+Wi-Fi, CPU, database and app lag show for the laptop only; on the Oracle server only the latency parts show. The pill sends no request of its own, and the cloud (Vercel) itself reports nothing but the name. Thresholds are the `LIMITS` and severity constants at the top of `lib/system/connectionVerdict.ts`.
 
 ## What keeps it running
 
