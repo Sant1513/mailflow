@@ -6,6 +6,7 @@ import { audit } from '@/lib/audit/log';
 import { allowedMailboxIds, loadBlast, requireBlastAdmin, requireBlastReader } from '@/lib/recruiterSend/access';
 import { orgOfSend } from '@/lib/orgs/units';
 import { blastsOpenTotals } from '@/lib/recruiterSend/openStats';
+import { recruiterRepliedWhere } from '@/lib/metrics/recruiter';
 import { applyAudience, FOLLOW_UP_SEGMENTS, followUpSubject, LEGACY_AUDIENCES, NOT_REPLIED_SEGMENTS, parseSegments } from '@/lib/recruiterSend/followUp';
 
 /**
@@ -42,7 +43,7 @@ export const GET = withErrorHandling(async () => {
   const [counts, replied, openTotals, children, parents] = ids.length
     ? await Promise.all([
         prisma.recruiterBlastRecipient.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, status: 'SENT' }, _count: { _all: true } }),
-        prisma.recruiterBlastRecipient.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, repliedAt: { not: null } }, _count: { _all: true } }),
+        prisma.recruiterBlastRecipient.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, ...recruiterRepliedWhere }, _count: { _all: true } }),
         // "Opened" is counted by lib/recruiterSend/opens.ts: bounced and scanner hits are not opens.
         blastsOpenTotals(ids.map((id) => ({ id, mode: modeOf.get(id) ?? 'INDIVIDUAL' }))),
         prisma.recruiterBlast.groupBy({ by: ['parentBlastId'], where: { parentBlastId: { in: ids } }, _count: { _all: true } }),

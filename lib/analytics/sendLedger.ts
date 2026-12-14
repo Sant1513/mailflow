@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { OPEN_TOO_FAST_MS } from '@/lib/email/botDetect';
+import { recruiterRepliedSql } from '@/lib/metrics/recruiter';
 import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/stats';
 
 /**
@@ -410,7 +411,7 @@ export async function ledgerReport(f: LedgerFilter, opts: { withOpens?: boolean 
   const campaignIds = sends.filter((s) => s.source !== 'RECRUITER').map((s) => s.ref_id as string);
   const [recruiterReplies, campaignReplies] = await Promise.all([
     recruiterIds.length
-      ? prisma.$queryRaw<any[]>`SELECT "blastId" id, COUNT(*) n FROM "RecruiterBlastRecipient" WHERE "blastId" = ANY(${recruiterIds}::text[]) AND "repliedAt" IS NOT NULL GROUP BY 1`
+      ? prisma.$queryRaw<any[]>`SELECT r."blastId" id, COUNT(*) n FROM "RecruiterBlastRecipient" r WHERE r."blastId" = ANY(${recruiterIds}::text[]) AND ${recruiterRepliedSql()} GROUP BY 1`
       : Promise.resolve([]),
     campaignIds.length
       ? prisma.$queryRaw<any[]>`SELECT j."campaignId" id, COUNT(DISTINCT cv."id") n FROM "EmailJob" j
