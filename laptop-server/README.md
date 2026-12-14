@@ -272,6 +272,24 @@ git checkout --detach master
 
 Then create the file `mailflow-data\restart.request`. The server stops cleanly, app and database included. The Startup script starts it again within a minute, and on start it installs changed packages and rebuilds for the new commit by itself.
 
+**To ship an app-only change without stopping the server (hot deploy):** a restart rebuilds the app with the site down (5 to 6.5 minutes). `hot-deploy.mjs` builds the new version next to the running one, at low priority, while the site keeps serving, then swaps only the app process: the supervisor, the database, the failover lease and the other server are not touched, and the site is unreachable only for the seconds the app needs to start (the Vercel door retries meanwhile).
+
+```bash
+cd C:\Users\abhis\mailflow-live
+node laptop-server/hot-deploy.mjs plan  <commit>   # what would be refused; changes nothing
+node laptop-server/hot-deploy.mjs build <commit>   # builds in ..\mailflow-hot-build (site not affected)
+node laptop-server/hot-deploy.mjs swap  <commit>   # checks out the commit, swaps the build, restarts the app (seconds)
+node laptop-server/hot-deploy.mjs all   <commit>   # build, then swap
+node laptop-server/hot-deploy.mjs cleanup          # remove the old build (..\mailflow-next-prev) and the build folder
+```
+
+- It refuses (use `restart.request`) when the commit touches `prisma/`, `package.json`, `package-lock.json`, `scripts/patch-next-og.mjs` or any supervisor file in `laptop-server/` (except this script and this README), because a restart of the supervisor is what applies those; `--force` overrides. It also refuses unless this server is the active one.
+- It builds with the supervisor's own environment (`app.env`, the database URL), so the build is the one a restart would make; the new `.next` replaces the old one by rename, and `built-commit.txt` is set to the commit, so the next supervisor start does not rebuild again.
+- If the new app does not answer within 90 seconds the old build is put back and the old commit checked out again (the log says so: `logs\hot-deploy.log`, build output in `logs\hot-build.log`).
+- The Oracle server is a standby, so it is updated the usual way (`deploy-server2.sh` / `restart.request`); nothing about the site depends on it during a hot deploy.
+- The script works on the live checkout it sits in; `MAILFLOW_APP_DIR=<live checkout>` points it at that checkout when it is run from somewhere else (the very first run).
+- Anything that changes the schema, the packages or the supervisor still goes by `restart.request`, last on the laptop (see "Two servers").
+
 `neon-export.mjs` and `neon-import.mjs` are one-time tools from the move off the old Neon database. They are kept for reference and are not used day to day.
 
 ## If something goes wrong
