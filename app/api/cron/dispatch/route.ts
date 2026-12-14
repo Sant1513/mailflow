@@ -5,7 +5,7 @@ import { cronAuthorised } from '@/lib/cron/auth';
 import { handOverToSendWorker, runSendWorker } from '@/lib/queue/sendWorker';
 import { kickRecruiterWorker, takeOverSilentLaptopSends } from '@/lib/recruiterSend/worker';
 import { dueReportDay } from '@/lib/digest/dailyActivity';
-import { dispatchDailyReport } from '@/lib/digest/dispatch';
+import { dispatchDailyReportRecorded as dispatchDailyReport } from '@/lib/scheduled/instrument';
 import { controlDb } from '@/lib/system/serverState';
 import { bounceScanStale, runBounceScan } from '@/lib/email/bounceScan';
 import { replyScanStale, runReplyScan } from '@/lib/gmail/replyScan';

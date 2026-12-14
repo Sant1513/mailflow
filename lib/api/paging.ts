@@ -23,3 +23,14 @@ export function parsePaging(params: URLSearchParams, defaults: { pageSize?: numb
 export function pageInfo(total: number, p: Paging) {
   return { total, page: p.page, pageSize: p.pageSize, pages: Math.max(1, Math.ceil(total / p.pageSize)) };
 }
+
+/**
+ * A whole-number query parameter that cannot break the query: `?pageSize=abc`, `?page=-3` or `?page=1.5` fall back to
+ * the default or are clamped, instead of reaching the database as NaN or a fraction and failing with a 500 (audit ADM-34).
+ */
+export function intParam(raw: string | null | undefined, fallback: number, min = 1, max = Number.MAX_SAFE_INTEGER): number {
+  if (raw === null || raw === undefined || raw.trim() === '') return fallback;
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}

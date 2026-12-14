@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { fmtDateTime } from '@/lib/format';
 
 interface Status {
   connected: boolean;
@@ -61,7 +62,7 @@ export function ProfilePhotosOptIn() {
       </div>
       <div className="mt-2 text-xs text-faint">
         {status.enabled
-          ? `On for your mailbox · ${status.mine.toLocaleString()} photos from it${status.lastReadAt ? ` · last read ${new Date(status.lastReadAt).toLocaleString()}` : ' · reading for the first time…'} · refreshed weekly.`
+          ? `On for your mailbox · ${status.mine.toLocaleString()} photos from it${status.lastReadAt ? ` · last read ${fmtDateTime(status.lastReadAt)}` : ' · reading for the first time…'} · refreshed weekly.`
           : 'Google asks you to allow read-only access to "Other contacts" (people you have emailed). Sending and syncing are not affected.'}
         {` ${status.total.toLocaleString()} photos across ${status.mailboxesOn} mailbox${status.mailboxesOn === 1 ? '' : 'es'} in your organization.`}
       </div>

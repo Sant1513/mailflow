@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { LoadGate } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { formatTimeToSign } from '@/lib/signing/analytics';
 
 interface AnalyticsData {
   totals: {
@@ -11,10 +12,17 @@ interface AnalyticsData {
     signed: number;
     expired: number;
     voided: number;
+    /** Sent minus voided: what the sign rate divides by. */
+    eligible: number;
   };
   signRate: number;
-  avgTimeToSignHours: number;
+  medianTimeToSignMs: number | null;
+  avgTimeToSignMs: number | null;
+  timeToSignSample: number;
   trend: { day: string; sent: number; signed: number }[];
+  trendFrom: string | null;
+  trendTo: string | null;
+  definitionChangedOn: string;
   recentActivity: {
     id: string;
     title: string;
@@ -129,9 +137,6 @@ export default function SigningAnalyticsPage() {
       .catch((e: Error) => setError(e.message));
   }, []);
 
-  const avgDays =
-    data !== null ? Math.round((data.avgTimeToSignHours / 24) * 10) / 10 : null;
-
   return (
     <LoadGate loading={!data && !error}>
     <div className="space-y-8 p-4 sm:p-6">
@@ -147,20 +152,25 @@ export default function SigningAnalyticsPage() {
         <>
           {/* KPI row */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-            <KpiTile label="Total Sent" value={String(data.totals.sent)} drill={{ kind: 'signing', title: 'Documents sent for signing', params: { view: 'all' } }} />
-            <KpiTile label="Viewed" value={String(data.totals.viewed)} drill={{ kind: 'signing', title: 'Documents opened but not signed yet', params: { view: 'viewed' } }} />
+            <KpiTile label="Total Sent" value={String(data.totals.sent)} sub={data.totals.voided > 0 ? `${data.totals.voided} of them voided` : undefined} drill={{ kind: 'signing', title: 'Documents sent for signing', params: { view: 'all' } }} />
+            <KpiTile label="Viewed" value={String(data.totals.viewed)} sub={`opened by the signer, of ${data.totals.sent} sent`} drill={{ kind: 'signing', title: 'Documents the signer opened', params: { view: 'viewed' } }} />
             <KpiTile label="Signed" value={String(data.totals.signed)} drill={{ kind: 'signing', title: 'Signed documents', params: { view: 'signed' } }} />
-            <KpiTile label="Sign Rate" value={`${data.signRate}%`} sub="of sent" drill={{ kind: 'signing', title: 'Signed documents', params: { view: 'signed' } }} />
+            <KpiTile label="Sign Rate" value={`${data.signRate}%`} sub={`${data.totals.signed} of ${data.totals.eligible} sent, voided left out`} drill={{ kind: 'signing', title: 'Signed documents', params: { view: 'signed' } }} />
             <KpiTile
-              label="Avg Time to Sign"
-              value={avgDays !== null ? `${avgDays} days` : '—'}
+              label="Median Time to Sign"
+              value={formatTimeToSign(data.medianTimeToSignMs)}
+              sub={data.timeToSignSample > 0 ? `average ${formatTimeToSign(data.avgTimeToSignMs)}, from ${data.timeToSignSample} signed` : 'nothing signed yet'}
               drill={{ kind: 'signing', title: 'Signed documents', params: { view: 'signed' } }}
             />
           </div>
+          <p className="-mt-4 text-xs text-muted-foreground" data-definition-note>
+            Definitions changed {data.definitionChangedOn}: Viewed counts documents the signer opened (it showed 0 before), the sign rate leaves voided documents out, and time to sign is a median in the unit that fits (it read &quot;0 days&quot; before).
+          </p>
 
           {/* Trend chart */}
           <div className="bg-card border border-border rounded-lg p-6">
-            <h2 className="text-lg font-semibold text-foreground mb-4">30-Day Trend</h2>
+            <h2 className="text-lg font-semibold text-foreground">30-Day Trend</h2>
+            {data.trendFrom && data.trendTo && <p className="mb-4 text-xs text-muted-foreground">India days, {data.trendFrom} to {data.trendTo} (today included)</p>}
             <TrendChart trend={data.trend} />
           </div>
 

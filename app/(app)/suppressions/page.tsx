@@ -1,5 +1,6 @@
 'use client';
 
+import { SUPPRESSION_CSV_ROWS } from '@/lib/export/csvCore';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DateInput } from '@/components/ui/DateInput';
 import Link from 'next/link';
@@ -233,7 +234,7 @@ function SuppressionsView() {
         actions={
           <>
             <a href={csvHref} className="btn-secondary inline-flex items-center gap-1.5" download>
-              <Download className="h-4 w-4" /> Download CSV
+              <Download className="h-4 w-4" /> Download CSV{total > SUPPRESSION_CSV_ROWS ? ` (first ${SUPPRESSION_CSV_ROWS.toLocaleString('en-IN')} of ${total.toLocaleString('en-IN')})` : ''}
             </a>
             <button className="btn-primary inline-flex items-center gap-1.5" onClick={() => setShowAdd((v) => !v)}>
               <Plus className="h-4 w-4" /> Add email

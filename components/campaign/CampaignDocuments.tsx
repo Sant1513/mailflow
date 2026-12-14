@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { LOCK_MODE_LABELS, type LockMode } from '@/lib/documents/types';
+import { fmtDateTime } from '@/lib/format';
 
 interface AttachedDocument {
   id: string;
@@ -121,7 +122,7 @@ export function CampaignDocuments({
                     <div className="text-xs text-muted-foreground">
                       {d.fields.length} field(s) · {d.pageCount} page(s) · {LOCK_MODE_LABELS[d.lockMode].label.split(' — ')[0]} · saved as “{d.fileNamePattern}”
                     </div>
-                    <div className="text-[11px] text-faint">Attached version from {new Date(d.snapshotAt).toLocaleString('en-IN')}</div>
+                    <div className="text-[11px] text-faint">Attached version from {fmtDateTime(d.snapshotAt)}</div>
                   </div>
                   <div className="flex shrink-0 flex-wrap gap-1.5">
                     <button onClick={() => onPreview(d.id, d.name)} className="rounded border px-2 py-1 text-xs hover:bg-elevated">

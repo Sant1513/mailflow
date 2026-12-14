@@ -4,15 +4,21 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { LoadGate } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
+import { fmtDate, fmtTime } from '@/lib/format';
+import { ResponsiveTable } from '@/components/ui/ResponsiveTable';
 
 type Status = 'ok' | 'warn' | 'bad';
 interface Check { status: Status; label: string; detail: string; rate?: number }
 interface Report {
   scope: 'organisation' | 'workspace';
   days: number;
+  /** Gmail messages sent in the period, and the people or addresses they reached. */
+  messages: number;
   sent: number;
   rates: { bounce: Check; unsubscribe: Check };
-  engagement: { opened: number; clicked: number; automatedHitsFiltered: number };
+  channels: { channel: 'campaign' | 'quick-send' | 'recruiter'; label: string; unit: 'emails' | 'recruiters'; messages: number; sent: number; delivered: number; bounced: number; unsubscribed: number; bounce: Check; unsubscribe: Check }[];
+  engagement: { opened: number; clicked: number; delivered: number; automatedHitsFiltered: number };
   mailboxes: { id: string; emailAddress: string; displayName: string | null; status: string; sentLast24h: number; uniqueRecipientsLast24h: number; dailyLimit: number; uniqueLimit: number; pausedUntil: string | null }[];
   authentication: { domain: string; checks: Check[] }[];
   recentBounces: { email: string; detail: string | null; createdAt: string; campaign: { id: string; name: string } | null }[];
@@ -87,30 +93,63 @@ export default function DeliverabilityPage() {
         <div className="space-y-6">
           <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-lg border bg-card p-4">
-              <div className="text-xs text-muted-foreground">Emails sent</div>
-              <div className="mt-1 text-2xl font-semibold">{report.sent > 0 ? <Drill spec={dd('emails-sent', 'Campaign emails sent')}>{report.sent.toLocaleString()}</Drill> : report.sent.toLocaleString()}</div>
+              <div className="text-xs text-muted-foreground">Emails sent (all channels)</div>
+              <div className="mt-1 text-2xl font-semibold">{report.messages.toLocaleString()}</div>
+              <p className="mt-1 text-xs text-muted-foreground">Gmail messages, reaching {report.sent.toLocaleString()} {report.channels.some((c) => c.unit === 'recruiters') ? 'people and addresses' : 'addresses'}. Split by channel below.</p>
             </div>
             {[report.rates.bounce, report.rates.unsubscribe].map((c) => (
-              <Drill key={c.label} spec={c === report.rates.bounce ? dd('suppressions', 'Bounced addresses', { view: 'bounced' }) : dd('suppressions', 'Unsubscribed addresses', { view: 'unsubscribed' })} block>
-              <div className="h-full rounded-lg border bg-card p-4 transition hover:border-foreground/30 hover:shadow-card">
+              <div key={c.label} className="h-full rounded-lg border bg-card p-4">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  {c.label} <StatusBadge status={c.status} />
+                  {c.label} (all channels) <StatusBadge status={c.status} />
                 </div>
                 <div className="mt-1 text-2xl font-semibold">{((c.rate ?? 0) * 100).toFixed((c.rate ?? 0) < 0.01 ? 2 : 1)}%</div>
                 <p className="mt-1 text-xs text-muted-foreground">{c.detail}</p>
               </div>
-              </Drill>
             ))}
             <div className="rounded-lg border bg-card p-4">
               <div className="text-xs text-muted-foreground">Opened · clicked (people only)</div>
               <div className="mt-1 text-2xl font-semibold">
-                {report.engagement.opened > 0 ? <Drill spec={dd('emails-all', 'Emails a person opened', { engagement: 'opened' })}>{pct(report.engagement.opened, report.sent)}</Drill> : pct(report.engagement.opened, report.sent)} · {report.engagement.clicked > 0 ? <Drill spec={dd('emails-all', 'Emails a person clicked', { engagement: 'clicked' })}>{pct(report.engagement.clicked, report.sent)}</Drill> : pct(report.engagement.clicked, report.sent)}
+                {report.engagement.opened > 0 ? <Drill spec={dd('emails-sent', 'Emails a person opened', { outcome: 'opened' })}>{pct(report.engagement.opened, report.engagement.delivered)}</Drill> : pct(report.engagement.opened, report.engagement.delivered)} · {report.engagement.clicked > 0 ? <Drill spec={dd('emails-sent', 'Emails a person clicked', { outcome: 'clicked' })}>{pct(report.engagement.clicked, report.engagement.delivered)}</Drill> : pct(report.engagement.clicked, report.engagement.delivered)}
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
-                {report.engagement.automatedHitsFiltered.toLocaleString()} automated opens/clicks (link scanners, previews) left out.
+                Of delivered campaign and Quick Send emails (a Bcc group cannot say who opened). {report.engagement.automatedHitsFiltered.toLocaleString()} automated opens/clicks (link scanners, previews) left out.
               </p>
             </div>
           </section>
+
+          <section className="rounded-lg border bg-card p-4">
+            <h2 className="mb-1 text-sm font-semibold">By channel</h2>
+            <p className="mb-3 text-xs text-muted-foreground">Each channel is judged on the mail it sent in this period: bounce rate = bounced ÷ sent, unsubscribe rate = unsubscribed ÷ delivered (sent minus bounced). A bounce or unsubscribe is counted against the channel that sent the email.</p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs text-muted-foreground">
+                  <tr><th className="py-1 pr-3">Channel</th><th className="px-3 py-1 text-right">Sent</th><th className="px-3 py-1 text-right">Bounced</th><th className="px-3 py-1 text-right">Bounce rate</th><th className="px-3 py-1 text-right">Unsubscribed</th><th className="py-1 pl-3 text-right">Unsubscribe rate</th></tr>
+                </thead>
+                <tbody>
+                  {report.channels.map((c) => {
+                    const recruiter = c.channel === 'recruiter';
+                    const kind = recruiter ? 'recruiter-emails-sent' : 'emails-sent';
+                    const ch = c.channel === 'quick-send' ? 'QUICK_SEND' : 'CAMPAIGN';
+                    const spec = (title: string, view: string, outcome: string) => dd(kind, `${c.label}: ${title}`, recruiter ? { view } : { outcome, channel: ch });
+                    const num = (v: number, title: string, view: string, outcome: string) => (v > 0 ? <Drill spec={spec(title, view, outcome)}>{v.toLocaleString()}</Drill> : v.toLocaleString());
+                    const rate = (k: Check) => `${((k.rate ?? 0) * 100).toFixed((k.rate ?? 0) < 0.01 ? 2 : 1)}%`;
+                    return (
+                      <tr key={c.channel} className="border-t">
+                        <td className="py-2 pr-3 font-medium">{c.label}<div className="text-xs font-normal text-muted-foreground">{c.unit === 'recruiters' ? `${c.messages.toLocaleString()} messages to recruiters` : 'emails'}</div></td>
+                        <td className="px-3 py-2 text-right tabular-nums">{num(c.sent, 'sent', 'all', 'sent')}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{num(c.bounced, 'bounced', 'bounced', 'bounced')}</td>
+                        <td className="px-3 py-2 text-right tabular-nums"><span className="inline-flex items-center gap-2">{rate(c.bounce)} <StatusBadge status={c.bounce.status} /></span></td>
+                        <td className="px-3 py-2 text-right tabular-nums">{recruiter ? c.unsubscribed.toLocaleString() : num(c.unsubscribed, 'unsubscribed', 'all', 'unsubscribed')}</td>
+                        <td className="py-2 pl-3 text-right tabular-nums"><span className="inline-flex items-center gap-2">{rate(c.unsubscribe)} <StatusBadge status={c.unsubscribe.status} /></span></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <DefinitionChanges page="deliverability" />
 
           <section className="rounded-lg border bg-card p-4">
             <h2 className="mb-1 text-sm font-semibold">Domain authentication</h2>
@@ -157,7 +196,7 @@ export default function DeliverabilityPage() {
                         {m.status !== 'CONNECTED' && <span className="ml-2 text-xs text-red-600">{m.status.toLowerCase()}</span>}
                         {m.pausedUntil && (
                           <span className="ml-2 text-xs text-amber-700 dark:text-amber-400">
-                            paused by Gmail until {new Date(m.pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            paused by Gmail until {fmtTime(m.pausedUntil)}
                           </span>
                         )}
                       </span>
@@ -185,28 +224,17 @@ export default function DeliverabilityPage() {
             {report.recentBounces.length === 0 ? (
               <p className="text-sm text-muted-foreground">No bounces. 🎉</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="text-left text-xs text-muted-foreground">
-                    <tr>
-                      <th className="py-1 pr-3 font-medium">Address</th>
-                      <th className="py-1 pr-3 font-medium">Why</th>
-                      <th className="py-1 pr-3 font-medium">Campaign</th>
-                      <th className="py-1 font-medium">When</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.recentBounces.map((b) => (
-                      <tr key={b.email} className="border-t border-border-subtle align-top">
-                        <td className="py-1.5 pr-3">{b.email}</td>
-                        <td className="max-w-md py-1.5 pr-3 text-xs text-muted-foreground">{b.detail ?? '—'}</td>
-                        <td className="py-1.5 pr-3 text-xs">{b.campaign ? <Link href={`/campaigns/${b.campaign.id}`} className="underline">{b.campaign.name}</Link> : '—'}</td>
-                        <td className="whitespace-nowrap py-1.5 text-xs text-muted-foreground">{new Date(b.createdAt).toLocaleDateString()}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ResponsiveTable
+                label="Recent bounces"
+                rows={report.recentBounces}
+                rowKey={(b) => b.email}
+                columns={[
+                  { key: 'email', header: 'Address', role: 'title', cell: (b) => b.email },
+                  { key: 'campaign', header: 'Campaign', role: 'key', cell: (b) => (b.campaign ? <Link href={`/campaigns/${b.campaign.id}`} className="underline">{b.campaign.name}</Link> : '—') },
+                  { key: 'when', header: 'When', role: 'key', className: 'whitespace-nowrap text-xs text-muted-foreground', cell: (b) => fmtDate(b.createdAt) },
+                  { key: 'why', header: 'Why', className: 'max-w-md text-xs text-muted-foreground', cell: (b) => b.detail ?? '—' },
+                ]}
+              />
             )}
           </section>
         </div>

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 
 /**
  * Data page API: "Last emailed" per row and the "recently emailed" filter for a dataset with an EMAIL column. The filter is handed to
@@ -17,7 +18,8 @@ const queryGrid = vi.fn(async (_id: string, _q: any, _extra?: any): Promise<any>
 vi.mock('@/lib/records/gridQuery', () => ({ queryGrid }));
 const recent = {
   lastEmailed: vi.fn(async (_org: string, _emails: string[]) => new Map<string, any>()),
-  recentlyEmailedKeys: vi.fn(async (_org: string, _days: number) => new Map<string, any>()),
+  // The recently-emailed people are a SQL subquery now (the database matches them), not an array of keys (audit ADM-22).
+  recentlyEmailedKeysSql: vi.fn((_org: string, _days: number) => Prisma.sql`SELECT 'recent-key'`),
 };
 vi.mock('@/lib/recruiterSend/recent', () => recent);
 
@@ -28,7 +30,6 @@ const result = (records: any[]) => ({ records, total: 100000, matched: records.l
 beforeEach(() => {
   vi.clearAllMocks();
   recent.lastEmailed.mockImplementation(async () => new Map());
-  recent.recentlyEmailedKeys.mockImplementation(async () => new Map());
 });
 
 describe('GET /api/datasets/[id] emailed', () => {
@@ -42,19 +43,19 @@ describe('GET /api/datasets/[id] emailed', () => {
     expect(json.lastEmailed.r2).toBeNull();
     expect(json.lastEmailed.r3).toBeNull();
     expect(recent.lastEmailed).toHaveBeenCalledWith('org1', ['J.Doe@gmail.com', 'z@z.com']);
-    expect(recent.recentlyEmailedKeys).not.toHaveBeenCalled();
+    expect(recent.recentlyEmailedKeysSql).not.toHaveBeenCalled();
     expect(queryGrid.mock.calls[0]![2]).toBeNull();
   });
 
   it('passes the recently-emailed filter to the database as a condition on the email column', async () => {
     db.datasetColumn.findMany.mockResolvedValueOnce([{ key: 'mail', type: 'EMAIL' }]);
-    recent.recentlyEmailedKeys.mockResolvedValueOnce(new Map([['a@b.com', {}]]));
     queryGrid.mockResolvedValueOnce(result([]));
     await get('emailed=not&emailedDays=30&page=3');
-    expect(recent.recentlyEmailedKeys).toHaveBeenCalledWith('org1', 30);
+    expect(recent.recentlyEmailedKeysSql).toHaveBeenCalledWith('org1', 30);
     const extra = queryGrid.mock.calls[0]![2];
     expect(extra.sql).toContain('mailflow_email_key(("data"->>?::text))');
-    expect(extra.values).toEqual(['mail', ['a@b.com']]);
+    expect(extra.sql).toContain("IN (SELECT 'recent-key')");
+    expect(extra.values).toEqual(['mail']);
     expect(queryGrid.mock.calls[0]![1].page).toBe(3);
   });
 
@@ -64,7 +65,7 @@ describe('GET /api/datasets/[id] emailed', () => {
     const json = await (await get('emailed=within')).json();
     expect(json.emailColumnKey).toBeNull();
     expect(json.lastEmailed).toBeNull();
-    expect(recent.recentlyEmailedKeys).not.toHaveBeenCalled();
+    expect(recent.recentlyEmailedKeysSql).not.toHaveBeenCalled();
     expect(recent.lastEmailed).not.toHaveBeenCalled();
     expect(queryGrid.mock.calls[0]![2]).toBeNull();
   });

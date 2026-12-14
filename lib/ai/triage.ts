@@ -6,6 +6,7 @@ import { loadConversationContext } from '@/lib/ai/context';
 import { notifyAssignment } from '@/lib/conversations/notify';
 import { INTENT_TAGS, type OrgSettings, type TriageIntent } from '@/lib/settings/org-schema';
 import { getOrgSettings } from '@/lib/settings/org';
+import { resolvedAtFor } from '@/lib/conversations/resolution';
 
 /**
  * AI inbox triage, run after a human reply is stored and its intent is known:
@@ -152,7 +153,7 @@ export async function triageReply(opts: {
 
     if (decision.resolve) {
       await prisma.$transaction([
-        prisma.conversation.update({ where: { id: conversation.id }, data: { status: ConversationStatus.RESOLVED, unread: false } }),
+        prisma.conversation.update({ where: { id: conversation.id }, data: { status: ConversationStatus.RESOLVED, unread: false, ...resolvedAtFor(ConversationStatus.RESOLVED, conversation.status) } }),
         prisma.internalNote.create({
           data: {
             conversationId: conversation.id,

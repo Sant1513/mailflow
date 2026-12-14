@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/client';
 import { cronAuthorised } from '@/lib/cron/auth';
-import { dispatchWeeklyReport } from '@/lib/digest/dispatch';
+import { dispatchWeeklyReportRecorded as dispatchWeeklyReport } from '@/lib/scheduled/instrument';
 
 export const maxDuration = 60;
 

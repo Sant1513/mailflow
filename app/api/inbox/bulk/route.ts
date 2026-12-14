@@ -7,6 +7,7 @@ import { ConversationStatus } from '@prisma/client';
 import { audit } from '@/lib/audit/log';
 import { requireCanWrite } from '@/lib/permissions/workspace';
 import { teamScope } from '@/lib/conversations/access';
+import { RESOLVED_STATUSES, resolvedAtFor } from '@/lib/conversations/resolution';
 
 const bulkSchema = z.object({
   ids: z.array(z.string().cuid()).min(1).max(100),
@@ -36,18 +37,25 @@ export const POST = withErrorHandling(async (req) => {
   let updated = 0;
 
   switch (body.action) {
-    case 'resolve':
+    case 'resolve': {
+      // Only the ones not resolved yet get a new resolvedAt (a CLOSED one stays CLOSED-and-timed as it was).
+      const now = new Date();
       await prisma.conversation.updateMany({
-        where: { id: { in: validIds } },
-        data: { status: ConversationStatus.RESOLVED, unread: false },
+        where: { id: { in: validIds }, status: { notIn: RESOLVED_STATUSES } },
+        data: { status: ConversationStatus.RESOLVED, unread: false, ...resolvedAtFor(ConversationStatus.RESOLVED, null, now) },
+      });
+      await prisma.conversation.updateMany({
+        where: { id: { in: validIds }, status: { in: RESOLVED_STATUSES } },
+        data: { unread: false },
       });
       updated = validIds.length;
       break;
+    }
 
     case 'reopen':
       await prisma.conversation.updateMany({
         where: { id: { in: validIds } },
-        data: { status: ConversationStatus.OPEN },
+        data: { status: ConversationStatus.OPEN, ...resolvedAtFor(ConversationStatus.OPEN) },
       });
       updated = validIds.length;
       break;

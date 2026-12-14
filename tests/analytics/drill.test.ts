@@ -27,6 +27,7 @@ const db = vi.hoisted(() => {
 });
 vi.mock('@/lib/db/client', () => ({ prisma: db.prisma }));
 
+import { recruiterRepliedWhere } from '@/lib/metrics/recruiter';
 import { DRILL_KINDS, DrillError, deviceOf, drillCsv, loadDrill, type DrillQuery, type DrillResult } from '@/lib/analytics/drill';
 
 const query = (over: Partial<DrillQuery> = {}): DrillQuery => ({
@@ -156,14 +157,40 @@ describe('loadDrill: each list matches how its number is counted', () => {
     db.answers['recruiterBlast.findFirst'] = { id: 'r1', name: 'Fall drive', subject: 'Hello', mode: 'INDIVIDUAL', plainText: 'Hi {{Name}}' };
     for (const [view, expected] of [
       ['sent', { status: 'SENT' }],
-      ['replied', { repliedAt: { not: null } }],
-      ['opened', { openCount: { gt: 0 } }],
+      ['accepted', { status: { in: ['SENT', 'BOUNCED'] } }],
+      ['delivered', { status: 'SENT' }],
       ['problems', { status: { in: ['SKIPPED', 'FAILED', 'BOUNCED'] } }],
     ] as const) {
       await loadDrill(query({ kind: 'recruiter-recipients', blastId: 'r1', view }));
       expect(last('recruiterBlast.findFirst')).toMatchObject({ id: 'r1', workspaceId: 'w1' });
       expect(last('recruiterBlastRecipient.count'), view).toMatchObject({ blastId: 'r1', ...expected });
     }
+  });
+
+  it('the Replied recruiters are the delivered recruiter rows whose own address wrote back, the rows the tile counts (owner decision: per recruiter)', async () => {
+    db.answers['recruiterBlast.findFirst'] = { id: 'r1', name: 'Fall drive', subject: 'Hello', mode: 'INDIVIDUAL', plainText: 'Hi', rootBlastId: null };
+    await loadDrill(query({ kind: 'recruiter-recipients', blastId: 'r1', view: 'replied' }));
+    // no reply conversations found by thread: a reply from a colleague's address is not on this list (it is in the Inbox)
+    expect(db.calls['conversation.count'] ?? []).toHaveLength(0);
+    expect(last('recruiterBlastRecipient.count')).toMatchObject({ blastId: 'r1', ...recruiterRepliedWhere });
+  });
+
+  it('the opened list holds the recruiters the "Recruiters who opened" tile counts, not every row with a stored hit (REC-01)', async () => {
+    db.answers['recruiterBlast.findFirst'] = { id: 'r1', name: 'Fall drive', subject: 'Hello', mode: 'INDIVIDUAL', plainText: 'Hi' };
+    const sent = new Date('2026-12-01T05:00:00Z');
+    const at = (sec: number) => new Date(sent.getTime() + sec * 1000);
+    const row = (id: string, over: Record<string, unknown>) => ({ id, email: id + '@x.com', name: null, status: 'SENT', skipReason: null, skipKind: null, sentAt: sent, repliedAt: null, openedAt: at(3600), openCount: 2, data: null, group: { seq: 1, fromEmail: 'a@x.com', sentAt: sent, lastOpenedAt: at(7200) }, ...over });
+    db.answers['recruiterBlastRecipient.findMany'] = [
+      row('real', {}),
+      row('scanner', { openedAt: at(10), openCount: 3, group: { seq: 1, fromEmail: 'a@x.com', sentAt: sent, lastOpenedAt: at(30) } }), // every hit inside the first minute
+      row('bounced', { status: 'BOUNCED' }), // hits on a bounced email
+      row('quiet', { openCount: 0, openedAt: null }),
+    ];
+    const res = await loadDrill(query({ kind: 'recruiter-recipients', blastId: 'r1', view: 'opened' }));
+    expect(res.total).toBe(1);
+    expect(res.rows.map((r) => r.id)).toEqual(['real']);
+    // The candidates are read with the stored counter only to narrow the query; membership is decided by countedOpens().
+    expect(last('recruiterBlastRecipient.findMany')).toMatchObject({ blastId: 'r1' });
   });
 
   it('a Recruiter send that is not in the workspace is not found', async () => {
@@ -229,6 +256,18 @@ describe('drillCsv', () => {
     expect(lines[0]).toBe('Item,Details,Status,When,Campaign,Mailbox');
     expect(lines[1]).toBe('a@x.com,"Hello, ""world""",Sent,4 Dec 2026,Fall,me@x.com');
     expect(drillCsv(res)).toContain('"Line one\nline two"');
+  });
+  it('stops a name that starts like a formula from running in a spreadsheet (DASH-14)', () => {
+    const evil: DrillResult = { ...res, total: 1, rows: [{ id: '1', title: '=HYPERLINK("http://evil")', subtitle: '+91 99', fields: [{ label: 'Note', value: '@SUM(1)' }] }] };
+    const line = drillCsv(evil).split('\r\n')[1]!;
+    expect(line).toContain(`"'=HYPERLINK(""http://evil"")"`);
+    expect(line).toContain("'+91 99");
+    expect(line).toContain("'@SUM(1)");
+  });
+  it('says in the file when it holds only the first rows of a longer list (CAMP-12)', () => {
+    const csv = drillCsv({ ...res, total: 148_003 });
+    expect(csv).toContain('NOTE: this file has only the first 2 of 1,48,003 rows');
+    expect(drillCsv(res)).not.toContain('NOTE:');
   });
 });
 

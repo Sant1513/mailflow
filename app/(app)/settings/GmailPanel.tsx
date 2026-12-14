@@ -5,6 +5,7 @@ import { FallbackOptIn } from '@/components/settings/FallbackOptIn';
 import { ProfilePhotosOptIn } from '@/components/settings/ProfilePhotosOptIn';
 import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
+import { fmtDateTime } from '@/lib/format';
 
 interface GmailAccount {
   id: string;
@@ -71,7 +72,7 @@ export function GmailPanel() {
           </div>
           {account.lastVerifiedAt && (
             <div className="mt-1 text-xs text-muted-foreground">
-              Last verified: {new Date(account.lastVerifiedAt).toLocaleString()}
+              Last verified: {fmtDateTime(account.lastVerifiedAt)}
             </div>
           )}
           {!connected && (

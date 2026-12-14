@@ -34,33 +34,17 @@ export async function campaignStats(campaignId: string): Promise<QuickSendStats 
     select: { id: true, name: true, status: true, createdAt: true, scheduledAt: true, workspaceId: true, batches: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, status: true } } },
   });
   if (!c) return null;
-  const [groups, opens, clicks, last, bounced, threads] = await Promise.all([
+  // Imported here, not at the top: the metric dictionary reads this file's Quick Send markers, so a top-level import would be a cycle.
+  const { campaignEngagementByCampaign } = await import('@/lib/metrics/engagement');
+  const [groups, last, engagement] = await Promise.all([
     prisma.emailJob.groupBy({ by: ['status'], where: { campaignId }, _count: { _all: true } }),
-    prisma.emailTrackingEvent.findMany({ where: { automated: false, campaignId, type: 'OPEN' }, distinct: ['email'], select: { email: true } }),
-    prisma.emailTrackingEvent.findMany({ where: { automated: false, campaignId, type: 'CLICK' }, distinct: ['email'], select: { email: true } }),
     prisma.emailJob.findFirst({ where: { campaignId, status: EmailJobStatus.SENT }, orderBy: { sentAt: 'desc' }, select: { sentAt: true } }),
-    prisma.emailSuppression.count({ where: { campaignId, source: 'BOUNCE' } }),
-    prisma.emailJob.findMany({ where: { campaignId, gmailThreadId: { not: null } }, select: { gmailThreadId: true }, distinct: ['gmailThreadId'] }),
+    campaignEngagementByCampaign([campaignId]),
   ]);
   const n = (s: EmailJobStatus) => groups.find((g) => g.status === s)?._count._all ?? 0;
-  const threadIds = threads.map((t) => t.gmailThreadId!).filter(Boolean);
-  // A reply = a real human answer in the email's thread (not a bounce or auto-reply).
-  const replied = threadIds.length
-    ? await prisma.conversation.count({
-        where: { gmailThreadId: { in: threadIds }, messages: { some: { direction: 'INBOUND', classification: 'HUMAN_REPLY' } } },
-      })
-    : 0;
-  const recipients = await prisma.emailJob.findMany({ where: { campaignId, status: EmailJobStatus.SENT }, select: { toEmail: true } });
-  const unsubscribed = recipients.length
-    ? await prisma.emailSuppression.count({
-        where: {
-          workspaceId: c.workspaceId,
-          reason: 'UNSUBSCRIBED',
-          createdAt: { gte: c.createdAt },
-          email: { in: [...new Set(recipients.flatMap((r) => [r.toEmail, r.toEmail.toLowerCase()]))] },
-        },
-      })
-    : 0;
+  // Opened, clicked, replied, bounced and unsubscribed are the metric dictionary's, the same numbers the campaign page shows (lib/metrics/engagement.ts).
+  const e = engagement.get(campaignId)!;
+  const opened = e.opened, clicked = e.clicked, replied = e.replied, unsubscribed = e.unsubscribed, bounced = e.bounced;
   return {
     campaignId: c.id,
     name: c.name,
@@ -72,8 +56,8 @@ export async function campaignStats(campaignId: string): Promise<QuickSendStats 
     sent: n(EmailJobStatus.SENT),
     failed: n(EmailJobStatus.FAILED),
     skipped: n(EmailJobStatus.SKIPPED) + n(EmailJobStatus.CANCELLED),
-    opened: opens.length,
-    clicked: clicks.length,
+    opened,
+    clicked,
     replied,
     unsubscribed,
     bounced,

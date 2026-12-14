@@ -17,7 +17,9 @@ import { RecentNotice, RecentReview, RecentWindow, type RecentSummary } from '@/
 import { ExportMenu } from '@/components/ui/ExportMenu';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 import { estimateRemaining, formatCountdown, formatDuration, formatIst, formatIstSeconds, type EtaBasis } from '@/lib/recruiterSend/eta';
+import { fmtDateTime } from '@/lib/format';
 
 type Mode = 'BCC' | 'INDIVIDUAL';
 interface Video { mode: 'attach'; ref: string; fileName: string; size: number; contentType: string }
@@ -497,7 +499,7 @@ export default function RecruiterSendPage({ params }: { params: { id: string } }
               </span>
             )}
             {!draft && b.runOn !== 'laptop' && b.runOnChangedAt && (
-              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 dark:bg-amber-950 dark:text-amber-100" title={`Moved ${new Date(b.runOnChangedAt).toLocaleString()}`}>Moved to the cloud — the laptop went offline</span>
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 dark:bg-amber-950 dark:text-amber-100" title={`Moved ${fmtDateTime(b.runOnChangedAt)}`}>Moved to the cloud — the laptop went offline</span>
             )}
             {draft &&<span className={saving === 'error' ? 'text-red-600' : undefined}>{saving === 'saving' ? 'Saving…' : saving === 'saved' ? 'Saved' : saving === 'error' ? 'Not saved' : ''}</span>}
           </div>
@@ -521,6 +523,7 @@ export default function RecruiterSendPage({ params }: { params: { id: string } }
 
       {!draft && isFollowUp && detail.followUp && <OriginalEmail context={detail.followUp} />}
       {!draft && <Progress detail={detail} page={recipientPage} onPage={setRecipientPage} eta={eta} />}
+      {!draft && <DefinitionChanges page="recruiter" />}
 
       {draft && (
         <>
@@ -1113,10 +1116,10 @@ function Progress({ detail, page, onPage, eta }: { detail: Detail; page: number;
     <div className="space-y-4">
       <section className="rounded-lg border bg-card p-4">
         <div className={`grid grid-cols-2 gap-3 ${showOpens ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
-          <div><div className="text-xs text-muted-foreground">Recruiters sent</div><div className="text-xl font-semibold">{num(sentRecruiters, rd('recruiter-recipients', 'Recruiters who were sent the email', 'sent'))} / {((detail.counts.total ?? 0) - (detail.counts.SKIPPED ?? 0)).toLocaleString()}</div></div>
+          <div><div className="text-xs text-muted-foreground" title="Gmail took the email for these recruiters (delivered so far, plus those whose address bounced afterwards)">Recruiters accepted</div><div className="text-xl font-semibold">{num(detail.counts.ACCEPTED ?? 0, rd('recruiter-recipients', 'Recruiters accepted by Gmail', 'accepted'))} / {((detail.counts.total ?? 0) - (detail.counts.SKIPPED ?? 0)).toLocaleString()}</div><div className="text-xs text-muted-foreground" title="Accepted and not bounced (yet): a bounce can still arrive for a few days">{num(sentRecruiters, rd('recruiter-recipients', 'Recruiters delivered so far', 'delivered'))} delivered so far</div></div>
           <div><div className="text-xs text-muted-foreground">Emails sent</div><div className="text-xl font-semibold">{num(sentMessages, rd('recruiter-messages', 'Emails sent', 'sent'), String(sentMessages))} / {totalMessages}</div></div>
           {showOpens && <div><div className="text-xs text-muted-foreground">Recruiters who opened</div><div className="text-xl font-semibold">{num(openedRecruiters, rd('recruiter-recipients', 'Recruiters who opened', 'opened'), String(openedRecruiters))}</div></div>}
-          <div><div className="text-xs text-muted-foreground">Replied</div><div className="text-xl font-semibold">{num(detail.counts.REPLIED ?? 0, { ...rd('recruiter-recipients', 'Recruiters who replied', 'replied'), openHref: `/inbox?filter=all&q=${encodeURIComponent(b.subject.trim())}` })}</div></div>
+          <div><div className="text-xs text-muted-foreground" title="Delivered recruiters who wrote back from the address that was emailed. A reply from a colleague or an alias is not counted here (it is in the Inbox).">Recruiters who replied</div><div className="text-xl font-semibold">{num(detail.counts.REPLIED ?? 0, { ...rd('recruiter-recipients', 'Recruiters who replied', 'replied'), openHref: `/inbox?filter=all&q=${encodeURIComponent(b.subject.trim())}` })}</div></div>
           <div><div className="text-xs text-muted-foreground">Skipped / failed / bounced</div><div className="text-xl font-semibold">{num(problems, rd('recruiter-recipients', 'Skipped, failed or bounced', 'problems'), String(problems))}{(detail.counts.BOUNCED ?? 0) > 0 && <span className="ml-1 text-xs font-normal text-muted-foreground">(<Drill spec={rd('recruiter-recipients', 'Bounced recruiters', 'bounced')}>{detail.counts.BOUNCED} bounced</Drill>)</span>}</div></div>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={sentMessages} aria-valuemax={totalMessages} aria-label="Emails sent">
@@ -1170,7 +1173,7 @@ function Progress({ detail, page, onPage, eta }: { detail: Detail; page: number;
                       {r.openCount > 0 ? `✓ ${r.openCount}× · ${r.openedAt ? formatIstSeconds(r.openedAt) : ''}` : '—'}
                     </td>
                   )}
-                  <td className="py-1 text-xs">{r.repliedAt ? <a onClick={(ev) => ev.stopPropagation()} className="text-primary hover:underline" href={`/inbox?filter=all&q=${encodeURIComponent(r.email)}`}>✓ {new Date(r.repliedAt).toLocaleString()}</a> : '—'}</td>
+                  <td className="py-1 text-xs">{r.repliedAt ? <a onClick={(ev) => ev.stopPropagation()} className="text-primary hover:underline" href={`/inbox?filter=all&q=${encodeURIComponent(r.email)}`}>✓ {fmtDateTime(r.repliedAt)}</a> : '—'}</td>
                 </tr>
               ))}
             </tbody>

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { RsvpEditor } from '@/components/rsvp/RsvpEditor';
 import type { RsvpConfig } from '@/lib/rsvp/config';
+import { fmtDateTime } from '@/lib/format';
 
 interface Results {
   sent: number;
@@ -88,6 +89,11 @@ export function CampaignRsvp({ campaignId, canEdit }: { campaignId: string; canE
               <div className="text-xs text-muted-foreground">of {results.sent} sent</div>
             </div>
           </div>
+          {results.answered > results.responses.length && (
+            <p className="mt-3 text-xs text-muted-foreground" data-rsvp-cap>
+              Showing the latest {results.responses.length.toLocaleString('en-IN')} of {results.answered.toLocaleString('en-IN')} answers. The CSV has all of them.
+            </p>
+          )}
           {results.responses.length > 0 && (
             <div className="mt-3 max-h-80 overflow-auto rounded border">
               <table className="w-full text-sm">
@@ -110,7 +116,7 @@ export function CampaignRsvp({ campaignId, canEdit }: { campaignId: string; canE
                           {r.changes > 0 && <span className="ml-1 text-xs text-muted-foreground">(changed {r.changes}×)</span>}
                         </td>
                         <td className="px-2 py-1.5 text-xs text-muted-foreground">{r.note ?? ''}</td>
-                        <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">{new Date(r.updatedAt).toLocaleString()}</td>
+                        <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">{fmtDateTime(r.updatedAt)}</td>
                       </tr>
                     );
                   })}

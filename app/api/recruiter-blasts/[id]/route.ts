@@ -16,6 +16,7 @@ import { Prisma } from '@prisma/client';
 import { waitUntil } from '@vercel/functions';
 import { nudgeStuckSends } from '@/lib/recruiterSend/worker';
 import { blastOpenTotals, recipientsPage, withGroupOpens } from '@/lib/recruiterSend/openStats';
+import { recruiterCountsByBlast, recruiterMessageCounts } from '@/lib/metrics/recruiter';
 
 /** One recruiter send: everything the page shows (GET), edit a draft (PATCH), delete a draft (DELETE). */
 export const dynamic = 'force-dynamic';
@@ -31,19 +32,20 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
 
   // Totals come from the whole send, not the capped lists below (groups 500, recruiters 200 a page).
   // Every open number goes through lib/recruiterSend/opens.ts (see openStats.ts): bounced and scanner hits do not count.
-  const [groupTotals, openTotals] = await Promise.all([
-    prisma.recruiterBlastGroup.groupBy({ by: ['status'], where: { blastId: blast.id }, _count: { _all: true } }),
+  const [messageCounts, openTotals, vocabulary] = await Promise.all([
+    // Empty groups (no recruiter left in them) are not messages: a completed send reads 100%, not 67% (REC-07).
+    recruiterMessageCounts(blast.id),
     blastOpenTotals(blast),
+    recruiterCountsByBlast([blast.id]).then((m) => m.get(blast.id)!),
   ]);
   const stats = {
-    messagesSent: groupTotals.find((g) => g.status === 'SENT')?._count._all ?? 0,
-    messagesTotal: groupTotals.reduce((n, g) => n + g._count._all, 0),
+    messagesSent: messageCounts.sent,
+    messagesTotal: messageCounts.total,
     opens: openTotals.opens,
     openedRecruiters: openTotals.openedRecruiters,
   };
-  const [statusCounts, replied, recipients, rawGroups, mailboxes, me] = await Promise.all([
+  const [statusCounts, recipients, rawGroups, mailboxes, me] = await Promise.all([
     prisma.recruiterBlastRecipient.groupBy({ by: ['status'], where: { blastId: blast.id }, _count: { _all: true } }),
-    prisma.recruiterBlastRecipient.count({ where: { blastId: blast.id, repliedAt: { not: null } } }),
     recipientsPage(blast, page),
     prisma.recruiterBlastGroup.findMany({
       where: { blastId: blast.id },
@@ -61,7 +63,8 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
 
   return NextResponse.json({
     blast,
-    counts: { total: Object.values(counts).reduce((n: number, v) => n + (v as number), 0), ...counts, REPLIED: replied },
+    // REPLIED is found by Gmail thread and credited to the round before the reply (lib/metrics/recruiter.ts), not by the address emailed.
+    counts: { total: Object.values(counts).reduce((n: number, v) => n + (v as number), 0), ...counts, REPLIED: vocabulary.replied, ACCEPTED: vocabulary.accepted },
     stats,
     recipients,
     page,

@@ -189,7 +189,7 @@ function inbox(a: DailyActivity): string {
 <td align="right" style="${TD}">${time(t.frtDay, t.frt30)}</td>
 <td align="right" style="${TD}">${time(t.artDay, t.art30)}</td></tr>`;
   return card(
-    `${cardTitle('📥', 'Inbox by person', 'Replies received and closed on the day; pending = waiting for an answer now. FRT = first response time, ART = average response time (day, and last 30 days below).')}
+    `${cardTitle('📥', 'Inbox by person', 'Replies received and closed on the day; pending = waiting for an answer now. FRT = first response time, ART = average response time (day, and last 30 days below). Definition changed 14 Dec 2026: Closed counts conversations by the time they were resolved or closed, not by their last update.')}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="mf-t" style="border-collapse:collapse">
 <tr><th align="left" style="${TH}">Person</th><th align="right" style="${TH}">Received</th><th align="right" style="${TH}">Pending</th><th align="right" style="${TH}">Closed</th><th align="right" style="${TH}">FRT</th><th align="right" style="${TH}">ART</th></tr>
 ${rows}${total}</table>`,

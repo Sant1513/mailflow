@@ -12,15 +12,19 @@ export interface DayPoint {
 
 const DEFAULT_TZ = 'Asia/Kolkata';
 
+// Building an Intl.DateTimeFormat is slow (about 70 µs); doing it for every row cost 0.7 s of the dashboard's
+// load time at 10,000 rows (audit DASH-18). One formatter per time zone is enough.
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+
 /** YYYY-MM-DD for `date` in `timeZone` (default IST — the org's timezone). */
 export function dayKey(date: Date, timeZone = DEFAULT_TZ): string {
-  // en-CA formats as YYYY-MM-DD, which sorts lexically.
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
+  let f = dayFormats.get(timeZone);
+  if (!f) {
+    // en-CA formats as YYYY-MM-DD, which sorts lexically.
+    f = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    dayFormats.set(timeZone, f);
+  }
+  return f.format(date);
 }
 
 /** The `days` consecutive day keys ending today (inclusive). */
@@ -33,9 +37,12 @@ export function dayRange(days: number, now = new Date(), timeZone = DEFAULT_TZ):
   return out;
 }
 
-/** Start of the window (UTC instant) that covers `days` days ending now. */
+/**
+ * The instant `days` x 24 h before `now`. No extra day is added here: `dayRange(days)` starts a day
+ * after this instant's day, so this window already reaches back past the first bucket's midnight and a
+ * time-zone offset cannot chop it (rows from the day before are ignored by `bucketByDay`).
+ */
 export function windowStart(days: number, now = new Date()): Date {
-  // One extra day so a timezone offset never chops the first bucket.
   return new Date(now.getTime() - days * 86_400_000);
 }
 

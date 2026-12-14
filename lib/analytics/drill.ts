@@ -3,9 +3,22 @@ import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { QUICK_SEND_DESCRIPTION, QUICK_SEND_ON_APPROVAL } from '@/lib/quickSend/stats';
 import { istRange } from '@/lib/dates/istRange';
+import { formatTimeToSign, signingViewStatusWhere } from '@/lib/signing/analytics';
+import { openedRecipients, recipientOpens, withGroupOpens } from '@/lib/recruiterSend/openStats';
+import { csvCapNotice, neutraliseFormula } from '@/lib/export/csvCore';
+import { activeUsersWhere } from '@/lib/analytics/activeUsers';
 import { htmlToText } from '@/lib/editor/convert';
 import { conversationScope, type Scope } from '@/lib/analytics/metrics';
+import { AWAITING_REPLY_STATUSES, conversationBucketWhere, NEEDS_REPLY_STATUSES, VISIBLE_CONVERSATION } from '@/lib/metrics/conversations';
+import { responseConversationIds, type ResponseView } from '@/lib/metrics/responseTimes';
+import { campaignOutcomeIds, engagementHitIds, ENGAGEMENT_OUTCOMES, type EngagementChannel, type EngagementOutcome } from '@/lib/metrics/engagement';
+import { replyMessageWhere, type ReplyChannelFilter } from '@/lib/metrics/replies';
+import { suppressionWhere } from '@/lib/metrics/unsubscribes';
+import { recruiterRepliedWhere } from '@/lib/metrics/recruiter';
+import { HOUSEKEEPING_ACTIONS } from '@/lib/audit/actions';
 import { ledgerOpenedPeople, ledgerReplyIds, ledgerReport, ledgerRows, parseLedgerFilters, type LedgerRow, type LedgerSource, type OpenedPerson } from '@/lib/analytics/sendLedger';
+import type { DrillLevels } from '@/lib/analytics/drillLevels';
+import { outreachLoaders } from '@/lib/outreach/drillKinds';
 
 /**
  * "Click a number, see everything behind it." Every number on every dashboard has a `kind` here that
@@ -42,6 +55,8 @@ export interface DrillResult {
   pageSize: number;
   rows: DrillRow[];
   note?: string;
+  /** The levels around the list (breadcrumb, breakdown, causes): only the Outreach kind sets it. lib/analytics/drillLevels.ts */
+  levels?: DrillLevels;
 }
 
 export interface DrillQuery {
@@ -143,7 +158,21 @@ async function emailJobs(c: DrillQuery, mode: 'SENT' | 'FAILED' | 'PENDING' | 'S
   const dateKey = mode === 'SENT' ? 'sentAt' : mode === 'FAILED' ? 'lastAttemptAt' : null;
   const engagement = c.params.get('engagement');
   const touched = engagement === 'opened' || engagement === 'clicked';
-  const where: Prisma.EmailJobWhereInput = {
+  // "outcome" lists the emails a tile counted with the metric dictionary's cohort (lib/metrics/engagement.ts): the emails
+  // SENT in the window that bounced / were delivered / opened / clicked / got a reply / sit in a funnel slice.
+  const wanted = c.params.get('outcome');
+  const outcome = mode === 'SENT' && wanted && (ENGAGEMENT_OUTCOMES as string[]).includes(wanted) ? (wanted as EngagementOutcome) : null;
+  const channel = c.params.get('channel');
+  const picked = outcome
+    ? await campaignOutcomeIds(
+        c.scope,
+        { from: range.gte, to: range.lt },
+        outcome,
+        { campaignId: c.campaignId, userId: c.userId, batchId: c.batchId, accountId: c.params.get('accountId') ?? undefined, search: c.q, channels: channel === 'QUICK_SEND' || channel === 'CAMPAIGN' ? [channel as EngagementChannel] : undefined },
+        { skip: c.skip, take: c.take },
+      )
+    : null;
+  const where: Prisma.EmailJobWhereInput = picked ? { id: { in: picked.ids } } : {
     campaign: campaignWhere(c),
     ...(mode === 'ALL' ? {} : { status: mode === 'PENDING' ? { in: [EmailJobStatus.QUEUED, EmailJobStatus.SENDING] } : mode === 'SENT' ? EmailJobStatus.SENT : mode === 'SKIPPED' ? EmailJobStatus.SKIPPED : EmailJobStatus.FAILED }),
     ...(c.batchId ? { batchId: c.batchId } : {}),
@@ -156,13 +185,13 @@ async function emailJobs(c: DrillQuery, mode: 'SENT' | 'FAILED' | 'PENDING' | 'S
     ...(dateKey && !touched && (range.gte || range.lt) ? { [dateKey]: range } : {}),
     ...(c.q ? { OR: [{ toEmail: ci(c.q) }, { subject: ci(c.q) }, { campaign: { name: ci(c.q) } }] } : {}),
   };
-  const [total, jobs] = await Promise.all([
-    prisma.emailJob.count({ where }),
+  const [total, loaded] = await Promise.all([
+    picked ? Promise.resolve(picked.total) : prisma.emailJob.count({ where }),
     prisma.emailJob.findMany({
       where,
       orderBy: mode === 'SENT' ? [{ sentAt: 'desc' }, { id: 'asc' }] : mode === 'FAILED' ? [{ lastAttemptAt: 'desc' }, { id: 'asc' }] : [{ createdAt: 'desc' }, { id: 'asc' }],
-      skip: c.skip,
-      take: c.take,
+      skip: picked ? 0 : c.skip,
+      take: picked ? picked.ids.length : c.take,
       select: {
         id: true, status: true, toEmail: true, ccEmails: true, bccEmails: true, fromName: true, fromEmail: true, replyTo: true, subject: true,
         sendReason: true, skipReason: true, errorCode: true, errorMessage: true, retryCount: true, lastAttemptAt: true, sentAt: true, createdAt: true,
@@ -173,6 +202,8 @@ async function emailJobs(c: DrillQuery, mode: 'SENT' | 'FAILED' | 'PENDING' | 'S
       },
     }),
   ]);
+  // The cohort query already put the page in order (newest send first).
+  const jobs = picked ? picked.ids.flatMap((id) => loaded.filter((j) => j.id === id)) : loaded;
   const ids = jobs.map((j) => j.id);
   const [tracking, bodies] = await Promise.all([
     ids.length ? prisma.emailTrackingEvent.groupBy({ by: ['emailJobId', 'type'], where: { automated: false, emailJobId: { in: ids } }, _count: { _all: true } }) : Promise.resolve([]),
@@ -220,7 +251,21 @@ async function emailJobs(c: DrillQuery, mode: 'SENT' | 'FAILED' | 'PENDING' | 'S
     };
   });
   const what = mode === 'ALL' ? 'Every email this campaign made, whatever happened to it' : mode === 'SENT' ? 'Campaign and Quick Send emails that were sent' : mode === 'FAILED' ? 'Campaign and Quick Send emails that failed' : mode === 'SKIPPED' ? 'Emails that were skipped (not sent on purpose: suppressed, duplicate, cool-off…)' : 'Campaign and Quick Send emails waiting to be sent (queued or sending now)';
-  return { title: mode === 'ALL' ? 'All emails' : mode === 'SENT' ? 'Emails sent' : mode === 'FAILED' ? 'Failed emails' : mode === 'SKIPPED' ? 'Skipped emails' : 'Pending sends', description: `${what} — ${mode === 'PENDING' ? 'right now' : windowText(c)}.`, total, rows };
+  const outcomeText: Partial<Record<EngagementOutcome, string>> = {
+    bounced: 'sent and then bounced (the address bounced after the send)',
+    delivered: 'sent and not bounced',
+    opened: 'delivered and opened by a person at least 60 seconds after sending (link scanners and image proxies are left out)',
+    unopened: 'delivered, with no open by a person recorded (blocked images also count)',
+    clicked: 'delivered and a link in them was clicked by a person',
+    replied: 'delivered, and a person replied in the email\'s own thread',
+    unsubscribed: 'sent to someone who then unsubscribed',
+    'stage:bounced': 'bounced',
+    'stage:replied': 'delivered and replied to',
+    'stage:opened': 'delivered and opened, but not replied to',
+    'stage:delivered': 'delivered, not opened and not replied to',
+  };
+  const extra = outcome && outcomeText[outcome] ? `Campaign and Quick Send emails that were ${outcomeText[outcome]}` : null;
+  return { title: mode === 'ALL' ? 'All emails' : mode === 'SENT' ? 'Emails sent' : mode === 'FAILED' ? 'Failed emails' : mode === 'SKIPPED' ? 'Skipped emails' : 'Pending sends', description: `${extra ?? what} — ${mode === 'PENDING' ? 'right now' : windowText(c)}${outcome ? ', by the time they were sent' : ''}.`, total, rows };
 }
 
 // ── replies ──────────────────────────────────────────────────────────────────
@@ -312,16 +357,19 @@ async function conversationIdsOfCampaign(campaignId: string): Promise<string[]> 
 
 async function replies(c: DrillQuery): Promise<Loaded> {
   const range = istRange(c.since, c.until);
-  const conv: Prisma.ConversationWhereInput = { ...conversationScope(c.scope), ...(c.userId ? { ownerId: c.userId } : {}), ...(c.blastId ? { recruiterBlastId: c.blastId } : {}) };
+  // channel=campaign: replies to campaign and Quick Send emails (the dashboard's "Replies received"); channel=recruiter:
+  // replies in Recruiter Bulk Send threads; no channel: both, as the Organization page counts them.
+  const wantedChannel = c.params.get('channel');
+  const channel: ReplyChannelFilter = wantedChannel === 'campaign' || wantedChannel === 'recruiter' ? wantedChannel : 'all';
+  const dictionary = replyMessageWhere(c.scope, { from: range.gte, to: range.lt }, channel);
+  const conv: Prisma.ConversationWhereInput = { ...(dictionary.conversation as Prisma.ConversationWhereInput), ...(c.userId ? { ownerId: c.userId } : {}), ...(c.blastId ? { recruiterBlastId: c.blastId } : {}) };
   if (c.campaignId) {
     const ok = await prisma.campaign.findFirst({ where: campaignWhere(c), select: { id: true } });
     conv.id = { in: ok ? await conversationIdsOfCampaign(c.campaignId) : [] };
   }
   const where: Prisma.ConversationMessageWhereInput = {
+    ...dictionary,
     conversation: conv,
-    direction: MessageDirection.INBOUND,
-    classification: MessageClassification.HUMAN_REPLY,
-    ...(range.gte || range.lt ? { receivedAt: range } : {}),
     ...(c.q ? { OR: [{ senderEmail: ci(c.q) }, { senderName: ci(c.q) }, { subject: ci(c.q) }] } : {}),
   };
   const [total, ids] = await Promise.all([
@@ -330,7 +378,7 @@ async function replies(c: DrillQuery): Promise<Loaded> {
   ]);
   return {
     title: 'Replies received',
-    description: `Human replies (not out-of-office, auto-replies or bounces) — ${windowText(c)}.`,
+    description: `Human replies${channel === 'campaign' ? ' to campaign and Quick Send emails' : channel === 'recruiter' ? ' to Recruiter Bulk Sends' : ''} (not out-of-office, auto-replies or bounces) — ${windowText(c)}.`,
     total,
     rows: await replyRows(ids.map((i) => i.id), c.withBody),
   };
@@ -393,60 +441,18 @@ async function conversationRows(convs: ConvRow[], withBody: boolean): Promise<Dr
   });
 }
 
-/** Conversations that were answered: a person wrote, and someone replied afterwards (noise ignored) — the dashboard's "Conversations replied". */
-async function respondedIdsFirstReply(where: Prisma.ConversationWhereInput): Promise<string[]> {
-  const NOISE = [MessageClassification.BOUNCE, MessageClassification.DELIVERY_FAILURE, MessageClassification.OUT_OF_OFFICE, MessageClassification.AUTO_REPLY];
-  const rows = await prisma.conversation.findMany({
-    where,
-    select: { id: true, messages: { orderBy: { sentAt: 'asc' }, where: { classification: { notIn: NOISE } }, select: { direction: true, sentAt: true, receivedAt: true } } },
-  });
-  return rows
-    .filter((r) => {
-      const inbound = r.messages.find((m) => m.direction === MessageDirection.INBOUND);
-      const outbound = r.messages.find((m) => m.direction === MessageDirection.OUTBOUND);
-      const at = inbound ? inbound.receivedAt ?? inbound.sentAt : null;
-      return !!(at && outbound?.sentAt && outbound.sentAt > at);
-    })
-    .map((r) => r.id);
+/** The response-time views (lib/metrics/responseTimes.ts): who wrote, who was answered, who was not. 'responded' is the answered ones. */
+function responseViewOf(view: string): ResponseView | null {
+  return view === 'responded' ? 'answered' : view === 'unanswered' ? 'unanswered' : view === 'with-inbound' ? 'with-inbound' : null;
 }
 
-/** Team Performance's "Reply rate": conversations where an inbound message was directly followed by an outbound one. */
-async function respondedIdsPairs(where: Prisma.ConversationWhereInput): Promise<string[]> {
-  const NOISE = [MessageClassification.OUT_OF_OFFICE, MessageClassification.AUTO_REPLY, MessageClassification.BOUNCE, MessageClassification.DELIVERY_FAILURE];
-  const msgs = await prisma.conversationMessage.findMany({
-    where: { classification: { notIn: NOISE }, conversation: { AND: [where, { messages: { some: { direction: MessageDirection.INBOUND, classification: { notIn: NOISE } } } }] } },
-    orderBy: { sentAt: 'asc' },
-    select: { conversationId: true, direction: true, sentAt: true, receivedAt: true },
-  });
-  const by = new Map<string, typeof msgs>();
-  for (const m of msgs) by.set(m.conversationId, [...(by.get(m.conversationId) ?? []), m]);
-  const out: string[] = [];
-  for (const [id, list] of by) {
-    for (let i = 0; i < list.length - 1; i++) {
-      const a = list[i]!;
-      const b = list[i + 1]!;
-      const at = a.receivedAt ?? a.sentAt;
-      if (a.direction === MessageDirection.INBOUND && b.direction === MessageDirection.OUTBOUND && at && b.sentAt && b.sentAt > at) {
-        out.push(id);
-        break;
-      }
-    }
-  }
-  return out;
-}
-
-const OPEN_STATUSES = [ConversationStatus.OPEN, ConversationStatus.IN_PROGRESS, ConversationStatus.WAITING_FOR_STUDENT];
 const DONE_STATUSES = [ConversationStatus.RESOLVED, ConversationStatus.CLOSED];
 
-async function conversationList(where: Prisma.ConversationWhereInput, c: DrillQuery, pairs = false, responded = false): Promise<{ total: number; rows: DrillRow[] }> {
+async function conversationList(where: Prisma.ConversationWhereInput, c: DrillQuery): Promise<{ total: number; rows: DrillRow[] }> {
   const full: Prisma.ConversationWhereInput = {
     ...where,
-    ...(c.q ? { AND: [{ OR: [{ subject: ci(c.q) }, { recipientEmail: ci(c.q) }, { contact: { name: ci(c.q) } }] }] } : {}),
+    ...(c.q ? { AND: [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), { OR: [{ subject: ci(c.q) }, { recipientEmail: ci(c.q) }, { contact: { name: ci(c.q) } }] }] } : {}),
   };
-  if (responded) {
-    const ids = await (pairs ? respondedIdsPairs(full) : respondedIdsFirstReply(full));
-    full.id = { in: ids };
-  }
   const [total, convs] = await Promise.all([
     prisma.conversation.count({ where: full }),
     prisma.conversation.findMany({ where: full, orderBy: [{ lastMessageAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }], skip: c.skip, take: c.take, select: CONV_SELECT }),
@@ -456,28 +462,38 @@ async function conversationList(where: Prisma.ConversationWhereInput, c: DrillQu
 
 async function conversations(c: DrillQuery): Promise<Loaded> {
   const range = istRange(c.since, c.until);
-  const view = c.view ?? 'all';
-  const where: Prisma.ConversationWhereInput = {
-    ...conversationScope(c.scope),
-    ...(range.gte || range.lt ? { createdAt: range } : {}),
-    ...(view === 'open' ? { status: { in: OPEN_STATUSES } } : view === 'resolved' ? { status: { in: DONE_STATUSES } } : view === 'unread' ? { unread: true } : {}),
-  };
+  // needs-reply / awaiting-reply / resolved are the metric dictionary's buckets (lib/metrics/conversations.ts), the same
+  // filters the dashboard tiles and the Inbox rail use. The old view=open meant "open, in progress or waiting": it is now needs-reply.
+  const view = c.view === 'open' ? 'needs-reply' : c.view ?? 'all';
+  const bucket = view === 'needs-reply' || view === 'awaiting-reply' || view === 'resolved' ? view : null;
+  // The response views (first response, answer rate) are windowed by when the person FIRST WROTE, not by when the thread was created.
+  const responseView = responseViewOf(view);
+  const extra: Prisma.ConversationWhereInput = { ...(range.gte || range.lt ? (responseView ? {} : { createdAt: range }) : {}), ...(view === 'unread' ? { unread: true } : {}) };
+  const where: Prisma.ConversationWhereInput = bucket ? conversationBucketWhere(c.scope, bucket, extra) : { AND: [conversationScope(c.scope), VISIBLE_CONVERSATION, extra] };
   if (c.campaignId) {
     // One campaign's conversations: the email threads its sends started (what the campaign page counts as replied).
     const ok = await prisma.campaign.findFirst({ where: campaignWhere(c), select: { id: true } });
     where.id = { in: ok ? await conversationIdsOfCampaign(c.campaignId) : [] };
   }
+  if (responseView) {
+    const ids = await responseConversationIds(c.scope, { from: range.gte, to: range.lt }, responseView);
+    const have = where.id && typeof where.id === 'object' && 'in' in where.id ? (where.id.in as string[]) : null;
+    where.id = { in: have ? ids.filter((id) => have.includes(id)) : ids };
+  }
   // "Replied": a person answered in the thread (not a bounce or auto-reply) — how Quick Send counts replies.
   if (c.params.get('engagement') === 'replied') where.messages = { some: { direction: MessageDirection.INBOUND, classification: MessageClassification.HUMAN_REPLY } };
-  const { total, rows } = await conversationList(where, c, false, view === 'responded');
+  const { total, rows } = await conversationList(where, c);
   const what: Record<string, string> = {
-    all: 'Conversations (an email thread with one person)',
-    open: 'Open conversations (open, in progress or waiting for the other person)',
+    all: 'Conversations (an email thread with one person; threads that only hold bounce notices are left out)',
+    'needs-reply': 'Conversations that need a reply: someone wrote back and nobody has resolved it (open or in progress) — the Inbox\'s Open list',
+    'awaiting-reply': 'Conversations awaiting a reply: we wrote, the other person has not answered yet',
     resolved: 'Resolved or closed conversations',
     unread: 'Conversations with a reply nobody has read yet',
-    responded: 'Conversations where a person wrote and someone replied afterwards',
+    responded: 'Conversations where a person wrote in and we answered afterwards (first response = our next message after the person\'s first reply)',
+    unanswered: 'Conversations where a person wrote in and nobody has answered yet',
+    'with-inbound': 'Conversations in which a person wrote in (a reply, not a bounce, out-of-office or auto-reply) — the sample the response times are taken from',
   };
-  return { title: view === 'unread' ? 'Unread conversations' : view === 'open' ? 'Open conversations' : view === 'resolved' ? 'Resolved conversations' : view === 'responded' ? 'Conversations replied' : 'Conversations', description: `${what[view] ?? what.all}${range.gte || range.lt ? ` — started ${windowText(c)}` : ''}.`, total, rows };
+  return { title: view === 'unread' ? 'Unread conversations' : view === 'needs-reply' ? 'Conversations that need a reply' : view === 'awaiting-reply' ? 'Conversations awaiting a reply' : view === 'resolved' ? 'Resolved conversations' : view === 'responded' ? 'Conversations we answered' : view === 'unanswered' ? 'Conversations nobody has answered' : view === 'with-inbound' ? 'Conversations a person wrote in' : 'Conversations', description: `${what[view] ?? what.all}${range.gte || range.lt ? (responseView ? ` — the person first wrote ${windowText(c)}` : ` — started ${windowText(c)}`) : ''}.`, total, rows };
 }
 
 /** Team Performance: the same conversations its tiles count (its date range, agent, status and tag filters). */
@@ -485,7 +501,8 @@ async function performance(c: DrillQuery): Promise<Loaded> {
   if (!('workspaceId' in c.scope)) throw new DrillError('Team Performance is per workspace.');
   const range = istRange(c.since, c.until);
   const p = c.params;
-  const base: Prisma.ConversationWhereInput = { workspaceId: c.scope.workspaceId, ...(range.gte || range.lt ? { createdAt: range } : {}) };
+  // The same conversations the Inbox lists: threads that only hold bounce notices are left out (lib/metrics/conversations.ts).
+  const base: Prisma.ConversationWhereInput = { workspaceId: c.scope.workspaceId, ...VISIBLE_CONVERSATION, ...(range.gte || range.lt ? { createdAt: range } : {}) };
   const assignee = p.get('assigneeId');
   if (assignee === 'none') base.assigneeId = null;
   else if (assignee) base.assigneeId = assignee;
@@ -496,11 +513,19 @@ async function performance(c: DrillQuery): Promise<Loaded> {
   if (p.get('tag')) base.tags = { some: { tag: { name: p.get('tag')! } } };
   const view = c.view ?? 'total';
   const where: Prisma.ConversationWhereInput = { ...base };
-  if (view === 'open') where.status = { notIn: DONE_STATUSES, ...(typeof base.status === 'object' && base.status && 'in' in base.status ? { in: base.status.in } : {}) };
-  if (view === 'resolved') where.status = { in: DONE_STATUSES };
+  // Open = needs reply (the Inbox Open list), Awaiting = we wrote and they have not answered; the page's own status filter still applies on top.
+  const statusAnd = (statuses: ConversationStatus[]): Prisma.ConversationWhereInput => ({ AND: [{ status: { in: statuses } }] });
+  if (view === 'open') Object.assign(where, statusAnd(NEEDS_REPLY_STATUSES));
+  if (view === 'awaiting') Object.assign(where, statusAnd(AWAITING_REPLY_STATUSES));
+  if (view === 'resolved') Object.assign(where, statusAnd(DONE_STATUSES));
+  // The conversations behind "Avg resolution time": resolved, with the moment they were resolved on record (Conversation.resolvedAt).
+  if (view === 'resolution-timed') Object.assign(where, { AND: [{ status: { in: DONE_STATUSES } }, { resolvedAt: { not: null } }] });
   if (view === 'unread') where.unread = true;
-  const { total, rows } = await conversationList(where, c, true, view === 'responded');
-  const names: Record<string, string> = { total: 'Total conversations', open: 'Open', resolved: 'Resolved', unread: 'Unread', responded: 'Replied' };
+  const responseView = responseViewOf(view);
+  // The response views take the page's own conversations (its date range, agent, status and tag) as their sample.
+  if (responseView) where.id = { in: await responseConversationIds(c.scope, {}, responseView, base) };
+  const { total, rows } = await conversationList(where, c);
+  const names: Record<string, string> = { total: 'Total conversations', open: 'Needs reply', awaiting: 'Awaiting reply', resolved: 'Resolved', 'resolution-timed': 'Resolved, with a recorded resolution time', unread: 'Unread', responded: 'Answered', unanswered: 'Not answered yet', 'with-inbound': 'A person wrote in' };
   return { title: names[view] ?? 'Conversations', description: `Conversations started ${windowText(c)}${assignee ? (assignee === 'none' ? ', not assigned to anyone' : ', assigned to the chosen agent') : ''}${status ? `, status ${status}` : ''}${p.get('tag') ? `, tagged ${p.get('tag')}` : ''} — the same ones Team Performance counted.`, total, rows };
 }
 
@@ -529,7 +554,10 @@ async function followUps(c: DrillQuery): Promise<Loaded> {
 
 async function trackingEvents(c: DrillQuery, type: 'OPEN' | 'CLICK'): Promise<Loaded> {
   const range = istRange(c.since, c.until);
-  const where: Prisma.EmailTrackingEventWhereInput = {
+  // One campaign: the hits its "Total opens" / "Total clicks" counted (lib/metrics/engagement.ts): by a person, after the too-fast limit, on a delivered email.
+  const campaign = c.campaignId ? await prisma.campaign.findFirst({ where: campaignWhere(c), select: { id: true } }) : null;
+  const picked = c.campaignId ? (campaign ? await engagementHitIds({ campaignId: c.campaignId }, type, { skip: c.skip, take: c.take }) : { total: 0, ids: [] as string[] }) : null;
+  const where: Prisma.EmailTrackingEventWhereInput = picked ? { id: { in: picked.ids } } : {
     automated: false,
     type,
     campaign: campaignWhere(c),
@@ -537,9 +565,9 @@ async function trackingEvents(c: DrillQuery, type: 'OPEN' | 'CLICK'): Promise<Lo
     ...(c.q ? { OR: [{ email: ci(c.q) }, { url: ci(c.q) }, { emailJob: { subject: ci(c.q) } }] } : {}),
   };
   const [total, events] = await Promise.all([
-    prisma.emailTrackingEvent.count({ where }),
+    picked ? Promise.resolve(picked.total) : prisma.emailTrackingEvent.count({ where }),
     prisma.emailTrackingEvent.findMany({
-      where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take,
+      where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], ...(picked ? {} : { skip: c.skip, take: c.take }),
       select: { id: true, email: true, url: true, userAgent: true, createdAt: true, campaign: { select: { id: true, name: true } }, emailJob: { select: { subject: true, sentAt: true, fromEmail: true } } },
     }),
   ]);
@@ -638,11 +666,13 @@ async function suppressions(c: DrillQuery): Promise<Loaded> {
     const sent = camp ? await prisma.emailJob.findMany({ where: { campaignId: camp.id, status: EmailJobStatus.SENT }, select: { toEmail: true } }) : [];
     ofCampaign = camp ? { createdAt: { gte: camp.createdAt }, email: { in: [...new Set(sent.flatMap((r) => [r.toEmail, r.toEmail.toLowerCase()]))] } } : { id: 'none' };
   }
+  // view=unsubscribed (people who opted out) and view=bounced-blocked (addresses that bounced) are the dashboard's two
+  // tiles, built by lib/metrics/unsubscribes.ts; no view lists everything that is blocked.
+  const kind = c.view === 'unsubscribed' ? 'unsubscribed' : c.view === 'bounced-blocked' ? 'bounced-blocked' : 'all';
   const where: Prisma.EmailSuppressionWhereInput = {
-    ...('workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { workspace: { organizationId: c.scope.organizationId } }),
-    ...(range.gte || range.lt ? { createdAt: range } : {}),
+    ...suppressionWhere(c.scope, { from: range.gte, to: range.lt }, kind),
     // "Bounced" is counted the way the campaign page counts it: a bounce notice tied to a campaign.
-    ...(c.view === 'bounced' ? { source: 'BOUNCE', campaignId: c.campaignId ?? { not: null } } : c.view === 'unsubscribed' ? { reason: 'UNSUBSCRIBED', ...ofCampaign } : c.campaignId ? { campaignId: c.campaignId } : {}),
+    ...(c.view === 'bounced' ? { source: 'BOUNCE', campaignId: c.campaignId ?? { not: null } } : c.view === 'unsubscribed' ? ofCampaign : c.view === 'bounced-blocked' ? {} : c.campaignId ? { campaignId: c.campaignId } : {}),
     ...(c.q ? { OR: [{ email: ci(c.q) }, { remark: ci(c.q) }, { detail: ci(c.q) }] } : {}),
   };
   const [total, list] = await Promise.all([
@@ -675,7 +705,13 @@ async function suppressions(c: DrillQuery): Promise<Loaded> {
       f('Added', ist(s.createdAt)),
     ]),
   }));
-  return { title: 'Unsubscribes and blocked addresses', description: `Addresses that will no longer be emailed (unsubscribed, bounced, complaints or added by hand) — ${windowText(c)}.`, total, rows };
+  const heading =
+    kind === 'unsubscribed'
+      ? { title: 'People who unsubscribed', description: `People who opted out of future emails (one row per address and workspace) — ${windowText(c)}. Bounced addresses are counted separately.` }
+      : kind === 'bounced-blocked'
+        ? { title: 'Bounced addresses blocked', description: `Addresses that bounced and will not be emailed again (one row per address, shared by the whole organization) — ${windowText(c)}.` }
+        : { title: 'Unsubscribes and blocked addresses', description: `Addresses that will no longer be emailed (unsubscribed, bounced, complaints or added by hand) — ${windowText(c)}.` };
+  return { ...heading, total, rows };
 }
 
 // ── approvals, campaigns ─────────────────────────────────────────────────────
@@ -765,14 +801,17 @@ async function users(c: DrillQuery): Promise<Loaded> {
   const range = istRange(c.since, c.until);
   const where: Prisma.UserWhereInput = {
     organizationId: orgId,
-    ...(c.view === 'active' ? { status: 'ACTIVE', lastLoginAt: { gte: range.gte ?? new Date(Date.now() - 30 * 86_400_000) } } : {}),
-    ...(c.q ? { OR: [{ name: ci(c.q) }, { email: ci(c.q) }] } : {}),
+    // Active = the Organization tile's own rule (lib/analytics/activeUsers.ts: a request or a sign-in since), ANDed with the search.
+    AND: [
+      ...(c.view === 'active' ? [activeUsersWhere(range.gte ?? new Date(Date.now() - 30 * 86_400_000))] : []),
+      ...(c.q ? [{ OR: [{ name: ci(c.q) }, { email: ci(c.q) }] }] : []),
+    ],
   };
   const [total, list] = await Promise.all([
     prisma.user.count({ where }),
     prisma.user.findMany({
       where, orderBy: [{ lastLoginAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }], skip: c.skip, take: c.take,
-      select: { id: true, name: true, email: true, role: true, status: true, lastLoginAt: true, createdAt: true, ownedWorkspaces: { select: { name: true } }, emailProviderAccounts: { select: { emailAddress: true, status: true } } },
+      select: { id: true, name: true, email: true, role: true, status: true, lastLoginAt: true, lastSeenAt: true, createdAt: true, ownedWorkspaces: { select: { name: true } }, emailProviderAccounts: { select: { emailAddress: true, status: true } } },
     }),
   ]);
   const rows: DrillRow[] = list.map((u) => ({
@@ -780,7 +819,7 @@ async function users(c: DrillQuery): Promise<Loaded> {
     title: u.name || u.email,
     subtitle: u.email,
     badge: { text: nice(u.status) ?? u.status, tone: u.status === 'ACTIVE' ? 'good' : 'bad' },
-    at: u.lastLoginAt ? `Last login ${ist(u.lastLoginAt)}` : 'Never logged in',
+    at: u.lastSeenAt ? `Last seen ${ist(u.lastSeenAt)}` : u.lastLoginAt ? `Last sign-in ${ist(u.lastLoginAt)}` : 'Never signed in',
     href: '/admin/users',
     fields: compact([
       f('Name', u.name),
@@ -789,11 +828,12 @@ async function users(c: DrillQuery): Promise<Loaded> {
       f('Status', nice(u.status)),
       f('Workspace', u.ownedWorkspaces.map((w) => w.name).join(', ')),
       f('Connected mailboxes', u.emailProviderAccounts.map((a) => `${a.emailAddress} (${nice(a.status)})`).join('\n'), { long: true }),
-      f('Last login', ist(u.lastLoginAt) ?? 'Never'),
+      f('Last seen (last request)', ist(u.lastSeenAt) ?? 'Not seen since this was tracked'),
+      f('Last sign-in', ist(u.lastLoginAt) ?? 'Never'),
       f('Joined', ist(u.createdAt)),
     ]),
   }));
-  return { title: c.view === 'active' ? 'Active users' : 'Users', description: c.view === 'active' ? `People who signed in ${windowText(c)}.` : 'Everyone in the organization.', total, rows };
+  return { title: c.view === 'active' ? 'Active users' : 'Users', description: c.view === 'active' ? `People who made a request or signed in ${windowText(c)}.` : 'Everyone in the organization.', total, rows };
 }
 
 async function workspaces(c: DrillQuery): Promise<Loaded> {
@@ -885,7 +925,8 @@ async function aiCalls(c: DrillQuery): Promise<Loaded> {
 async function auditActions(c: DrillQuery): Promise<Loaded> {
   const orgId = requireOrg(c);
   const range = istRange(c.since, c.until);
-  const where: Prisma.AuditLogWhereInput = { organizationId: orgId, ...(c.userId ? { actorId: c.userId } : {}), ...(range.gte || range.lt ? { createdAt: range } : {}), ...(c.q ? { OR: [{ action: ci(c.q) }, { targetType: ci(c.q) }] } : {}) };
+  // Same rule as the "Actions" count it opens: automatic housekeeping rows are left out (ADM-18).
+  const where: Prisma.AuditLogWhereInput = { organizationId: orgId, action: { notIn: HOUSEKEEPING_ACTIONS }, ...(c.userId ? { actorId: c.userId } : {}), ...(range.gte || range.lt ? { createdAt: range } : {}), ...(c.q ? { OR: [{ action: ci(c.q) }, { targetType: ci(c.q) }] } : {}) };
   const [total, list] = await Promise.all([
     prisma.auditLog.count({ where }),
     prisma.auditLog.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: c.skip, take: c.take, select: { id: true, action: true, targetType: true, targetId: true, metadata: true, createdAt: true, actor: { select: { name: true, email: true } } } }),
@@ -913,7 +954,7 @@ async function signing(c: DrillQuery): Promise<Loaded> {
   const where: Prisma.SigningRequestWhereInput = {
     workspaceId: c.scope.workspaceId,
     ...(windowed ? { sentAt: range } : {}),
-    ...(view === 'signed' ? { status: 'SIGNED' } : view === 'viewed' ? { status: 'VIEWED' } : view === 'pending' ? { status: { in: ['SENT', 'VIEWED'] } } : view === 'expired' ? { status: 'EXPIRED' } : windowed ? {} : { status: { not: 'DRAFT' } }),
+    ...signingViewStatusWhere(view, windowed),
     ...(c.q ? { OR: [{ recipientEmail: ci(c.q) }, { recipientName: ci(c.q) }, { title: ci(c.q) }] } : {}),
   };
   const [total, list] = await Promise.all([
@@ -932,7 +973,7 @@ async function signing(c: DrillQuery): Promise<Loaded> {
     href: `/documents/${s.id}`,
     fields: compact([
       f('Document', s.title), f('Signer', `${s.recipientName} <${s.recipientEmail}>`), f('Status', nice(s.status)), f('Sent by', personOf(s.sentBy)), f('Sent', ist(s.sentAt)), f('Opened by signer', ist(s.viewedAt)), f('Signed', ist(s.signedAt)),
-      f('Takes', s.sentAt && s.signedAt ? `${Math.round((s.signedAt.getTime() - s.sentAt.getTime()) / 3_600_000)} h to sign` : null), f('Expires', ist(s.expiresAt)), f('Voided', ist(s.voidedAt)), f('Reminders sent', s.reminderCount || null), f('Last reminder', ist(s.reminderSentAt)),
+      f('Takes', s.sentAt && s.signedAt && s.signedAt >= s.sentAt ? `${formatTimeToSign(s.signedAt.getTime() - s.sentAt.getTime())} to sign` : null), f('Expires', ist(s.expiresAt)), f('Voided', ist(s.voidedAt)), f('Reminders sent', s.reminderCount || null), f('Last reminder', ist(s.reminderSentAt)),
     ]),
   }));
   return { title: 'Documents', description: `Documents sent for signing — ${windowText(c)}.`, total, rows };
@@ -1118,11 +1159,14 @@ async function mailboxSends(c: DrillQuery): Promise<Loaded> {
   };
 }
 
+/** "2 times, first 5 Dec, 4:10 pm" from countedOpens(), or "Not opened" (bounced mail and scanner hits do not count). */
+const openedText = (o: { count: number; at: Date | null }) => (o.count ? `${o.count} time${o.count === 1 ? '' : 's'}${o.at ? `, first ${ist(o.at)}` : ''}` : 'Not opened');
+
 async function recruiterBlastOf(c: DrillQuery) {
   if (!c.blastId) throw new DrillError('Pick a Recruiter send.');
   const blast = await prisma.recruiterBlast.findFirst({
     where: { id: c.blastId, ...('workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { organizationId: c.scope.organizationId }) },
-    select: { id: true, name: true, subject: true, mode: true, plainText: true },
+    select: { id: true, name: true, subject: true, mode: true, plainText: true, rootBlastId: true },
   });
   if (!blast) throw new DrillError('That Recruiter send was not found.', 404);
   return blast;
@@ -1132,17 +1176,27 @@ async function recruiterBlastOf(c: DrillQuery) {
 async function recruiterRecipients(c: DrillQuery): Promise<Loaded> {
   const blast = await recruiterBlastOf(c);
   const view = c.view ?? 'all';
+  const individual = blast.mode === 'INDIVIDUAL';
+  // "Opened" is what the tile counts, countedOpens() > 0, not the raw counter (which also holds scanner
+  // hits and hits on bounced mail: 3,147 rows behind a tile of 988). Only individual copies have recruiters to count.
+  const opened = view === 'opened' ? (individual ? await openedRecipients(blast.id, c.q) : []) : null;
+  const openedPage = opened ? opened.slice(c.skip, c.skip + c.take) : null;
   const status: Prisma.RecruiterBlastRecipientWhereInput =
-    view === 'sent' ? { status: 'SENT' } : view === 'replied' ? { repliedAt: { not: null } } : view === 'opened' ? { openCount: { gt: 0 } } : view === 'skipped' ? { status: 'SKIPPED' } : view === 'failed' ? { status: 'FAILED' }
+    view === 'sent' ? { status: 'SENT' } : view === 'replied' ? recruiterRepliedWhere : view === 'opened' ? { id: { in: openedPage!.map((o) => o.id) } } : view === 'skipped' ? { status: 'SKIPPED' } : view === 'failed' ? { status: 'FAILED' }
     : view === 'bounced' ? { status: 'BOUNCED' } : view === 'problems' ? { status: { in: ['SKIPPED', 'FAILED', 'BOUNCED'] } } : view === 'pending' ? { status: { in: ['PENDING', 'QUEUED'] } } : {};
-  const where: Prisma.RecruiterBlastRecipientWhereInput = { blastId: blast.id, ...status, ...(c.q ? { OR: [{ email: ci(c.q) }, { name: ci(c.q) }] } : {}) };
-  const [total, list] = await Promise.all([
-    prisma.recruiterBlastRecipient.count({ where }),
+  // Replied recruiters: delivered, and the address that was emailed wrote back (the one definition, lib/metrics/recruiter.ts); the tile counts these rows.
+  // The Recruiter vocabulary (lib/metrics/recruiter.ts): accepted = delivered so far + bounced.
+  const vocabulary: Prisma.RecruiterBlastRecipientWhereInput = view === 'accepted' ? { status: { in: ['SENT', 'BOUNCED'] } } : view === 'delivered' ? { status: 'SENT' } : {};
+  const where: Prisma.RecruiterBlastRecipientWhereInput = { blastId: blast.id, ...status, ...vocabulary, ...(c.q && !opened ? { OR: [{ email: ci(c.q) }, { name: ci(c.q) }] } : {}) };
+  const [total, found] = await Promise.all([
+    opened ? Promise.resolve(opened.length) : prisma.recruiterBlastRecipient.count({ where }),
     prisma.recruiterBlastRecipient.findMany({
-      where, orderBy: [{ repliedAt: { sort: 'desc', nulls: 'last' } }, { openCount: 'desc' }, { email: 'asc' }], skip: c.skip, take: c.take,
-      select: { id: true, email: true, name: true, status: true, skipReason: true, skipKind: true, sentAt: true, repliedAt: true, openedAt: true, openCount: true, data: true, group: { select: { seq: true, fromEmail: true } } },
+      where, ...(opened ? {} : { orderBy: [{ repliedAt: { sort: 'desc', nulls: 'last' } }, { openCount: 'desc' }, { email: 'asc' }], skip: c.skip, take: c.take }),
+      select: { id: true, email: true, name: true, status: true, skipReason: true, skipKind: true, sentAt: true, repliedAt: true, openedAt: true, openCount: true, data: true, group: { select: { seq: true, fromEmail: true, sentAt: true, lastOpenedAt: true } } },
     }),
   ]);
+  // The opened list keeps the order of the counted list (most readings first).
+  const list = openedPage ? openedPage.map((o) => found.find((r) => r.id === o.id)).filter((r): r is (typeof found)[number] => !!r) : found;
   const template = c.withBody ? text(blast.plainText.slice(0, 1500)) : null;
   const rows: DrillRow[] = list.map((r) => {
     const row = r.data && typeof r.data === 'object' && !Array.isArray(r.data) ? Object.entries(r.data as Record<string, unknown>).filter(([, v]) => v !== null && v !== '' && typeof v !== 'object').slice(0, 15).map(([k, v]) => `${k}: ${String(v).slice(0, 120)}`).join('\n') : null;
@@ -1162,7 +1216,7 @@ async function recruiterRecipients(c: DrillQuery): Promise<Loaded> {
         f('Sent from', r.group?.fromEmail),
         f('Message number', r.group?.seq),
         f('Replied', ist(r.repliedAt)),
-        f('Opened', blast.mode === 'INDIVIDUAL' ? (r.openCount ? `${r.openCount} time${r.openCount === 1 ? '' : 's'}, first ${ist(r.openedAt)}` : 'Not opened') : null),
+        f('Opened', individual ? openedText(recipientOpens(r)) : null),
         f('Recruiter send', blast.name, { href: `/recruiter-send/${blast.id}` }),
         f('Subject', blast.subject),
         f('From your list', row, { long: true }),
@@ -1170,7 +1224,7 @@ async function recruiterRecipients(c: DrillQuery): Promise<Loaded> {
       body: template ? { label: 'Email (as written; {{fields}} are filled in for each recruiter)', text: template } : undefined,
     };
   });
-  const names: Record<string, string> = { all: 'Recruiters', sent: 'Recruiters who were sent the email', replied: 'Recruiters who replied', opened: 'Recruiters who opened', skipped: 'Skipped recruiters', failed: 'Failed recruiters', bounced: 'Bounced recruiters', problems: 'Skipped, failed or bounced recruiters', pending: 'Recruiters still waiting' };
+  const names: Record<string, string> = { all: 'Recruiters', accepted: 'Recruiters accepted by Gmail (delivered so far or bounced)', delivered: 'Recruiters delivered so far (accepted, not bounced)', sent: 'Recruiters who were sent the email', replied: 'Recruiters who replied (delivered, wrote back from the address emailed)', opened: 'Recruiters who opened', skipped: 'Skipped recruiters', failed: 'Failed recruiters', bounced: 'Bounced recruiters', problems: 'Skipped, failed or bounced recruiters', pending: 'Recruiters still waiting' };
   return { title: names[view] ?? 'Recruiters', description: `${blast.name} — ${names[view] ?? 'recruiters'}.`, total, rows };
 }
 
@@ -1185,7 +1239,7 @@ async function recruiterMessages(c: DrillQuery): Promise<Loaded> {
       select: { id: true, seq: true, status: true, recipientCount: true, fromEmail: true, error: true, errorCode: true, attempts: true, sentAt: true, openCount: true, firstOpenedAt: true, lastOpenedAt: true, recipients: { select: { email: true, name: true, repliedAt: true, openedAt: true }, take: 60 } },
     }),
   ]);
-  const rows: DrillRow[] = list.map((g) => ({
+  const rows: DrillRow[] = (await withGroupOpens(list, blast.mode)).map((g) => ({
     id: g.id,
     title: `Message ${g.seq} · ${g.recipientCount} recruiter${g.recipientCount === 1 ? '' : 's'}`,
     subtitle: g.fromEmail ?? undefined,
@@ -1209,7 +1263,8 @@ async function recruiterMessages(c: DrillQuery): Promise<Loaded> {
  */
 async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
   if (!c.isAdmin) throw new DrillError('Only an Admin can open this.', 403);
-  const view = c.view === 'first' || c.view === 'follow-up' ? c.view : 'all';
+  // 'bounced' and 'delivered' are the Deliverability page's numbers: the same recruiters, cut by what happened to the address afterwards.
+  const view = c.view === 'first' || c.view === 'follow-up' || c.view === 'bounced' || c.view === 'delivered' ? c.view : 'all';
   const range = istRange(c.since, c.until);
   const blast: Prisma.RecruiterBlastWhereInput = {
     ...('workspaceId' in c.scope ? { workspaceId: c.scope.workspaceId } : { organizationId: c.scope.organizationId }),
@@ -1217,7 +1272,7 @@ async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
   };
   const where: Prisma.RecruiterBlastRecipientWhereInput = {
     // Went out in a Gmail message that was sent; a recruiter whose address later bounced was still emailed (like a bounced campaign email).
-    status: { in: ['SENT', 'BOUNCED'] },
+    status: view === 'bounced' ? 'BOUNCED' : view === 'delivered' ? 'SENT' : { in: ['SENT', 'BOUNCED'] },
     group: { status: 'SENT', ...(range.gte || range.lt ? { sentAt: range } : {}), blast },
     ...(c.q ? { OR: [{ email: ci(c.q) }, { name: ci(c.q) }, { blast: { name: ci(c.q) } }, { blast: { subject: ci(c.q) } }] } : {}),
   };
@@ -1226,8 +1281,8 @@ async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
     prisma.recruiterBlastRecipient.findMany({
       where, orderBy: [{ group: { sentAt: 'desc' } }, { id: 'asc' }], skip: c.skip, take: c.take,
       select: {
-        id: true, email: true, name: true, status: true, openCount: true, openedAt: true, repliedAt: true,
-        group: { select: { seq: true, fromEmail: true, sentAt: true } },
+        id: true, email: true, name: true, status: true, sentAt: true, openCount: true, openedAt: true, repliedAt: true,
+        group: { select: { seq: true, fromEmail: true, sentAt: true, lastOpenedAt: true } },
         blast: { select: { id: true, name: true, subject: true, mode: true, round: true, parentBlastId: true, createdById: true, workspaceId: true } },
       },
     }),
@@ -1259,7 +1314,7 @@ async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
         f('Sent', ist(r.group?.sentAt)),
         f('Sent from mailbox', r.group?.fromEmail),
         f('Sent as', r.blast.mode === 'INDIVIDUAL' ? 'An individual copy' : `A Bcc message (number ${r.group?.seq ?? '?'})`),
-        f('Opened', r.blast.mode === 'INDIVIDUAL' ? (r.openCount ? `${r.openCount} time${r.openCount === 1 ? '' : 's'}, first ${ist(r.openedAt)}` : 'Not opened') : null),
+        f('Opened', r.blast.mode === 'INDIVIDUAL' ? openedText(recipientOpens(r)) : null),
         f('Replied', ist(r.repliedAt)),
         f('Launched by', people.get(r.blast.createdById)),
         f('Workspace', workspaceName.get(r.blast.workspaceId)),
@@ -1267,7 +1322,7 @@ async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
       body: t ? { label: 'Email (as written; {{fields}} are filled in for each recruiter)', text: t } : undefined,
     };
   });
-  const names: Record<string, string> = { all: 'Recruiters emailed', first: 'Recruiters emailed by Recruiter Bulk Sends', 'follow-up': 'Recruiters emailed by follow-ups' };
+  const names: Record<string, string> = { all: 'Recruiters emailed', first: 'Recruiters emailed by Recruiter Bulk Sends', 'follow-up': 'Recruiters emailed by follow-ups', bounced: 'Recruiters whose address bounced', delivered: 'Recruiters delivered so far (not bounced)' };
   return { title: names[view]!, description: `${names[view]} (one row per recruiter) — ${windowText(c)}.`, total, rows };
 }
 
@@ -1306,6 +1361,12 @@ const LOADERS: Record<string, (c: DrillQuery) => Promise<Loaded>> = {
   'recruiter-recipients': recruiterRecipients,
   'recruiter-messages': recruiterMessages,
   'recruiter-emails-sent': recruiterEmailsSent,
+  // Home and Deliverability & Health numbers (lib/home/drill.ts); imported lazily so the two files never load each other at start-up.
+  'home-cohort': (c) => import('@/lib/home/drill').then((m) => m.homeCohortDrill(c)),
+  'home-recruiter': (c) => import('@/lib/home/drill').then((m) => m.homeRecruiterDrill(c)),
+  'home-replies': (c) => import('@/lib/home/drill').then((m) => m.homeRepliesDrill(c)),
+  // The Outreach report's drill with levels (lib/outreach/drillKinds.ts).
+  ...outreachLoaders(DrillError),
 };
 
 export const DRILL_KINDS = Object.keys(LOADERS);
@@ -1317,16 +1378,25 @@ export async function loadDrill(c: DrillQuery): Promise<DrillResult> {
   return { kind: c.kind, page: c.page, pageSize: c.take, ...out };
 }
 
-/** The whole list as CSV text (one line per row, every detail as a column; email text left out). */
+/**
+ * The list as CSV text (one line per row, every detail as a column; email text left out). Cells that a
+ * spreadsheet could run as a formula are neutralised (DASH-14), and when the file holds fewer rows than the
+ * list has, the last line says "first N of M" (it used to be cut at 5,000 without a word).
+ */
 export function drillCsv(res: DrillResult): string {
   const labels: string[] = [];
   for (const r of res.rows) for (const fl of r.fields) if (!labels.includes(fl.label)) labels.push(fl.label);
   const head = ['Item', 'Details', 'Status', 'When', ...labels];
-  const esc = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const esc = (raw: string) => {
+    const v = neutraliseFormula(raw);
+    return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  };
   const lines = [head.map(esc).join(',')];
   for (const r of res.rows) {
     const byLabel = new Map(r.fields.map((x) => [x.label, x.value]));
     lines.push([r.title, r.subtitle ?? '', r.badge?.text ?? '', r.at ?? '', ...labels.map((l) => byLabel.get(l) ?? '')].map((v) => esc(String(v))).join(','));
   }
+  const notice = csvCapNotice(res.rows.length, res.total);
+  if (notice) lines.push('', esc(notice));
   return lines.join('\r\n');
 }

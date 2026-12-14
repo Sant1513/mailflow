@@ -5,6 +5,7 @@ import { prisma } from '@/lib/db/client';
 import { VIEW_AS_COOKIE, verifyViewAs } from '@/lib/auth/viewAs';
 import { Role } from '@prisma/client';
 import { orgLockOf, type OrgLockCode } from '@/lib/orgs/access';
+import { touchLastSeen } from '@/lib/auth/lastSeen';
 
 export class UnauthorizedError extends Error {
   status = 401;
@@ -131,6 +132,7 @@ export async function requireSession(opts: { allowLocked?: boolean } = {}): Prom
     const lock = await orgLockOf(session.orgUnitId);
     if (lock) throw new OrgLockedError(lock.code, lock.message);
   }
+  touchLastSeen(session.userId);
   return applyViewAs(session);
 }
 
@@ -141,6 +143,7 @@ export async function requireSession(opts: { allowLocked?: boolean } = {}): Prom
 export async function getOptionalSession(): Promise<AppSession | null> {
   const session = await baseSession();
   if (!session || session.status === 'DISABLED') return null;
+  if (session.status === 'ACTIVE') touchLastSeen(session.userId);
   return applyViewAs(session);
 }
 

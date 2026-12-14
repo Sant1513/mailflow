@@ -5,6 +5,7 @@ import { loadBlastStatus, requireBlastReader } from '@/lib/recruiterSend/access'
 import { waitUntil } from '@vercel/functions';
 import { nudgeStuckSends } from '@/lib/recruiterSend/worker';
 import { blastOpenTotals, withGroupOpens } from '@/lib/recruiterSend/openStats';
+import { recruiterCountsByBlast, recruiterMessageCounts } from '@/lib/metrics/recruiter';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,10 +22,12 @@ export const GET = withErrorHandling(async (_req, { params }: { params: { id: st
   // Same watchdog as the full GET: a send that should be moving but isn't gets a fresh run.
   try { waitUntil(nudgeStuckSends('page').catch(() => 0)); } catch { void nudgeStuckSends('page').catch(() => 0); }
 
-  const [statusCounts, replied, groupTotals, openTotals, rawGroups, sentLast10Min] = await Promise.all([
+  const [statusCounts, vocabulary, groupTotals, messageCounts, openTotals, rawGroups, sentLast10Min] = await Promise.all([
     prisma.recruiterBlastRecipient.groupBy({ by: ['status'], where: { blastId: blast.id }, _count: { _all: true } }),
-    prisma.recruiterBlastRecipient.count({ where: { blastId: blast.id, repliedAt: { not: null } } }),
+    recruiterCountsByBlast([blast.id]).then((m) => m.get(blast.id)!),
     prisma.recruiterBlastGroup.groupBy({ by: ['status'], where: { blastId: blast.id }, _count: { _all: true } }),
+    // Empty groups are not messages (REC-07): a completed send reads 100%.
+    recruiterMessageCounts(blast.id),
     blastOpenTotals(blast),
     prisma.recruiterBlastGroup.findMany({
       where: { blastId: blast.id },
@@ -43,10 +46,10 @@ export const GET = withErrorHandling(async (_req, { params }: { params: { id: st
 
   return NextResponse.json({
     blast: { id: blast.id, status: blast.status, scheduledAt: blast.scheduledAt, startedAt: blast.startedAt, completedAt: blast.completedAt, updatedAt: blast.updatedAt, runOn: blast.runOn, runOnChangedAt: blast.runOnChangedAt, note: blast.note },
-    counts: { total: Object.values(counts).reduce((n: number, v) => n + (v as number), 0), ...counts, REPLIED: replied },
+    counts: { total: Object.values(counts).reduce((n: number, v) => n + (v as number), 0), ...counts, REPLIED: vocabulary.replied, ACCEPTED: vocabulary.accepted },
     stats: {
-      messagesSent: groupTotals.find((g) => g.status === 'SENT')?._count._all ?? 0,
-      messagesTotal: groupTotals.reduce((n, g) => n + g._count._all, 0),
+      messagesSent: messageCounts.sent,
+      messagesTotal: messageCounts.total,
       opens: openTotals.opens,
       openedRecruiters: openTotals.openedRecruiters,
     },

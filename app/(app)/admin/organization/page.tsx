@@ -8,18 +8,22 @@ import {
   orgCounts,
   parseDays,
   totals,
-  userActivity,
+  userActivityReport,
 } from '@/lib/analytics/metrics';
 import { ApprovalsChart, DailyAreaChart, FailureRateChart } from '@/components/analytics/Charts';
 import { ViewWorkspaceButton } from '@/components/admin/ViewWorkspaceButton';
 import { SendLedger } from '@/components/admin/SendLedger';
 import { Suspense } from 'react';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
+import { DefinitionNote } from '@/components/analytics/DefinitionNote';
 import { windowStart } from '@/lib/analytics/series';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
+import { DefinitionChangedNote } from '@/components/ui/DefinitionChangedNote';
 
 export const dynamic = 'force-dynamic';
 
 const PERIODS = [7, 30, 90];
+const n = (v: number) => v.toLocaleString('en-IN');
 
 /** §127 Super Admin analytics. Every number is a live count — see lib/analytics/metrics.ts. */
 export default async function AdminOrganizationPage({
@@ -41,13 +45,13 @@ export default async function AdminOrganizationPage({
     params: { scope: 'org', ...(windowed ? { since: sinceIso } : {}), ...params },
   });
 
-  const [org, counts, t, series, campaigns, users, approvals] = await Promise.all([
+  const [org, counts, t, series, campaigns, activity, approvals] = await Promise.all([
     prisma.organization.findUnique({ where: { id: organizationId }, select: { name: true } }),
     orgCounts(organizationId, days),
     totals(scope),
     dailySeries(scope, days),
     campaignPerformance(scope, 10),
-    userActivity(organizationId, days),
+    userActivityReport(organizationId, days),
     approvalStats(scope, days),
   ]);
 
@@ -58,7 +62,8 @@ export default async function AdminOrganizationPage({
     { label: 'Contacts', value: counts.contacts, drill: drill('contacts', 'Contacts', {}, false) },
     { label: 'Datasets', value: counts.datasets, drill: drill('datasets', 'Data lists', {}, false) },
     { label: 'Campaigns', value: counts.campaigns, drill: drill('campaigns', 'Campaigns', {}, false) },
-    { label: 'Open conversations', value: t.openConversations, drill: drill('conversations', 'Open conversations', { view: 'open' }, false) },
+    { label: 'Needs reply', value: t.openConversations, warn: t.openConversations > 0, drill: drill('conversations', 'Conversations that need a reply', { view: 'needs-reply' }, false) },
+    { label: 'Awaiting reply', value: t.awaitingConversations, drill: drill('conversations', 'Conversations awaiting a reply', { view: 'awaiting-reply' }, false) },
     { label: 'Resolved', value: t.resolvedConversations, drill: drill('conversations', 'Resolved conversations', { view: 'resolved' }, false) },
     { label: 'Unread', value: t.unread, warn: t.unread > 0, drill: drill('conversations', 'Unread conversations', { view: 'unread' }, false) },
     { label: 'Follow-ups due', value: t.followUpsDue, warn: t.followUpsDue > 0, drill: drill('follow-ups', 'Follow-ups due', {}, false) },
@@ -102,6 +107,13 @@ export default async function AdminOrganizationPage({
             </div>
           </Drill>
         ))}
+      </div>
+      <DefinitionNote changed="14 Dec 2026">
+        &ldquo;Active&rdquo; now counts people who made a request or signed in during the period. It used to count sign-ins only, so a person whose session was still open (sessions last about 30 days) showed as inactive.
+      </DefinitionNote>
+
+      <div className="mt-3">
+        <DefinitionChanges page="organization" />
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
@@ -176,25 +188,35 @@ export default async function AdminOrganizationPage({
       <div className="panel mt-4 overflow-hidden">
         <div className="border-b border-border px-4 py-3">
           <div className="font-heading text-sm font-semibold">User activity</div>
-          <div className="text-xs text-muted-foreground">Audited actions and emails sent in the last {days} days</div>
+          <div className="text-xs text-muted-foreground">Audited decisions and changes, and emails sent, in the last {days} days. Emails sent is everything the person launched, from the send ledger: campaigns, Quick Send, Recruiter Bulk Send (a Bcc message is one email) and inbox replies.</div>
         </div>
+        <DefinitionChangedNote date="2026-12-14" className="m-3">
+          &ldquo;Actions&rdquo; used to count every audit row, and automatic ones (mailbox syncs, recruiter list edits, approval and notification emails) were most of them, so the busiest people were the ones who edit lists. It now counts decisions and changes only; the audit log has the same default view.
+        </DefinitionChangedNote>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-left text-[11px] uppercase tracking-wider text-muted-foreground">
               <tr>
                 <th className="px-4 py-2">User</th>
                 <th className="px-4 py-2">Role</th>
-                <th className="px-4 py-2">Last login</th>
-                <th className="px-4 py-2 text-right">Actions</th>
+                <th className="px-4 py-2">Last seen</th>
+                <th className="px-4 py-2 text-right" title="Decisions and changes by this person. Automatic housekeeping (mailbox syncs, list edits, notification emails) is not counted.">Actions</th>
                 <th className="px-4 py-2 text-right">Emails sent</th>
                 <th className="px-4 py-2" />
               </tr>
             </thead>
             <tbody>
-              {users.map((u) => (
-                <UserRow key={u.id} user={u} drill={drill} />
+              {activity.rows.map((u) => (
+                <UserRow key={u.id} user={u} drill={drill} days={days} />
               ))}
             </tbody>
+            <tfoot>
+              <tr className="border-t border-border text-xs text-muted-foreground">
+                <td className="px-4 py-2" colSpan={4}>Total sent by everyone (send ledger){activity.emailsUnattributed > 0 ? ` — ${n(activity.emailsUnattributed)} not attributed to a person` : ''}</td>
+                <td className="px-4 py-2 text-right font-medium tabular-nums text-foreground">{activity.emailsTotal ? <Drill spec={drill('ledger', 'Everything sent', { days, only: 'sent' }, false)}>{n(activity.emailsTotal)}</Drill> : 0}</td>
+                <td className="px-4 py-2" />
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>
@@ -235,9 +257,11 @@ function ChartCard({ title, hint, children }: { title: string; hint: React.React
 async function UserRow({
   user,
   drill,
+  days,
 }: {
-  user: { id: string; name: string; email: string; role: string; status: string; lastLoginAt: Date | null; actions: number; emailsSent: number };
+  user: { id: string; name: string; email: string; role: string; status: string; lastLoginAt: Date | null; lastSeenAt: Date | null; actions: number; emailsSent: number; emailsBySource: { campaign: number; quickSend: number; recruiter: number; inboxReply: number } };
   drill: (kind: string, title: string, params?: Record<string, string | number | undefined>, windowed?: boolean) => DrillSpec;
+  days: number;
 }) {
   const workspace = await prisma.workspace.findFirst({ where: { ownerId: user.id }, select: { id: true } });
   return (
@@ -250,10 +274,15 @@ async function UserRow({
         <span className={`badge ${user.status === 'ACTIVE' ? 'badge-neutral' : 'badge-danger'}`}>{user.role}</span>
       </td>
       <td className="px-4 py-2 text-muted-foreground">
-        {user.lastLoginAt ? user.lastLoginAt.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }) : 'never'}
+        {user.lastSeenAt ?? user.lastLoginAt
+          ? (user.lastSeenAt ?? user.lastLoginAt)!.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })
+          : 'never'}
+        {!user.lastSeenAt && user.lastLoginAt && <span className="ml-1 text-xs text-faint">(sign-in)</span>}
       </td>
       <td className="px-4 py-2 text-right tabular-nums">{user.actions ? <Drill spec={drill('audit-actions', `${user.name} · actions`, { userId: user.id })}>{user.actions}</Drill> : user.actions}</td>
-      <td className="px-4 py-2 text-right tabular-nums">{user.emailsSent ? <Drill spec={drill('emails-sent', `${user.name} · emails sent`, { userId: user.id })}>{user.emailsSent}</Drill> : user.emailsSent}</td>
+      <td className="px-4 py-2 text-right tabular-nums" title={`Campaigns ${user.emailsBySource.campaign}, Quick Send ${user.emailsBySource.quickSend}, Recruiter Bulk Send ${user.emailsBySource.recruiter}, inbox replies ${user.emailsBySource.inboxReply}`}>
+        {user.emailsSent ? <Drill spec={drill('ledger', `${user.name} · emails sent`, { user: user.id, days, only: 'sent' }, false)}>{n(user.emailsSent)}</Drill> : 0}
+      </td>
       <td className="px-4 py-2 text-right">{workspace && <ViewWorkspaceButton workspaceId={workspace.id} />}</td>
     </tr>
   );

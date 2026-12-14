@@ -70,6 +70,28 @@ export async function blastsOpenTotals(blasts: { id: string; mode: string }[]): 
   return totals;
 }
 
+/**
+ * The recruiters of one INDIVIDUAL send that count as opened, most readings first: exactly the rows
+ * blastsOpenTotals() counts for the "Recruiters who opened" tile (REC-01), so the list behind the tile
+ * has the number clicked. Read through countedOpens(), never from the raw counter, which also holds
+ * scanner hits and hits on bounced mail.
+ */
+export async function openedRecipients(blastId: string, search?: string | null): Promise<{ id: string; opens: CountedOpens }[]> {
+  const rows = await prisma.recruiterBlastRecipient.findMany({
+    where: {
+      blastId,
+      openCount: { gt: 0 },
+      ...(search ? { OR: [{ email: { contains: search, mode: 'insensitive' } }, { name: { contains: search, mode: 'insensitive' } }] } : {}),
+    },
+    select: { id: true, email: true, status: true, sentAt: true, openedAt: true, openCount: true, repliedAt: true, group: { select: { sentAt: true, lastOpenedAt: true } } },
+  });
+  return rows
+    .map((r) => ({ r, opens: recipientOpens(r) }))
+    .filter(({ opens }) => opens.count > 0)
+    .sort((a, b) => (b.r.repliedAt?.getTime() ?? -Infinity) - (a.r.repliedAt?.getTime() ?? -Infinity) || b.opens.count - a.opens.count || a.r.email.localeCompare(b.r.email))
+    .map(({ r, opens }) => ({ id: r.id, opens }));
+}
+
 export async function blastOpenTotals(blast: { id: string; mode: string }): Promise<OpenTotals> {
   return (await blastsOpenTotals([blast])).get(blast.id)!;
 }

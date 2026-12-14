@@ -202,7 +202,7 @@ function TrendTip({ active, payload, series, weekly }: { active?: boolean; paylo
  * and clicking a colour opens that colour's own list. Hovering a bar says, per colour, how many emails, to how many
  * different people, from how many campaigns or sends (`detail`).
  */
-export function BarTrend({ points, height = 220, drill, label = 'Sent', color = 'hsl(var(--primary) / 0.5)', extras = [], detail }: { points: { day: string; value: number }[]; height?: number; drill?: DrillSpec; label?: string; /** The main series' colour when stacked. */ color?: string; extras?: TrendExtra[]; /** Hover details of the main series. */ detail?: TrendDetail }) {
+export function BarTrend({ points, height = 220, drill, label = 'Sent', color = 'hsl(var(--primary))', extras = [], detail }: { points: { day: string; value: number }[]; height?: number; drill?: DrillSpec; label?: string; /** The main series' colour when stacked. */ color?: string; extras?: TrendExtra[]; /** Hover details of the main series. */ detail?: TrendDetail }) {
   const [picked, setPicked] = useState<DrillSpec | null>(null);
   const weekly = points.length > 14;
   const stacked = extras.length > 0;
@@ -253,9 +253,9 @@ export function BarTrend({ points, height = 220, drill, label = 'Sent', color = 
         </div>
       )}
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 18, right: 4, left: -18, bottom: 0 }} barCategoryGap="22%">
+        <BarChart data={data} margin={{ top: 18, right: 4, left: 0, bottom: 0 }} barCategoryGap="22%">
           <XAxis dataKey="label" tick={ranged ? rangeTick : { fill: 'hsl(var(--faint))', fontSize: 11 }} height={ranged ? 40 : 30} axisLine={false} tickLine={false} />
-          <YAxis allowDecimals={false} tick={{ fill: 'hsl(var(--faint))', fontSize: 11 }} axisLine={false} tickLine={false} width={44} />
+          <YAxis allowDecimals={false} tick={{ fill: 'hsl(var(--faint))', fontSize: 11 }} axisLine={false} tickLine={false} width={40} />
           <Tooltip cursor={{ fill: 'hsl(var(--elevated))', radius: 10 } as never} content={<TrendTip series={tipSeries} weekly={weekly} />} />
           <Bar
             dataKey="value"
@@ -294,13 +294,16 @@ export function Donut({ slices, centerLabel }: { slices: { label: string; value:
   return (
     <div>
       <div className="relative mx-auto h-44 w-44">
+        {/* The legend underneath lists every slice with its number, so the drawing is hidden from screen readers (its sectors have no names). */}
+        <div className="h-full w-full" aria-hidden="true">
         <ResponsiveContainer width="100%" height="100%">
-          <PieChart>
-            <Pie data={data} dataKey="value" nameKey="label" innerRadius="70%" outerRadius="100%" paddingAngle={total ? 3 : 0} cornerRadius={8} stroke="none" animationDuration={1000} startAngle={90} endAngle={-270}>
+          <PieChart accessibilityLayer={false}>
+            <Pie data={data} dataKey="value" nameKey="label" rootTabIndex={-1} innerRadius="70%" outerRadius="100%" paddingAngle={total ? 3 : 0} cornerRadius={8} stroke="none" animationDuration={1000} startAngle={90} endAngle={-270}>
               {data.map((s) => <Cell key={s.label} fill={s.color} />)}
             </Pie>
           </PieChart>
         </ResponsiveContainer>
+        </div>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
           <span className="font-heading text-2xl font-bold text-foreground"><CountUp value={total.toLocaleString('en-IN')} /></span>
           <span className="text-[11px] text-faint">{centerLabel}</span>

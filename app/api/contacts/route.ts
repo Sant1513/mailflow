@@ -5,9 +5,9 @@ import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { resolveWorkspaceId } from '@/lib/permissions/workspace';
 import { pageInfo, parsePaging } from '@/lib/api/paging';
-import { lastEmailed, recentlyEmailedKeys } from '@/lib/recruiterSend/recent';
+import { lastEmailed, recentlyEmailedKeysSql } from '@/lib/recruiterSend/recent';
 import { emailKey } from '@/lib/recruiterSend/emailKey';
-import { emailedCondition, likeContains, parseEmailedFilter, toLastEmailedInfo } from '@/lib/contacts/recentEmailed';
+import { emailedConditionSql, likeContains, parseEmailedFilter, toLastEmailedInfo } from '@/lib/contacts/recentEmailed';
 
 /**
  * Contacts of the workspace, newest activity first: ?q= search, ?page=&pageSize= paging, with the total.
@@ -29,8 +29,7 @@ export const GET = withErrorHandling(async (req) => {
     ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' as const } }, { primaryEmail: { contains: q, mode: 'insensitive' as const } }] } : {}),
   };
 
-  const keys = emailed.mode === 'any' ? [] : [...(await recentlyEmailedKeys(session.organizationId, emailed.days)).keys()];
-  const cond = emailedCondition(Prisma.sql`"primaryEmail"`, emailed.mode, keys);
+  const cond = emailed.mode === 'any' ? null : emailedConditionSql(Prisma.sql`"primaryEmail"`, emailed.mode, recentlyEmailedKeysSql(session.organizationId, emailed.days));
 
   let contacts;
   let total: number;

@@ -113,7 +113,9 @@ export async function chainCandidates(rootId: string, workspaceId?: string | nul
     }
     by.set(email, c);
   }
-  const list = [...by.values()].filter((c) => c.sent).map(({ sent: _sent, ...c }) => c);
+  // A recruiter whose only row is BOUNCED has no SENT row but is still part of the chain: kept, so the panel counts every bounced recruiter
+  // (it showed 64 where 760 had bounced). A bounced recruiter is never in a segment (segmentOf) and is never emailed again.
+  const list = [...by.values()].filter((c) => c.sent || c.bounced).map(({ sent: _sent, ...c }) => c);
   if (workspaceId && list.length) {
     const blocked = await suppressedKeys(workspaceId, list.map((c) => c.email));
     for (const c of list) c.suppressed = blocked.has(emailKey(c.email));

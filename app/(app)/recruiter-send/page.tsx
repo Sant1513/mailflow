@@ -8,6 +8,8 @@ import { MailboxUsage } from '@/components/admin/MailboxUsage';
 import { STATUS_STYLE } from '@/lib/recruiterSend/ui';
 import { ListPager } from '@/components/ui/ListPager';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
+import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
+import { fmtDate, fmtDateTime } from '@/lib/format';
 
 interface Row {
   id: string;
@@ -22,6 +24,13 @@ interface Row {
   recipients: number;
   sent: number;
   skipped: number;
+  /** The Recruiter vocabulary (lib/metrics/recruiter.ts). */
+  accepted: number;
+  delivered: number;
+  bounced: number;
+  failed: number;
+  waiting: number;
+  replied: number;
   messagesSent: number;
   opens: number;
   openedRecruiters: number | null;
@@ -80,6 +89,8 @@ export default function RecruiterSendList() {
         </button>
       </div>
 
+      <DefinitionChanges page="recruiter" />
+
       {error && <p className="text-sm text-red-600">{error}</p>}
       {!rows && !error && <LoadingScreen />}
       {rows && rows.length === 0 && <p className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">No recruiter sends yet.</p>}
@@ -91,7 +102,8 @@ export default function RecruiterSendList() {
               <tr>
                 <th className="px-3 py-2 font-medium">Send</th>
                 <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium">Recruiters</th>
+                <th className="px-3 py-2 font-medium" title="Accepted: Gmail took the email. Delivered so far: accepted and not bounced.">Recruiters</th>
+                <th className="px-3 py-2 font-medium" title="Recruiters who replied: delivered recruiters who wrote back from the address that was emailed. A reply from a colleague or an alias is not counted here (it is in the Inbox).">Recruiters who replied</th>
                 <th className="px-3 py-2 font-medium">Opens</th>
                 <th className="px-3 py-2 font-medium" />
               </tr>
@@ -104,17 +116,27 @@ export default function RecruiterSendList() {
                       {r.name}
                     </Link>
                     <div className="text-xs text-muted-foreground">
-                      {r.mode === 'BCC' ? 'BCC groups' : 'Individual copies'} · {r.subject || '(no subject yet)'} · {new Date(r.createdAt).toLocaleDateString()}
+                      {r.mode === 'BCC' ? 'BCC groups' : 'Individual copies'} · {r.subject || '(no subject yet)'} · {fmtDate(r.createdAt)}
                     </div>
                     {r.note && <div className="mt-1 text-xs text-amber-700 dark:text-amber-400">{r.note}</div>}
                   </td>
                   <td className="px-3 py-2">
                     <span className={`rounded px-1.5 py-0.5 text-xs ${STATUS_STYLE[r.status] ?? ''}`}>{r.status.toLowerCase()}</span>
-                    {r.status === 'SCHEDULED' && r.scheduledAt && <div className="mt-1 text-xs text-muted-foreground">{new Date(r.scheduledAt).toLocaleString()}</div>}
+                    {r.status === 'SCHEDULED' && r.scheduledAt && <div className="mt-1 text-xs text-muted-foreground">{fmtDateTime(r.scheduledAt)}</div>}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2">
-                    {r.sent.toLocaleString()} sent / {r.recipients.toLocaleString()}
-                    {r.skipped > 0 && <div className="text-xs text-muted-foreground">{r.skipped} skipped</div>}
+                    {r.accepted.toLocaleString()} accepted / {r.recipients.toLocaleString()}
+                    <div className="text-xs text-muted-foreground">
+                      {r.delivered.toLocaleString()} delivered so far{r.bounced > 0 && <> · {r.bounced.toLocaleString()} bounced</>}
+                    </div>
+                    {(r.skipped > 0 || r.failed > 0 || r.waiting > 0) && (
+                      <div className="text-xs text-muted-foreground">
+                        {[r.skipped > 0 ? `${r.skipped.toLocaleString()} skipped` : null, r.failed > 0 ? `${r.failed.toLocaleString()} failed` : null, r.waiting > 0 ? `${r.waiting.toLocaleString()} waiting` : null].filter(Boolean).join(' · ')}
+                      </div>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2">
+                    {r.replied.toLocaleString()}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2">
                     {r.mode === 'INDIVIDUAL' ? `${r.openedRecruiters ?? 0} recruiters` : <span className="text-muted-foreground" title="Opens aren't tracked for BCC sends">—</span>}

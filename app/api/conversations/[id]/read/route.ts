@@ -17,6 +17,10 @@ export const POST = withErrorHandling(async (req, { params }: { params: { id: st
   const conversation = await loadConversationForSession(session, params.id);
   if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
+  // "View as" is read-only (ADM-10): a Super Admin looking at someone's inbox must not clear the
+  // owner's unread flags. The page posts this on open, so answer "unchanged" rather than an error.
+  if (session.viewingAs) return NextResponse.json({ ok: true, unchanged: true });
+
   const { read } = schema.parse(await req.json().catch(() => ({})));
   // Read/unread is the owner's inbox state: a teammate only viewing (or working an assigned
   // conversation from another inbox) doesn't clear the owner's unread badge.

@@ -9,6 +9,7 @@ import { latestVersionOf } from '@/lib/templates/access';
 import { CampaignStatus } from '@prisma/client';
 import { snapshotFromTemplate } from '@/lib/documents/campaign';
 import { MAX_DOCUMENTS_PER_CAMPAIGN } from '@/lib/documents/types';
+import { forViewer } from '@/lib/campaigns/reviewerRemarks';
 
 export const GET = withErrorHandling(async (req) => {
   const session = await requireSession();
@@ -50,7 +51,7 @@ export const GET = withErrorHandling(async (req) => {
     const o = countTracking(c.id, 'OPEN');
     const k = countTracking(c.id, 'CLICK');
     return {
-      ...c,
+      ...forViewer(c, session.role),
       tracking: {
         /** Unique people who opened / clicked (the rate is based on these). */
         opens: o.unique,

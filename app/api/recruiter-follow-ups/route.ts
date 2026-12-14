@@ -6,6 +6,7 @@ import { audit } from '@/lib/audit/log';
 import { allowedMailboxIds, loadBlast, requireBlastAdmin, requireBlastReader } from '@/lib/recruiterSend/access';
 import { orgOfSend } from '@/lib/orgs/units';
 import { blastsOpenTotals } from '@/lib/recruiterSend/openStats';
+import { recruiterRepliedWhere } from '@/lib/metrics/recruiter';
 import { applyAudience, FOLLOW_UP_SEGMENTS, followUpSubject, LEGACY_AUDIENCES, NOT_REPLIED_SEGMENTS, parseSegments } from '@/lib/recruiterSend/followUp';
 
 /**
@@ -19,7 +20,7 @@ export const dynamic = 'force-dynamic';
 export const GET = withErrorHandling(async () => {
   const session = await requireBlastReader();
   const scope = { organizationId: session.organizationId, ...(session.role === 'SUPER_ADMIN' ? {} : { workspaceId: session.workspaceId! }) };
-  const [finished, followUps] = await Promise.all([
+  const [finished, followUps, finishedTotal, followUpsTotal] = await Promise.all([
     prisma.recruiterBlast.findMany({
       where: { ...scope, status: 'COMPLETED' },
       orderBy: [{ completedAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }],
@@ -32,6 +33,9 @@ export const GET = withErrorHandling(async () => {
       take: 100,
       select: { id: true, name: true, subject: true, mode: true, status: true, round: true, rootBlastId: true, parentBlastId: true, followUpAudience: true, createdAt: true, startedAt: true, completedAt: true, scheduledAt: true, note: true },
     }),
+    // Lists are capped at 100: the totals let the page say so (REC-15)
+    prisma.recruiterBlast.count({ where: { ...scope, status: 'COMPLETED' } }),
+    prisma.recruiterBlast.count({ where: { ...scope, parentBlastId: { not: null } } }),
   ]);
   const ids = [...new Set([...finished.map((b) => b.id), ...followUps.map((b) => b.id)])];
   const parentIds = [...new Set(followUps.map((f) => f.parentBlastId!))];
@@ -39,7 +43,7 @@ export const GET = withErrorHandling(async () => {
   const [counts, replied, openTotals, children, parents] = ids.length
     ? await Promise.all([
         prisma.recruiterBlastRecipient.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, status: 'SENT' }, _count: { _all: true } }),
-        prisma.recruiterBlastRecipient.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, repliedAt: { not: null } }, _count: { _all: true } }),
+        prisma.recruiterBlastRecipient.groupBy({ by: ['blastId'], where: { blastId: { in: ids }, ...recruiterRepliedWhere }, _count: { _all: true } }),
         // "Opened" is counted by lib/recruiterSend/opens.ts: bounced and scanner hits are not opens.
         blastsOpenTotals(ids.map((id) => ({ id, mode: modeOf.get(id) ?? 'INDIVIDUAL' }))),
         prisma.recruiterBlast.groupBy({ by: ['parentBlastId'], where: { parentBlastId: { in: ids } }, _count: { _all: true } }),
@@ -49,6 +53,7 @@ export const GET = withErrorHandling(async () => {
   const n = (rows: { blastId: string; _count: { _all: number } }[], id: string) => rows.find((r) => r.blastId === id)?._count._all ?? 0;
   const stats = (id: string) => ({ sent: n(counts, id), replied: n(replied, id), opened: openTotals.get(id)?.openedRecruiters ?? 0 });
   return NextResponse.json({
+    totals: { sources: finishedTotal, followUps: followUpsTotal, cap: 100 },
     sources: finished
       .map((b) => ({ ...b, ...stats(b.id), followUps: children.find((c) => c.parentBlastId === b.id)?._count._all ?? 0 }))
       // Nothing was sent: nobody to follow up.

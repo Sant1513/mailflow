@@ -14,7 +14,7 @@
   --elevated: 240 6% 95%;            /* #f1f1f3  raised rows / hover        */
   --muted: 240 6% 96.5%;             /* #f5f5f7  subtle surface             */
   --muted-foreground: 240 4% 34%;    /* #52525a  body copy                  */
-  --faint: 240 4% 52%;               /* #7f7f87  captions / metadata        */
+  --faint: 240 4% 43%;               /* #69697a  captions / metadata: 5.4:1 on white, 4.8:1 on the page grey (was 3.9 / 3.5) */
   --foreground: 240 10% 7%;          /* #101014  headings / strong text     */
 
   --border: 240 6% 89%;              /* #e1e1e6  visible borders            */
@@ -39,6 +39,8 @@
   --success: 160 84% 30%;            /* emerald-700 for contrast on white   */
   --warning: 32 95% 38%;             /* amber-700                           */
   --info: 221 83% 45%;               /* blue-700                            */
+  --success-text: 160 84% 22%;       /* status-pill text: 5.1:1 on the tinted pill (the plain token was 3.5) */
+  --warning-text: 32 95% 28%;        /* status-pill text: 5.0:1 on the tinted pill (the plain token was 3.4) */
 
   --ring: 348 97% 47%;
   --radius-card: 16px;
@@ -61,7 +63,7 @@
   --elevated: 240 6% 13%;           /* #1f1f23  raised rows / hover        */
   --muted: 240 5% 10%;              /* #18181b  subtle surface            */
   --muted-foreground: 240 5% 65%;   /* #a1a1aa  body copy                 */
-  --faint: 240 4% 46%;              /* #71717a  captions / metadata       */
+  --faint: 240 4% 56%;              /* #8b8b94  captions / metadata: 5.5:1 on the card (was 3.9) */
   --foreground: 60 5% 96%;          /* #f5f5f4  headings / strong text    */
 
   --border: 0 0% 100% / 0.10;       /* white hairlines on glass           */
@@ -73,6 +75,8 @@
   --ring: 348 97% 50%;
   --success: 160 64% 52%;           /* emerald-400                        */
   --warning: 43 96% 56%;            /* amber-400                          */
+  --success-text: 160 64% 52%;
+  --warning-text: 43 96% 56%;
   --info: 240 5% 72%;               /* neutral zinc (dark mode: black + Masai red only, no blue) */
 
   /* Pills, active tabs and primary buttons: Masai red, like the light theme's accent. */
@@ -223,8 +227,8 @@
     @apply inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium;
   }
   .badge-neutral { @apply bg-muted text-muted-foreground; }
-  .badge-success { @apply bg-success/15 text-success; }
-  .badge-warning { @apply bg-warning/15 text-warning; }
+  .badge-success { @apply bg-success/15; color: hsl(var(--success-text)); }
+  .badge-warning { @apply bg-warning/15; color: hsl(var(--warning-text)); }
   .badge-danger  { @apply bg-destructive/15 text-primary; }
   .badge-info    { @apply bg-info/15 text-info; }
 

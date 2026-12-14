@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, type RetentionPolicyInput } from '@/lib/retention/policy';
+import type { AuditPurgeInfo } from '@/lib/retention/auditPurge';
 
 interface Preview {
   messageBodies: number;
@@ -13,6 +14,7 @@ interface Preview {
 interface Loaded {
   policy: RetentionPolicyInput & { updatedAt: string | null; updatedBy: string | null };
   preview: Preview;
+  auditPurge?: AuditPurgeInfo;
 }
 
 const FIELDS: { key: keyof RetentionPolicyInput; label: string; hint: string; previewKey: keyof Preview; previewLabel: string }[] = [
@@ -33,11 +35,13 @@ const FIELDS: { key: keyof RetentionPolicyInput; label: string; hint: string; pr
   {
     key: 'auditLogDays',
     label: 'Audit log rows',
-    hint: 'Delete audit-log entries older than this.',
+    hint: 'Audit-log entries are deleted by the nightly clean-up after 365 days at the latest. A longer number here keeps them longer; a shorter one has no effect.',
     previewKey: 'auditLogs',
     previewLabel: 'audit rows',
   },
 ];
+
+const fmtDay = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 
 /** §130 — configure retention, see exactly what it would touch. Saving never deletes anything. */
 export function RetentionPanel({ readOnly }: { readOnly: boolean }) {
@@ -48,6 +52,7 @@ export function RetentionPanel({ readOnly }: { readOnly: boolean }) {
     auditLogDays: '',
   });
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [purge, setPurge] = useState<AuditPurgeInfo | null>(null);
   const [busy, setBusy] = useState(false);
 
   function toInput(): RetentionPolicyInput | { error: string } {
@@ -76,6 +81,7 @@ export function RetentionPanel({ readOnly }: { readOnly: boolean }) {
     const json: Loaded = await res.json();
     setLoaded(json);
     setPreview(json.preview);
+    setPurge(json.auditPurge ?? null);
     setDraft({
       messageBodyDays: json.policy.messageBodyDays?.toString() ?? '',
       emailJobBodyDays: json.policy.emailJobBodyDays?.toString() ?? '',
@@ -102,6 +108,7 @@ export function RetentionPanel({ readOnly }: { readOnly: boolean }) {
     }
     const json: Loaded = await res.json();
     setPreview(json.preview);
+    setPurge(json.auditPurge ?? null);
     toast.success('Preview updated — nothing was changed');
   }
 
@@ -126,6 +133,7 @@ export function RetentionPanel({ readOnly }: { readOnly: boolean }) {
     const json: Loaded = await res.json();
     setLoaded(json);
     setPreview(json.preview);
+    setPurge(json.auditPurge ?? null);
     toast.success('Retention policy saved and audited');
   }
 
@@ -151,6 +159,17 @@ export function RetentionPanel({ readOnly }: { readOnly: boolean }) {
                 {f.label}
               </label>
               <p className="mt-1 text-xs text-muted-foreground">{f.hint}</p>
+              {f.key === 'auditLogDays' && purge && (
+                <p className="mt-2 text-xs" data-audit-purge>
+                  <span className="text-faint">In effect: </span>
+                  <span className="font-semibold">{purge.keepDays} days</span>
+                  <span className="text-faint">
+                    {purge.oldestAt && purge.firstPurgeOn
+                      ? ` · oldest entry ${fmtDay(purge.oldestAt)} · ${purge.purgeDue ? 'older entries are deleted by the next nightly run' : `first deletion ${fmtDay(purge.firstPurgeOn)}`}`
+                      : ' · no entries yet'}
+                  </span>
+                </p>
+              )}
               {preview && (
                 <p className="mt-2 text-xs">
                   <span className="text-faint">Would affect now: </span>
@@ -190,7 +209,7 @@ export function RetentionPanel({ readOnly }: { readOnly: boolean }) {
         <span className="text-xs text-faint">
           {loaded.policy.updatedAt
             ? `Last set ${new Date(loaded.policy.updatedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}${loaded.policy.updatedBy ? ` by ${loaded.policy.updatedBy}` : ''}`
-            : 'No policy set — everything is kept forever.'}
+            : 'No policy set — message and email bodies are kept forever; audit entries are deleted after 365 days.'}
         </span>
       </div>
     </div>

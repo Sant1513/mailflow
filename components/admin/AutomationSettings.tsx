@@ -12,6 +12,8 @@ interface Loaded {
   settings: OrgSettings;
   mailboxes: { id: string; emailAddress: string; ownerName: string | null }[];
   users: { id: string; name: string | null; email: string; role: string }[];
+  /** "On, but nobody to send it to" (lib/digest/recipients.ts); null when fine. */
+  warnings?: { daily: string | null; weekly: string | null };
   intents: (keyof typeof INTENT_TAGS)[];
 }
 
@@ -162,6 +164,7 @@ export function AutomationSettings({ readOnly }: { readOnly: boolean }) {
             <button onClick={() => run('test-slack-digest')} disabled={busy !== null || !s.digest.slack} className="btn-secondary !py-1.5 text-xs">{busy === 'test-slack-digest' ? 'Posting…' : 'Send test to Slack'}</button>
           </div>
         </div>
+        {data.warnings?.daily && <p role="alert" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning" data-report-warning="daily">{data.warnings.daily}</p>}
         <div className="grid gap-2 sm:grid-cols-3">
           <Toggle checked={s.digest.enabled} disabled={off} onChange={(v) => save({ digest: { enabled: v } })} label="Send the daily report" hint="Turn the 8 PM email and Slack post on or off." />
           <Toggle checked={s.digest.emailAdmins} disabled={off || !s.digest.enabled || (s.digest.to ?? []).length > 0} onChange={(v) => save({ digest: { emailAdmins: v } })} label="Email all admins (Bcc)" hint="Used only when no To address is set below." />
@@ -200,6 +203,7 @@ export function AutomationSettings({ readOnly }: { readOnly: boolean }) {
             <button onClick={() => run('test-slack-report')} disabled={busy !== null || !s.weeklyReport.slack} className="btn-secondary !py-1.5 text-xs">{busy === 'test-slack-report' ? 'Posting…' : 'Send test to Slack'}</button>
           </div>
         </div>
+        {data.warnings?.weekly && <p role="alert" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning" data-report-warning="weekly">{data.warnings.weekly}</p>}
         <div className="grid gap-2 sm:grid-cols-3">
           <Toggle checked={s.weeklyReport.enabled} disabled={off} onChange={(v) => save({ weeklyReport: { enabled: v } })} label="Send the weekly report" hint="Turn the Monday email on or off." />
           <Toggle checked={s.weeklyReport.emailSuperAdmins} disabled={off || !s.weeklyReport.enabled} onChange={(v) => save({ weeklyReport: { emailSuperAdmins: v } })} label="Email Super Admins" hint="Every Super Admin in the organisation." />

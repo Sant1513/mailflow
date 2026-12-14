@@ -191,6 +191,11 @@ export interface ScanStatus {
   /** Mailboxes MailFlow cannot read (disconnected, expired, or no stored access): their bounces are NOT being captured. */
   unreadable: { email: string; status: string }[];
   notices: number;
+  /**
+   * Set when the list was cut to one user's own mailboxes (everyone but a Super Admin): how many OTHER
+   * mailboxes are failing or unreadable, as a number only, never their addresses (ADM-26).
+   */
+  othersNotChecked?: number;
   /** One line per mailbox (only when asked for: the super-admin panel). */
   mailboxes?: MailboxStatus[];
 }
@@ -211,7 +216,7 @@ export interface MailboxStatus {
   suppressions: { total: number; bounced: number; complaints: number; unsubscribed: number; byCategory: Record<string, number> };
 }
 
-export async function scanStatus(organizationId: string, now = Date.now(), opts: { mailboxes?: boolean } = {}): Promise<ScanStatus> {
+export async function scanStatus(organizationId: string, now = Date.now(), opts: { mailboxes?: boolean; viewerUserId?: string } = {}): Promise<ScanStatus> {
   const all = await prisma.emailProviderAccount.findMany({
     where: { organizationId },
     select: { emailAddress: true, userId: true, status: true, refreshTokenEnc: true, bounceScanAt: true, bounceScanError: true, bounceScanNotices: true },
@@ -219,14 +224,20 @@ export async function scanStatus(organizationId: string, now = Date.now(), opts:
   });
   const readable = all.filter((a) => a.status === 'CONNECTED' && a.refreshTokenEnc);
   const times = readable.map((a) => a.bounceScanAt?.getTime()).filter((t): t is number => typeof t === 'number');
+  // The totals are organisation-wide numbers; the NAMES of failing / unreadable mailboxes are shown only
+  // for the viewer's own mailboxes when `viewerUserId` is given (a Super Admin sees all of them).
+  const failing = readable.filter((a) => a.bounceScanError);
+  const unreadable = all.filter((a) => !(a.status === 'CONNECTED' && a.refreshTokenEnc));
+  const mine = <T extends { userId: string }>(list: T[]) => (opts.viewerUserId ? list.filter((a) => a.userId === opts.viewerUserId) : list);
   return {
     connected: readable.length,
     fresh: readable.filter((a) => a.bounceScanAt && now - a.bounceScanAt.getTime() < 3600_000).length,
     never: readable.filter((a) => !a.bounceScanAt).length,
     oldest: times.length ? new Date(Math.min(...times)).toISOString() : null,
     newest: times.length ? new Date(Math.max(...times)).toISOString() : null,
-    failing: readable.filter((a) => a.bounceScanError).map((a) => ({ email: a.emailAddress, error: a.bounceScanError! })),
-    unreadable: all.filter((a) => !(a.status === 'CONNECTED' && a.refreshTokenEnc)).map((a) => ({ email: a.emailAddress, status: a.status === 'CONNECTED' ? 'NO ACCESS SAVED' : a.status })),
+    failing: mine(failing).map((a) => ({ email: a.emailAddress, error: a.bounceScanError! })),
+    unreadable: mine(unreadable).map((a) => ({ email: a.emailAddress, status: a.status === 'CONNECTED' ? 'NO ACCESS SAVED' : a.status })),
+    ...(opts.viewerUserId ? { othersNotChecked: failing.length + unreadable.length - mine(failing).length - mine(unreadable).length } : {}),
     notices: all.reduce((n, a) => n + a.bounceScanNotices, 0),
     ...(opts.mailboxes ? { mailboxes: await mailboxLines(organizationId, all) } : {}),
   };

@@ -4,6 +4,7 @@ import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { resolveWorkspaceId } from '@/lib/permissions/workspace';
 import { BatchStatus, Prisma } from '@prisma/client';
+import { intParam } from '@/lib/api/paging';
 
 /**
  * §40 batches across the workspace: queue progress per batch, newest first.
@@ -18,8 +19,8 @@ export const GET = withErrorHandling(async (req) => {
   const workspaceId = await resolveWorkspaceId(session, url.searchParams.get('workspaceId'));
   const status = url.searchParams.get('status') ?? 'all';
   const q = url.searchParams.get('q')?.trim();
-  const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
-  const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get('pageSize') ?? '25')));
+  const page = intParam(url.searchParams.get('page'), 1);
+  const pageSize = intParam(url.searchParams.get('pageSize'), 25, 1, 100);
 
   const where: Prisma.BatchWhereInput = {
     campaign: { workspaceId },
@@ -27,7 +28,7 @@ export const GET = withErrorHandling(async (req) => {
     ...(q ? { OR: [{ label: { contains: q, mode: 'insensitive' } }, { campaign: { name: { contains: q, mode: 'insensitive' } } }] } : {}),
   };
 
-  const [batches, total, active] = await Promise.all([
+  const [batches, total, active, paused] = await Promise.all([
     prisma.batch.findMany({
       where,
       orderBy: { createdAt: 'desc' },
@@ -50,6 +51,8 @@ export const GET = withErrorHandling(async (req) => {
     }),
     prisma.batch.count({ where }),
     prisma.batch.count({ where: { campaign: { workspaceId }, status: { in: ACTIVE } } }),
+    // A paused batch is "active" but nothing moves: the page must not poll for it (CAMP-25).
+    prisma.batch.count({ where: { campaign: { workspaceId }, status: BatchStatus.PAUSED } }),
   ]);
 
   // Queued/sending counts per batch on this page, so progress is live rather than the cached counters alone.
@@ -66,6 +69,7 @@ export const GET = withErrorHandling(async (req) => {
     batches: batches.map((b) => ({ ...b, pendingCount: pendingBy.get(b.id) ?? 0 })),
     total,
     activeCount: active,
+    pausedCount: paused,
     page,
     pageSize,
     pageCount: Math.max(1, Math.ceil(total / pageSize)),

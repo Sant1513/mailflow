@@ -31,7 +31,8 @@ export async function GET(req: Request) {
     take: 1000,
   });
   if (overdue.length) {
-    await prisma.signingRequest.updateMany({ where: { id: { in: overdue.map((r) => r.id) } }, data: { status: 'EXPIRED' } });
+    // Re-checked in the write: a request signed between the read and this write stays SIGNED.
+    await prisma.signingRequest.updateMany({ where: { id: { in: overdue.map((r) => r.id) }, status: { in: ['SENT', 'VIEWED'] } }, data: { status: 'EXPIRED' } });
     for (const r of overdue) await syncSigningStatusToRecord(r.id, now);
   }
   const rowsRefreshed = await refreshWaitingDocuments(now);

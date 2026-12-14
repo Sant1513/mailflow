@@ -40,6 +40,16 @@ export function emailedCondition(expr: Prisma.Sql, mode: EmailedMode, keys: stri
   return Prisma.sql`NOT COALESCE(mailflow_email_key(${expr}) = ANY(${keys}::text[]), FALSE)`;
 }
 
+/**
+ * The same condition with the recently-emailed people as a SQL subquery (recentlyEmailedKeysSql) instead of an array of keys:
+ * the database does the matching, so a large organisation does not ship 100,000+ keys through every contact query.
+ */
+export function emailedConditionSql(expr: Prisma.Sql, mode: EmailedMode, keysQuery: Prisma.Sql): Prisma.Sql | null {
+  if (mode === 'any') return null;
+  const inSet = Prisma.sql`COALESCE(mailflow_email_key(${expr}) IN (${keysQuery}), FALSE)`;
+  return mode === 'within' ? inSet : Prisma.sql`NOT ${inSet}`;
+}
+
 /** Escapes % _ and \ for ILIKE, wrapped for "contains". */
 export function likeContains(text: string): string {
   return `%${text.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;

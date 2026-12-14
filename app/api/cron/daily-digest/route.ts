@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/client';
 import { cronAuthorised } from '@/lib/cron/auth';
-import { dispatchDailyReport } from '@/lib/digest/dispatch';
+import { dispatchDailyReportRecorded as dispatchDailyReport } from '@/lib/scheduled/instrument';
 import { syncOrgBounces } from '@/lib/email/bounces';
 import { sendRenewalReminders } from '@/lib/orgs/reminders';
 

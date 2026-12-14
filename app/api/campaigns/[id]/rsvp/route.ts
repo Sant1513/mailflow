@@ -7,6 +7,7 @@ import { requireCanWrite } from '@/lib/permissions/workspace';
 import { audit } from '@/lib/audit/log';
 import { loadCampaignForSession } from '@/lib/campaigns/context';
 import { defaultRsvpConfig, rsvpConfigSchema, type RsvpConfig } from '@/lib/rsvp/config';
+import { csvResponse, toCsv } from '@/lib/export/csv';
 
 /**
  * A campaign's RSVP buttons: settings (GET/PUT) and answers (GET, or ?format=csv to download).
@@ -19,11 +20,6 @@ function storedConfig(value: unknown): RsvpConfig | null {
   const parsed = rsvpConfigSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
-
-const csvCell = (v: unknown) => {
-  const s = v === null || v === undefined ? '' : String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
 
 export const GET = withErrorHandling(async (req, { params }: { params: { id: string } }) => {
   const session = await requireSession();
@@ -38,16 +34,16 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
       select: { email: true, answer: true, note: true, respondedAt: true, updatedAt: true, changes: true },
     });
     const label = new Map((config?.options ?? []).map((o) => [o.key, o.label]));
-    const lines = [
-      ['Email', 'Answer', 'Note', 'First answered', 'Last changed', 'Times changed'].join(','),
-      ...rows.map((r) => [r.email, label.get(r.answer) ?? r.answer, r.note, r.respondedAt.toISOString(), r.updatedAt.toISOString(), r.changes].map(csvCell).join(',')),
-    ];
-    return new NextResponse(lines.join('\r\n'), {
-      headers: {
-        'content-type': 'text/csv; charset=utf-8',
-        'content-disposition': `attachment; filename="rsvp-${campaign.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.csv"`,
-      },
-    });
+    // Email and note come from the public RSVP page, so anyone can type "=HYPERLINK(…)" there: the shared
+    // writer neutralises every cell that a spreadsheet could run as a formula (CAMP-12).
+    return csvResponse(
+      toCsv(
+        ['Email', 'Answer', 'Note', 'First answered', 'Last changed', 'Times changed'],
+        rows.map((r) => [r.email, label.get(r.answer) ?? r.answer, r.note, r.respondedAt.toISOString(), r.updatedAt.toISOString(), r.changes]),
+      ),
+      `rsvp-${campaign.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.csv`,
+      { shown: rows.length, total: rows.length },
+    );
   }
 
   const [counts, sent, responses, columns] = await Promise.all([

@@ -28,6 +28,16 @@ export const RECRUITER_REPEAT_DEFAULT_DAYS = 10;
 export const RECRUITER_REPEAT_MAX_DAYS = 90;
 export const RECRUITER_REPEAT_SHORT_DAYS = 7;
 
+/** A person's saved filter view on a dashboard page (lib/home/savedViews.ts). */
+export const savedViewSchema = z.object({
+  id: z.string().max(40),
+  name: z.string().max(40),
+  path: z.string().max(60),
+  query: z.string().max(200),
+  createdAt: z.string().max(40),
+});
+export type SavedView = z.infer<typeof savedViewSchema>;
+
 export const orgSettingsSchema = z.object({
   /** Mailbox that sends digests and reports; null = the organisation's oldest connected Gmail. */
   senderAccountId: z.string().nullable().default(null),
@@ -36,6 +46,9 @@ export const orgSettingsSchema = z.object({
   /** The report day (YYYY-MM-DD, IST) of the last 8 PM daily report sent. */
   lastDailyReportOn: z.string().nullable().default(null),
   lastWeeklyReportOn: z.string().nullable().default(null),
+  /** IST dates of the last deliverability digest and exceptions report (lib/scheduled): once a day, like the markers above. */
+  lastDeliverabilityDigestOn: z.string().nullable().default(null),
+  lastExceptionsReportOn: z.string().nullable().default(null),
   /** Day (YYYY-MM-DD, UTC) the free-plan usage warning last went out (lib/retention/housekeeping.ts). */
   lastUsageAlertOn: z.string().nullable().default(null),
   /**
@@ -75,6 +88,31 @@ export const orgSettingsSchema = z.object({
       slackChannel: z.string().trim().regex(/^$|^[CGD][A-Z0-9]{6,20}$/, 'A Slack channel ID looks like C09FEU43FK8').default(''),
     })
     .default({}),
+  /**
+   * The two alerts that arrive without anyone opening a page (lib/scheduled). They go to the daily report's recipients and Slack
+   * channel (`digest` above) and send only when something is wrong (the deliverability digest also sends a summary on Mondays).
+   * They run only when a timer calls their endpoint (scripts/pg-cron/pkg-e-jobs.sql, laptop-server JOBS).
+   */
+  alerts: z
+    .object({
+      deliverabilityDigest: z
+        .object({
+          enabled: z.boolean().default(true),
+          /** A mailbox is flagged when this share of its last 7 days of mail bounced... */
+          bounceFlagPct: z.number().min(1).max(50).default(10),
+          /** ...and it sent at least this many emails (a rate on 3 emails is not a signal). */
+          minSends: z.number().int().min(1).max(1000).default(30),
+        })
+        .default({}),
+      exceptionsReport: z
+        .object({
+          enabled: z.boolean().default(true),
+          /** Mail waiting, an approval pending or a mailbox unread for this long is an exception. */
+          staleAfterHours: z.number().int().min(1).max(24 * 14).default(24),
+        })
+        .default({}),
+    })
+    .default({}),
   triage: z
     .object({
       enabled: z.boolean().default(true),
@@ -110,6 +148,8 @@ export const orgSettingsSchema = z.object({
       repeatWindowDays: z.number().int().min(0).max(RECRUITER_REPEAT_MAX_DAYS).default(RECRUITER_REPEAT_DEFAULT_DAYS),
     })
     .default({}),
+  /** Saved filter views, by person (userId): written only by lib/home/savedViews.ts. Kept here so a settings save does not drop them. */
+  savedViews: z.record(z.string(), z.array(savedViewSchema).max(20)).default({}),
 });
 
 export type OrgSettings = z.infer<typeof orgSettingsSchema>;
