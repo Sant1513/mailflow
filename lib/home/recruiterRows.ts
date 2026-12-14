@@ -3,14 +3,17 @@ import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { recipientOpens } from '@/lib/recruiterSend/openStats';
 import type { TimeWindow } from '@/lib/home/filters';
-import { blastScopeSql, type HomeScope } from '@/lib/home/scope';
+import { blastScopeSql, metricScopeOf, type HomeScope } from '@/lib/home/scope';
+import { recruiterRepliedSql, recruiterSentFilter, type RecruiterAliases } from '@/lib/metrics/recruiter';
 
 /**
  * The Recruiter KPI row's rows (REC-06): the recruiters of the sends in the window who opened, replied, or are due a follow-up.
  * The count on a tile and the list behind it come from the same query fragment, so they cannot differ
  * (drill kind `home-recruiter`, lib/home/drill.ts). The window is the send time of the Gmail message.
  *
- *   replied    the address that was emailed has a reply recorded (RecruiterBlastRecipient.repliedAt), sent or bounced-later
+ *   replied    the metric dictionary's one Recruiter "Replied" (lib/metrics/recruiter.ts `recruiterRepliedSql`): a delivered recruiter
+ *              whose own address wrote back (RecruiterBlastRecipient.repliedAt). One row per recruiter per message, like the Recruiter
+ *              pages and /reports/outreach; a reply from a colleague's address is not counted (it is in the Inbox)
  *   followup   first-round recruiters, delivered (not bounced), no reply, the message is at least `FOLLOW_UP_AFTER_DAYS` old and
  *              nobody has started a follow-up round of that send
  *   opened     individual copies with at least one counted reading (lib/recruiterSend/opens.ts decides what counts)
@@ -21,9 +24,11 @@ export const FOLLOW_UP_AFTER_DAYS = 3;
 const FROM = Prisma.sql`FROM "RecruiterBlastRecipient" r JOIN "RecruiterBlastGroup" g ON g."id" = r."groupId" JOIN "RecruiterBlast" b ON b."id" = g."blastId"`;
 const inWindow = (win: TimeWindow) => Prisma.sql`g."status" = 'SENT' AND g."sentAt" >= ${utcTimestamp(win.from)} AND g."sentAt" < ${utcTimestamp(win.to)}`;
 
-/** `FROM … WHERE …` of the replied recruiters. */
+const ALIAS: RecruiterAliases = { blast: 'b', group: 'g', recipient: 'r' };
+
+/** `FROM … WHERE …` of the replied recruiters: the dictionary's Recruiter cohort (messages sent in the window) and its one "Replied". */
 export function repliedFrom(scope: HomeScope, win: TimeWindow): Prisma.Sql {
-  return Prisma.sql`${FROM} WHERE ${blastScopeSql(scope, 'b')} AND ${inWindow(win)} AND r."status" IN ('SENT', 'BOUNCED') AND r."repliedAt" IS NOT NULL`;
+  return Prisma.sql`${FROM} WHERE ${recruiterSentFilter(metricScopeOf(scope), win, ALIAS)} AND ${recruiterRepliedSql(ALIAS)}`;
 }
 
 /** `FROM … WHERE …` of the recruiters due a follow-up. */
@@ -71,8 +76,9 @@ export async function individualDelivered(scope: HomeScope, win: TimeWindow): Pr
   return Number(rows[0]?.n ?? 0);
 }
 
+/** Recruiters who replied: one per recruiter row of a message sent in the window (the same count as the Recruiter pages and Outreach). */
 export async function repliedCount(scope: HomeScope, win: TimeWindow): Promise<number> {
-  const rows = await prisma.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(DISTINCT lower(r."email")) AS n ${repliedFrom(scope, win)}`;
+  const rows = await prisma.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(*) AS n ${repliedFrom(scope, win)}`;
   return Number(rows[0]?.n ?? 0);
 }
 

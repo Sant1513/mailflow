@@ -4,6 +4,7 @@ import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { OPEN_TOO_FAST_MS } from '@/lib/email/botDetect';
 import { engagementCohortSql } from '@/lib/metrics/engagement';
 import { windowSql } from '@/lib/metrics/sql';
+import { recruiterRepliedSql, recruiterSentFilter, type RecruiterAliases } from '@/lib/metrics/recruiter';
 import type { MetricScope, MetricWindow } from '@/lib/metrics/types';
 import { ledgerSql, type LedgerSource } from '@/lib/analytics/sendLedger';
 
@@ -14,11 +15,12 @@ import { ledgerSql, type LedgerSource } from '@/lib/analytics/sendLedger';
  *
  *   Campaign and Quick Send   package B's engagement cohort (lib/metrics/engagement.ts): emails SENT in the window,
  *                             bounced / delivered / opened (a person, ≥ 60 s after the send) / replied (a person wrote in the thread).
- *   Recruiter Bulk Send       ADAPTER POINT. Package B has the signature (metrics.recruiterEngagement) but not the body yet,
- *                             so the same cohort is written here, per recruiter, with today's rules: accepted = status SENT or
- *                             BOUNCED in a SENT message; delivered = SENT; bounced = BOUNCED; opened = lib/recruiterSend/opens.ts
- *                             countedOpens() > 0 on an individual copy; replied = repliedAt on a delivered recruiter.
- *                             When metrics.recruiterEngagement exists, replace `recruiterCohortSql` with a call to it.
+ *   Recruiter Bulk Send       one row per recruiter of the Gmail messages SENT in the window, from the metric dictionary's one
+ *                             Recruiter cohort (lib/metrics/recruiter.ts `recruiterSentFilter`): accepted = status SENT or BOUNCED in a
+ *                             SENT message; delivered = SENT; bounced = BOUNCED; opened = lib/recruiterSend/opens.ts countedOpens() > 0
+ *                             on an individual copy; replied = `recruiterRepliedSql`, a delivered recruiter whose own address wrote back
+ *                             (owner decision "per recruiter": a reply from a colleague's address is not counted, and the Recruiter
+ *                             pages, Home and this report all use that same condition, so one send gives one number).
  *   Emails, people, failed    the send ledger (lib/analytics/sendLedger.ts), the one list of everything that left, so a
  *                             total here is the total of the Organization page.
  *
@@ -119,7 +121,7 @@ export function outreachCohortSql(scope: OutreachScope, win: MetricWindow, filte
   }
 
   if (wantRecruiter) {
-    const own = mscope && 'workspaceId' in mscope ? Prisma.sql`rb."workspaceId" = ${mscope.workspaceId}` : Prisma.sql`rb."organizationId" = ${(mscope as { organizationId: string }).organizationId}`;
+    const alias: RecruiterAliases = { blast: 'rb', group: 'rg', recipient: 'rr' };
     const extra: Prisma.Sql[] = [];
     if (filter.accountId) extra.push(Prisma.sql`rg."accountId" = ${filter.accountId}`);
     if (filter.userId) extra.push(Prisma.sql`rb."createdById" = ${filter.userId}`);
@@ -132,12 +134,12 @@ export function outreachCohortSql(scope: OutreachScope, win: MetricWindow, filte
              (rr."status" = 'SENT' AND rb."mode" = 'INDIVIDUAL' AND rr."openCount" > 0 AND NOT (
                COALESCE(rr."sentAt", rg."sentAt") IS NOT NULL AND COALESCE(rr."openedAt", rg."lastOpenedAt") IS NOT NULL AND COALESCE(rg."lastOpenedAt", rr."openedAt") IS NOT NULL
                AND COALESCE(rg."lastOpenedAt", rr."openedAt") < COALESCE(rr."sentAt", rg."sentAt") + make_interval(secs => ${OPEN_MIN_SECONDS}))) AS opened,
-             (rr."status" = 'SENT' AND rr."repliedAt" IS NOT NULL) AS replied,
+             (${recruiterRepliedSql(alias)}) AS replied,
              FALSE AS unsubscribed
       FROM "RecruiterBlastRecipient" rr
       JOIN "RecruiterBlastGroup" rg ON rg."id" = rr."groupId"
       JOIN "RecruiterBlast" rb ON rb."id" = rg."blastId"
-      WHERE ${own} AND rg."status" = 'SENT' AND rr."status" IN ('SENT', 'BOUNCED') AND ${windowSql(Prisma.sql`rg."sentAt"`, win)}${extra.length ? Prisma.sql` AND ${Prisma.join(extra, ' AND ')}` : Prisma.empty})`);
+      WHERE ${recruiterSentFilter(mscope, win, alias)}${extra.length ? Prisma.sql` AND ${Prisma.join(extra, ' AND ')}` : Prisma.empty})`);
   } else {
     parts.push(Prisma.sql`oc_r AS (${EMPTY_PART})`);
   }

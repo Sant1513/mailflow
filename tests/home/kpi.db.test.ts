@@ -3,7 +3,7 @@ import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { describeDb, days, hours } from './db';
 import { seedConversation, seedStandard, seedWorld, type World } from './seed';
 
-/** The KPI row against the drills behind it: cohort tiles, and the provisional Opened and Replied tiles. */
+/** The KPI row against the drills behind it: cohort tiles, and the Opened and Replied tiles (the dictionary's, per channel). The Recruiter row's Replied is in tests/integration/recruiterReplied.test.ts. */
 describeDb('Home KPI row on a scratch database', () => {
   let w: World;
   let prisma: typeof import('@/lib/db/client')['prisma'];

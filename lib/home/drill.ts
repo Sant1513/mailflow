@@ -197,7 +197,7 @@ export type RecruiterMetric = (typeof RECRUITER_METRICS)[number];
 
 const RECRUITER_TITLE: Record<RecruiterMetric, string> = {
   opened: 'Recruiters who opened (individual copies, counted readings)',
-  replied: 'Recruiters who replied',
+  replied: 'Recruiters who replied (delivered, wrote back from the address emailed)',
   followup: `Recruiters due a follow-up (no reply, ${FOLLOW_UP_AFTER_DAYS}+ days since the first email, no follow-up started)`,
 };
 
@@ -237,19 +237,28 @@ export async function homeRecruiterDrill(c: DrillQuery): Promise<Loaded> {
 
   const from = metric === 'replied' ? repliedFrom(scope, win) : followUpFrom(scope, win, asOfOf(c));
   const search = q ? Prisma.sql` AND (lower(r."email") LIKE ${`%${q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`} OR lower(COALESCE(r."name", '')) LIKE ${`%${q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`})` : Prisma.empty;
+  type RecruiterRow = { id: string; email: string; name: string | null; times: bigint | number; sent_at: Date; replied_at: Date | null; blast_id: string; blast_name: string; from_email: string | null };
+  // Replied lists one row per recruiter row (the tile counts those, like the Recruiter pages and Outreach); the follow-up list is one row per
+  // different recruiter (a person due a follow-up is one person however many sends they are in).
   const [count, list] = await Promise.all([
-    prisma.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(DISTINCT lower(r."email")) AS n ${from} ${search}`,
-    prisma.$queryRaw<{ email: string; name: string | null; times: bigint | number; sent_at: Date; replied_at: Date | null; blast_id: string; blast_name: string; from_email: string | null }[]>`
-      SELECT lower(r."email") AS email, (ARRAY_AGG(r."name" ORDER BY g."sentAt" DESC))[1] AS name, COUNT(*) AS times, MAX(g."sentAt") AS sent_at, MAX(r."repliedAt") AS replied_at,
-             (ARRAY_AGG(b."id" ORDER BY g."sentAt" DESC))[1] AS blast_id, (ARRAY_AGG(b."name" ORDER BY g."sentAt" DESC))[1] AS blast_name, (ARRAY_AGG(g."fromEmail" ORDER BY g."sentAt" DESC))[1] AS from_email
-      ${from} ${search} GROUP BY lower(r."email") ORDER BY MAX(g."sentAt") DESC, lower(r."email") LIMIT ${c.take} OFFSET ${c.skip}`,
+    metric === 'replied'
+      ? prisma.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(*) AS n ${from} ${search}`
+      : prisma.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(DISTINCT lower(r."email")) AS n ${from} ${search}`,
+    metric === 'replied'
+      ? prisma.$queryRaw<RecruiterRow[]>`
+          SELECT r."id" AS id, lower(r."email") AS email, r."name" AS name, 1 AS times, g."sentAt" AS sent_at, r."repliedAt" AS replied_at, b."id" AS blast_id, b."name" AS blast_name, g."fromEmail" AS from_email
+          ${from} ${search} ORDER BY g."sentAt" DESC, r."id" LIMIT ${c.take} OFFSET ${c.skip}`
+      : prisma.$queryRaw<RecruiterRow[]>`
+          SELECT lower(r."email") AS id, lower(r."email") AS email, (ARRAY_AGG(r."name" ORDER BY g."sentAt" DESC))[1] AS name, COUNT(*) AS times, MAX(g."sentAt") AS sent_at, MAX(r."repliedAt") AS replied_at,
+                 (ARRAY_AGG(b."id" ORDER BY g."sentAt" DESC))[1] AS blast_id, (ARRAY_AGG(b."name" ORDER BY g."sentAt" DESC))[1] AS blast_name, (ARRAY_AGG(g."fromEmail" ORDER BY g."sentAt" DESC))[1] AS from_email
+          ${from} ${search} GROUP BY lower(r."email") ORDER BY MAX(g."sentAt") DESC, lower(r."email") LIMIT ${c.take} OFFSET ${c.skip}`,
   ]);
   return {
     title: RECRUITER_TITLE[metric],
     description,
     total: num(count[0]?.n),
     rows: list.map((r) => ({
-      id: r.email,
+      id: r.id,
       title: r.name ? `${r.name} <${r.email}>` : r.email,
       subtitle: `${r.blast_name}${num(r.times) > 1 ? ` · emailed ${num(r.times)} times in this window` : ''}`,
       badge: metric === 'replied' ? { text: 'Replied', tone: 'good' as const } : { text: 'No reply yet', tone: 'warn' as const },

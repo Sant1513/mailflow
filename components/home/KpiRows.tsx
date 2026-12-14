@@ -9,7 +9,7 @@ import { FOLLOW_UP_AFTER_DAYS } from '@/lib/home/recruiterRows';
 import { bounceLevel } from '@/lib/home/thresholds';
 
 /**
- * The Home KPI rows. Every tile is a count over the send cohort (lib/home/cohort.ts) or the metric dictionary's Opened / Replies received, except the Recruiter Replied tile, which says it is provisional,
+ * The Home KPI rows. Every tile is a count over the send cohort (lib/home/cohort.ts) or the metric dictionary's Opened / Replies received / Recruiter replied,
  * and every tile opens the list it counted (drill kinds home-cohort, home-replies, emails-sent, home-recruiter). The change pills
  * compare with the period chosen in the filter bar, counted the same way.
  */
@@ -97,7 +97,7 @@ export function RecruiterKpiRow({ k, win, scopeOrg, asOf }: { k: RecruiterKpis; 
         <StatCard icon="mail" label="Recruiters emailed" value={fmtInt(k.people)} note={`${fmtInt(k.sends)} emails sent`} href="/recruiter-send" drill={cohort('people', `Recruiters emailed · ${span}`)} />
         <StatCard icon="check" label="Delivered" value={fmtPct(k.deliveredPct)} note={`${fmtInt(k.delivered)} of ${fmtInt(k.sends)} not bounced`} drill={cohort('delivered', `Recruiter emails delivered · ${span}`)} />
         <StatCard icon="eye" label="Opened" value={fmtInt(k.openedRecruiters)} note={`${k.openedPct === null ? '' : `${fmtPct(k.openedPct)} of `}${fmtInt(k.individualDelivered)} individual copies delivered`} drill={rec('opened', `Recruiters who opened · ${span}`)} />
-        <StatCard icon="reply" label="Replied (provisional)" value={fmtInt(k.replied)} note={k.repliedPct === null ? 'recruiters who answered' : `${fmtPct(k.repliedPct)} of recruiters emailed`} drill={rec('replied', `Recruiters who replied · ${span}`)} />
+        <StatCard icon="reply" label="Recruiters who replied" value={fmtInt(k.replied)} note={k.repliedPct === null ? 'delivered recruiters who wrote back' : `${fmtPct(k.repliedPct)} of ${fmtInt(k.delivered)} delivered`} drill={rec('replied', `Recruiters who replied · ${span}`)} />
         <StatCard icon="clock" label="Due a follow-up" value={fmtInt(k.followUpCandidates)} tone={k.followUpCandidates > 0 ? 'warn' : undefined} note={`no reply after ${FOLLOW_UP_AFTER_DAYS}+ days`} href="/recruiter-send" drill={rec('followup', `Recruiters due a follow-up · ${span}`, '/recruiter-send')} />
       </div>
       <ul className="mt-2 space-y-0.5 text-[11px] text-faint">

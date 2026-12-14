@@ -16,8 +16,8 @@ import { repliesByChannel } from '@/lib/metrics/replies';
  *   Replies  lib/metrics/replies.ts repliesByChannel().received: human reply messages received in the window, split mail / Recruiter.
  *            Campaign and Quick Send replies cannot be separated (a Conversation has no campaignId), so they are always counted together.
  *   Recruiter row  Opened is the counted-reading rule of lib/recruiterSend/openStats.ts (the one the Recruiter pages use); Replied is
- *            still this file's own per-recruiter count and is flagged on screen until the Recruiter reply definition is decided
- *            (see docs: Recruiter Bulk Send definition options in the integration hand-over).
+ *            the dictionary's one Recruiter "Replied" (lib/metrics/recruiter.ts): delivered recruiters whose own address wrote back,
+ *            one per recruiter per message, ÷ delivered. Same number as the Recruiter pages and /reports/outreach for the same send.
  */
 
 const num = (v: unknown): number => Number(v ?? 0);
@@ -113,12 +113,12 @@ export interface RecruiterKpis {
   openedRecruiters: number;
   individualDelivered: number;
   openedPct: number | null;
-  /** Recruiters of the window's sends who replied (the Recruiter page's own "Replied": by the address emailed). */
+  /** Recruiters who replied: delivered, and the address that was emailed wrote back (the dictionary's one definition; a colleague's address is not counted). */
   replied: number;
   repliedPct: number | null;
   /** First-round recruiters with no reply, not bounced, sent 3+ days ago and not yet followed up. */
   followUpCandidates: number;
-  /** Scope notes printed under the row. The Replied tile is still this file's own per-recruiter count (see the header). */
+  /** Scope notes printed under the row. */
   notes: string[];
 }
 
@@ -146,11 +146,11 @@ export async function recruiterKpis(scope: HomeScope, win: TimeWindow, now = new
     individualDelivered: individual,
     openedPct: ratePct(opened.length, individual),
     replied,
-    repliedPct: ratePct(replied, t.people),
+    repliedPct: ratePct(replied, delivered),
     followUpCandidates: candidates,
     notes: [
       'Opened counts recruiters who got an individual copy, by the same counted-reading rule as the Recruiter pages (a Bcc message is one email for up to 250 people, so it has no one to count).',
-      'Replied (provisional) counts the address that was emailed. The Recruiter pages count replies by Gmail thread, so a reply from a colleague or an alias also counts there; which definition wins is still to be decided.',
+      'Recruiters who replied counts delivered recruiters whose own address wrote back, out of those delivered, the same count as the Recruiter pages and the Outreach report. A reply from a colleague or an alias is not counted here (it is in the Inbox).',
     ],
   };
 }

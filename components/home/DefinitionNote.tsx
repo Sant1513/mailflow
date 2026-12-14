@@ -35,7 +35,7 @@ export function DefinitionNote({ health = false }: { health?: boolean }) {
             </li>
           )}
           <li>
-            <strong className="text-foreground">Opened</strong> is delivered campaign and Quick Send emails a person opened (not a link scanner, not within a minute of sending) divided by delivered emails, and <strong className="text-foreground">Replies received</strong> are human replies in the period: both are the shared definitions the Dashboard, Reports and Deliverability use. In the Recruiter row, <strong className="text-foreground">Replied</strong> is still provisional (it counts the address that was emailed; the Recruiter pages count by Gmail thread).
+            <strong className="text-foreground">Opened</strong> is delivered campaign and Quick Send emails a person opened (not a link scanner, not within a minute of sending) divided by delivered emails, and <strong className="text-foreground">Replies received</strong> are human replies in the period: both are the shared definitions the Dashboard, Reports and Deliverability use. In the Recruiter row, <strong className="text-foreground">Recruiters who replied</strong> counts delivered recruiters whose own address wrote back, once per recruiter per send, the same number as the Recruiter pages and the Outreach report; a reply from a colleague or an alias is not counted (it is in the Inbox).
           </li>
         </ul>
         <p>

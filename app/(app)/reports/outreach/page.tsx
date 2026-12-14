@@ -259,7 +259,7 @@ function OutreachReportInner() {
                 {!canLedger && ' Emails and Failed open their lists in the whole-organisation view (Super Admin).'}
               </p>
               <DefinitionNote changed="14 Dec 2026">
-                Campaigns, Quick Send and Recruiter Bulk Send are now counted with one set of rules. Delivered is sent minus bounced; Opened counts only a person, at least a minute after the send; Replied counts a person writing back. Before, each page had its own rule for these, so the same send could show different numbers on different pages. Recruiter Bulk Send counts one row per recruiter (its Bcc message is 1 email, so Emails and Sent differ there on purpose); a Bcc message cannot show which recruiter opened it, so Opened there counts only individual copies.
+                Campaigns, Quick Send and Recruiter Bulk Send are now counted with one set of rules. Delivered is sent minus bounced; Opened counts only a person, at least a minute after the send; Replied counts a person writing back (for Recruiter Bulk Send: a delivered recruiter whose own address wrote back; a reply from a colleague or an alias is not counted, it is in the Inbox). Before, each page had its own rule for these, so the same send could show different numbers on different pages. Recruiter Bulk Send counts one row per recruiter (its Bcc message is 1 email, so Emails and Sent differ there on purpose); a Bcc message cannot show which recruiter opened it, so Opened there counts only individual copies.
               </DefinitionNote>
             </section>
 
