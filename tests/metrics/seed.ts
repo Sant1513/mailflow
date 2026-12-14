@@ -217,7 +217,7 @@ export interface BlastSpec {
   startedAt: Date | null;
   /** a follow-up round of this send */
   parent?: { id: string; rootId: string; round: number };
-  recipients: { email: string; status: 'PENDING' | 'QUEUED' | 'SENT' | 'SKIPPED' | 'FAILED' | 'BOUNCED'; sentAt?: Date; openCount?: number }[];
+  recipients: { email: string; status: 'PENDING' | 'QUEUED' | 'SENT' | 'SKIPPED' | 'FAILED' | 'BOUNCED'; sentAt?: Date; openCount?: number; /** the address emailed wrote back (what the reply scan stamps) */ repliedAt?: Date }[];
   groups?: { seq: number; status: 'PENDING' | 'SENDING' | 'SENT' | 'FAILED'; recipientCount: number; sentAt?: Date }[];
   workspaceId?: string;
   /** who launched it (default: the world's first user) */
@@ -241,7 +241,7 @@ export async function seedBlast(db: Db, w: World, spec: BlastSpec): Promise<stri
     }
     for (const r of spec.recipients) {
       await tx.recruiterBlastRecipient.create({
-        data: { blastId: id, email: r.email, status: r.status, groupId: spec.groups?.[0] && ['SENT', 'BOUNCED'].includes(r.status) ? `${id}_g${spec.groups[0].seq}` : null, sentAt: r.sentAt ?? (['SENT', 'BOUNCED'].includes(r.status) ? spec.startedAt : null), openCount: r.openCount ?? 0 },
+        data: { blastId: id, email: r.email, status: r.status, groupId: spec.groups?.[0] && ['SENT', 'BOUNCED'].includes(r.status) ? `${id}_g${spec.groups[0].seq}` : null, sentAt: r.sentAt ?? (['SENT', 'BOUNCED'].includes(r.status) ? spec.startedAt : null), openCount: r.openCount ?? 0, ...(r.repliedAt ? { repliedAt: r.repliedAt } : {}) },
       });
     }
   });

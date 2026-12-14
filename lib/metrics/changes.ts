@@ -93,10 +93,10 @@ export const DEFINITION_CHANGES: DefinitionChange[] = [
   },
   {
     id: 'recruiter-replies',
-    pages: ['recruiter', 'dashboard'],
-    what: 'Recruiter replies',
-    was: 'Replies were found by the exact address emailed, and a reply to a follow-up round was credited to every round (about twice the real number).',
-    now: 'Replies are found by Gmail thread, counted once, and credited to the round the recruiter answered. "From another address" counts replies from a colleague or alias.',
+    pages: ['recruiter', 'dashboard', 'reports', 'organization'],
+    what: 'Recruiters who replied',
+    was: 'Three pages counted it three ways: by the exact address emailed, by Gmail thread (a reply from a colleague or an alias counted), and per recruiter. A reply to a follow-up round was credited to every round (about twice the real number).',
+    now: 'One definition on the Recruiter pages, the Outreach report and Home: a delivered recruiter whose own address wrote back, once per recruiter per send, out of the recruiters delivered. A reply from a colleague\'s or an alias address is not counted (it is in the Inbox). Recruiter numbers by period count each email by when it was sent, so a send that straddles the edge of a period is split between the two.',
     findings: 'REC-03, REC-08',
   },
   {

@@ -14,7 +14,7 @@ import { responseConversationIds, type ResponseView } from '@/lib/metrics/respon
 import { campaignOutcomeIds, engagementHitIds, ENGAGEMENT_OUTCOMES, type EngagementChannel, type EngagementOutcome } from '@/lib/metrics/engagement';
 import { replyMessageWhere, type ReplyChannelFilter } from '@/lib/metrics/replies';
 import { suppressionWhere } from '@/lib/metrics/unsubscribes';
-import { recruiterReplyCte } from '@/lib/metrics/recruiter';
+import { recruiterRepliedWhere } from '@/lib/metrics/recruiter';
 import { HOUSEKEEPING_ACTIONS } from '@/lib/audit/actions';
 import { ledgerOpenedPeople, ledgerReplyIds, ledgerReport, ledgerRows, parseLedgerFilters, type LedgerRow, type LedgerSource, type OpenedPerson } from '@/lib/analytics/sendLedger';
 import type { DrillLevels } from '@/lib/analytics/drillLevels';
@@ -1172,28 +1172,6 @@ async function recruiterBlastOf(c: DrillQuery) {
   return blast;
 }
 
-/**
- * The replies behind a Recruiter send's "Replied" number (lib/metrics/recruiter.ts): the conversations where a recruiter wrote back,
- * found by Gmail thread (so a reply from a colleague or an alias is there too), each once, credited to the round before the reply.
- */
-async function recruiterReplyConversations(c: DrillQuery, blast: { id: string; name: string; rootBlastId: string | null }): Promise<Loaded> {
-  const root = blast.rootBlastId ?? blast.id;
-  const found = await prisma.$queryRaw<{ id: string }[]>`
-    WITH ${recruiterReplyCte(Prisma.sql`COALESCE(bx."rootBlastId", bx.id) = ${root}`)}
-    SELECT rr.id FROM rr WHERE rr.round_id = ${blast.id}`;
-  const { total, rows } = await conversationList({ id: { in: found.map((r) => r.id) } }, c);
-  const other = found.length ? await prisma.$queryRaw<{ id: string }[]>`
-    WITH ${recruiterReplyCte(Prisma.sql`COALESCE(bx."rootBlastId", bx.id) = ${root}`)}
-    SELECT rr.id FROM rr WHERE rr.round_id = ${blast.id} AND rr.other_address` : [];
-  const fromOther = new Set(other.map((r) => r.id));
-  return {
-    title: 'Recruiters who replied',
-    description: `${blast.name} — recruiters who wrote back, found by Gmail thread: a reply from a colleague or an alias counts, each conversation once, credited to the round before the reply.`,
-    total,
-    rows: rows.map((r) => (fromOther.has(r.id) ? { ...r, badge: { text: 'From another address', tone: 'info' as Tone } } : r)),
-  };
-}
-
 /** The recruiters of one Recruiter Bulk Send, with what happened to each. */
 async function recruiterRecipients(c: DrillQuery): Promise<Loaded> {
   const blast = await recruiterBlastOf(c);
@@ -1204,10 +1182,9 @@ async function recruiterRecipients(c: DrillQuery): Promise<Loaded> {
   const opened = view === 'opened' ? (individual ? await openedRecipients(blast.id, c.q) : []) : null;
   const openedPage = opened ? opened.slice(c.skip, c.skip + c.take) : null;
   const status: Prisma.RecruiterBlastRecipientWhereInput =
-    view === 'sent' ? { status: 'SENT' } : view === 'replied' ? { repliedAt: { not: null } } : view === 'opened' ? { id: { in: openedPage!.map((o) => o.id) } } : view === 'skipped' ? { status: 'SKIPPED' } : view === 'failed' ? { status: 'FAILED' }
+    view === 'sent' ? { status: 'SENT' } : view === 'replied' ? recruiterRepliedWhere : view === 'opened' ? { id: { in: openedPage!.map((o) => o.id) } } : view === 'skipped' ? { status: 'SKIPPED' } : view === 'failed' ? { status: 'FAILED' }
     : view === 'bounced' ? { status: 'BOUNCED' } : view === 'problems' ? { status: { in: ['SKIPPED', 'FAILED', 'BOUNCED'] } } : view === 'pending' ? { status: { in: ['PENDING', 'QUEUED'] } } : {};
-  // Replied recruiters are the reply conversations found by Gmail thread (package B, REC-05), not the recipient rows.
-  if (view === 'replied') return recruiterReplyConversations(c, blast);
+  // Replied recruiters: delivered, and the address that was emailed wrote back (the one definition, lib/metrics/recruiter.ts); the tile counts these rows.
   // The Recruiter vocabulary (lib/metrics/recruiter.ts): accepted = delivered so far + bounced.
   const vocabulary: Prisma.RecruiterBlastRecipientWhereInput = view === 'accepted' ? { status: { in: ['SENT', 'BOUNCED'] } } : view === 'delivered' ? { status: 'SENT' } : {};
   const where: Prisma.RecruiterBlastRecipientWhereInput = { blastId: blast.id, ...status, ...vocabulary, ...(c.q && !opened ? { OR: [{ email: ci(c.q) }, { name: ci(c.q) }] } : {}) };
@@ -1247,7 +1224,7 @@ async function recruiterRecipients(c: DrillQuery): Promise<Loaded> {
       body: template ? { label: 'Email (as written; {{fields}} are filled in for each recruiter)', text: template } : undefined,
     };
   });
-  const names: Record<string, string> = { all: 'Recruiters', accepted: 'Recruiters accepted by Gmail (delivered so far or bounced)', delivered: 'Recruiters delivered so far (accepted, not bounced)', sent: 'Recruiters who were sent the email', replied: 'Recruiters who replied', opened: 'Recruiters who opened', skipped: 'Skipped recruiters', failed: 'Failed recruiters', bounced: 'Bounced recruiters', problems: 'Skipped, failed or bounced recruiters', pending: 'Recruiters still waiting' };
+  const names: Record<string, string> = { all: 'Recruiters', accepted: 'Recruiters accepted by Gmail (delivered so far or bounced)', delivered: 'Recruiters delivered so far (accepted, not bounced)', sent: 'Recruiters who were sent the email', replied: 'Recruiters who replied (delivered, wrote back from the address emailed)', opened: 'Recruiters who opened', skipped: 'Skipped recruiters', failed: 'Failed recruiters', bounced: 'Bounced recruiters', problems: 'Skipped, failed or bounced recruiters', pending: 'Recruiters still waiting' };
   return { title: names[view] ?? 'Recruiters', description: `${blast.name} — ${names[view] ?? 'recruiters'}.`, total, rows };
 }
 

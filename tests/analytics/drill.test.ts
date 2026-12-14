@@ -27,6 +27,7 @@ const db = vi.hoisted(() => {
 });
 vi.mock('@/lib/db/client', () => ({ prisma: db.prisma }));
 
+import { recruiterRepliedWhere } from '@/lib/metrics/recruiter';
 import { DRILL_KINDS, DrillError, deviceOf, drillCsv, loadDrill, type DrillQuery, type DrillResult } from '@/lib/analytics/drill';
 
 const query = (over: Partial<DrillQuery> = {}): DrillQuery => ({
@@ -166,11 +167,12 @@ describe('loadDrill: each list matches how its number is counted', () => {
     }
   });
 
-  it('the Replied recruiters are the reply conversations found by Gmail thread (REC-05), not the recipient rows', async () => {
+  it('the Replied recruiters are the delivered recruiter rows whose own address wrote back, the rows the tile counts (owner decision: per recruiter)', async () => {
     db.answers['recruiterBlast.findFirst'] = { id: 'r1', name: 'Fall drive', subject: 'Hello', mode: 'INDIVIDUAL', plainText: 'Hi', rootBlastId: null };
     await loadDrill(query({ kind: 'recruiter-recipients', blastId: 'r1', view: 'replied' }));
-    expect(db.calls['recruiterBlastRecipient.count'] ?? []).toHaveLength(0);
-    expect(last('conversation.count')).toMatchObject({ id: { in: [] } });
+    // no reply conversations found by thread: a reply from a colleague's address is not on this list (it is in the Inbox)
+    expect(db.calls['conversation.count'] ?? []).toHaveLength(0);
+    expect(last('recruiterBlastRecipient.count')).toMatchObject({ blastId: 'r1', ...recruiterRepliedWhere });
   });
 
   it('the opened list holds the recruiters the "Recruiters who opened" tile counts, not every row with a stored hit (REC-01)', async () => {

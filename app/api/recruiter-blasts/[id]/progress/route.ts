@@ -46,7 +46,7 @@ export const GET = withErrorHandling(async (_req, { params }: { params: { id: st
 
   return NextResponse.json({
     blast: { id: blast.id, status: blast.status, scheduledAt: blast.scheduledAt, startedAt: blast.startedAt, completedAt: blast.completedAt, updatedAt: blast.updatedAt, runOn: blast.runOn, runOnChangedAt: blast.runOnChangedAt, note: blast.note },
-    counts: { total: Object.values(counts).reduce((n: number, v) => n + (v as number), 0), ...counts, REPLIED: vocabulary.replied, REPLIED_OTHER_ADDRESS: vocabulary.repliedFromOtherAddress, ACCEPTED: vocabulary.accepted },
+    counts: { total: Object.values(counts).reduce((n: number, v) => n + (v as number), 0), ...counts, REPLIED: vocabulary.replied, ACCEPTED: vocabulary.accepted },
     stats: {
       messagesSent: messageCounts.sent,
       messagesTotal: messageCounts.total,

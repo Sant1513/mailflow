@@ -16,7 +16,7 @@ vi.mock('@vercel/functions', () => ({ waitUntil: vi.fn() }));
 vi.mock('@/lib/recruiterSend/worker', () => ({ nudgeStuckSends: vi.fn(async () => 0) }));
 vi.mock('@/lib/campaigns/fallback', () => ({ availableFallbackMailboxes: vi.fn(), ownMailbox: vi.fn() }));
 // Replies (found by Gmail thread) and the progress bar's message counts come from the metric dictionary (its own reconciliation tests: tests/metrics/recruiter.test.ts).
-const dictionary = vi.hoisted(() => ({ counts: { accepted: 3, replied: 1, repliedFromOtherAddress: 0 }, messages: { sent: 3, total: 5, empty: 0 } }));
+const dictionary = vi.hoisted(() => ({ counts: { accepted: 3, replied: 1 }, messages: { sent: 3, total: 5, empty: 0 } }));
 vi.mock('@/lib/metrics/recruiter', () => ({
   recruiterCountsByBlast: vi.fn(async (ids: string[]) => new Map(ids.map((id) => [id, dictionary.counts]))),
   recruiterMessageCounts: vi.fn(async () => dictionary.messages),
@@ -74,7 +74,7 @@ describe('GET /api/recruiter-blasts/[id]/progress', () => {
     const j = await res.json();
     expect(j.blast).toMatchObject({ id: 'b1', status: 'SENDING' });
     expect(Object.keys(j.blast).sort()).toEqual(['completedAt', 'id', 'scheduledAt', 'startedAt', 'status', 'updatedAt']);
-    expect(j.counts).toEqual({ total: 5, SENT: 3, QUEUED: 2, REPLIED: 1, REPLIED_OTHER_ADDRESS: 0, ACCEPTED: 3 });
+    expect(j.counts).toEqual({ total: 5, SENT: 3, QUEUED: 2, REPLIED: 1, ACCEPTED: 3 });
     expect(j.stats).toEqual({ messagesSent: 3, messagesTotal: 5, opens: 4, openedRecruiters: 2 });
     expect(j.groups).toHaveLength(4);
     // For the page's time left: the last 10 minutes' pace and the emails still to send (none PENDING here).

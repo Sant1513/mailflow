@@ -53,14 +53,13 @@ export const GET = withErrorHandling(async (req) => {
         sent: counts.SENT ?? 0,
         skipped: (counts.SKIPPED ?? 0) + (counts.FAILED ?? 0),
         messagesSent: g?._count._all ?? 0,
-        // The vocabulary: accepted = delivered so far + bounced; replies found by Gmail thread, credited to the round before the reply.
+        // The vocabulary: accepted = delivered so far + bounced; replied = delivered recruiters who wrote back from the address emailed (lib/metrics/recruiter.ts).
         accepted: vocabulary.get(b.id)?.accepted ?? 0,
         delivered: vocabulary.get(b.id)?.delivered ?? 0,
         bounced: vocabulary.get(b.id)?.bounced ?? 0,
         failed: vocabulary.get(b.id)?.failed ?? 0,
         waiting: vocabulary.get(b.id)?.waiting ?? 0,
         replied: vocabulary.get(b.id)?.replied ?? 0,
-        repliedFromOtherAddress: vocabulary.get(b.id)?.repliedFromOtherAddress ?? 0,
         opens: openTotals.get(b.id)?.opens ?? 0,
         openedRecruiters: b.mode === 'INDIVIDUAL' ? openTotals.get(b.id)?.openedRecruiters ?? 0 : null,
       };

@@ -64,7 +64,7 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
   return NextResponse.json({
     blast,
     // REPLIED is found by Gmail thread and credited to the round before the reply (lib/metrics/recruiter.ts), not by the address emailed.
-    counts: { total: Object.values(counts).reduce((n: number, v) => n + (v as number), 0), ...counts, REPLIED: vocabulary.replied, REPLIED_OTHER_ADDRESS: vocabulary.repliedFromOtherAddress, ACCEPTED: vocabulary.accepted },
+    counts: { total: Object.values(counts).reduce((n: number, v) => n + (v as number), 0), ...counts, REPLIED: vocabulary.replied, ACCEPTED: vocabulary.accepted },
     stats,
     recipients,
     page,

@@ -1,7 +1,8 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { campaignEngagement } from '@/lib/metrics/engagement';
-import { isWorkspaceScope, n, windowSql } from '@/lib/metrics/sql';
+import { recruiterSentFilter } from '@/lib/metrics/recruiter';
+import { isWorkspaceScope, n } from '@/lib/metrics/sql';
 import { rated, type MetricScope, type MetricWindow, type Rated } from '@/lib/metrics/types';
 
 /**
@@ -58,20 +59,6 @@ export interface DeliverabilityByChannel {
 }
 
 const LABELS: Record<DeliverabilityChannel, string> = { campaign: 'Campaigns', 'quick-send': 'Quick Send', recruiter: 'Recruiter Bulk Send' };
-
-/** The Recruiter Bulk Send cohort: recruiters whose message was sent in the window (one row per recruiter, the ledger's group-sentAt rule). */
-export function recruiterSentFilter(scope: MetricScope, win: MetricWindow = {}): Prisma.Sql {
-  return Prisma.join(
-    [
-      isWorkspaceScope(scope) ? Prisma.sql`bx."workspaceId" = ${scope.workspaceId}` : Prisma.sql`bx."organizationId" = ${scope.organizationId}`,
-      Prisma.sql`g."status" = 'SENT'`,
-      Prisma.sql`g."recipientCount" > 0`,
-      windowSql(Prisma.sql`g."sentAt"`, win),
-      Prisma.sql`r."status" IN ('SENT', 'BOUNCED')`,
-    ],
-    ' AND ',
-  );
-}
 
 async function recruiterChannel(scope: MetricScope, win: MetricWindow): Promise<ChannelDeliverability> {
   const filter = recruiterSentFilter(scope, win);

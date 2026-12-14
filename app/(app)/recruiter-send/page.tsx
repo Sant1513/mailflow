@@ -31,7 +31,6 @@ interface Row {
   failed: number;
   waiting: number;
   replied: number;
-  repliedFromOtherAddress: number;
   messagesSent: number;
   opens: number;
   openedRecruiters: number | null;
@@ -104,7 +103,7 @@ export default function RecruiterSendList() {
                 <th className="px-3 py-2 font-medium">Send</th>
                 <th className="px-3 py-2 font-medium">Status</th>
                 <th className="px-3 py-2 font-medium" title="Accepted: Gmail took the email. Delivered so far: accepted and not bounced.">Recruiters</th>
-                <th className="px-3 py-2 font-medium" title="Recruiters who wrote back, found by Gmail thread (a reply from a colleague or an alias counts)">Replied</th>
+                <th className="px-3 py-2 font-medium" title="Recruiters who replied: delivered recruiters who wrote back from the address that was emailed. A reply from a colleague or an alias is not counted here (it is in the Inbox).">Recruiters who replied</th>
                 <th className="px-3 py-2 font-medium">Opens</th>
                 <th className="px-3 py-2 font-medium" />
               </tr>
@@ -138,7 +137,6 @@ export default function RecruiterSendList() {
                   </td>
                   <td className="whitespace-nowrap px-3 py-2">
                     {r.replied.toLocaleString()}
-                    {r.repliedFromOtherAddress > 0 && <div className="text-xs text-muted-foreground" title="The reply came from an address that was not emailed">{r.repliedFromOtherAddress.toLocaleString()} from another address</div>}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2">
                     {r.mode === 'INDIVIDUAL' ? `${r.openedRecruiters ?? 0} recruiters` : <span className="text-muted-foreground" title="Opens aren't tracked for BCC sends">—</span>}
