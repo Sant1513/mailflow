@@ -187,11 +187,6 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
         </div>
       </div>
 
-      {/* What needs you today: the same exceptions strip as on Home (DASH-10). */}
-      <Suspense fallback={null}>
-        <ExceptionsLoader orgView={orgView} />
-      </Suspense>
-
       {/* Row 1: highlight card · four headline numbers · email outcomes */}
       <Stagger className="grid gap-4 lg:grid-cols-12">
         <StaggerItem className="lg:col-span-4">
@@ -450,6 +445,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
           </Card>
         </StaggerItem>
       </Stagger>
+
+      {/* What needs you today: the same exceptions strip as on Home (DASH-10). It sits below the dashboard on purpose:
+          the numbers come first, the list of things to look at follows. Home still opens on it. */}
+      <Suspense fallback={null}>
+        <ExceptionsLoader orgView={orgView} />
+      </Suspense>
     </div>
   );
 }
