@@ -1,6 +1,7 @@
 import { Prisma, Role } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
-import { DrillError, ist, type DrillQuery, type DrillResult, type DrillRow, type DrillField } from '@/lib/analytics/drill';
+import { DrillError, emailJobs, ist, type DrillQuery, type DrillResult, type DrillRow, type DrillField } from '@/lib/analytics/drill';
+import { campaignOutcomeIds } from '@/lib/metrics/engagement';
 import { istRange } from '@/lib/dates/istRange';
 import { CHANNELS, CHANNEL_LABEL, type Channel } from '@/lib/home/filters';
 import { SEND_CHANNEL_LABEL, channelsFor, cohortWith, type SendChannel } from '@/lib/home/cohort';
@@ -8,7 +9,7 @@ import { metricScopeOf, type HomeScope } from '@/lib/home/scope';
 import { categoryLabel } from '@/lib/home/thresholds';
 import { replyMessageWhere } from '@/lib/metrics/replies';
 import { HOME_METRICS, homeDrillParams, type HomeMetric } from '@/lib/home/drillParams';
-import { FOLLOW_UP_AFTER_DAYS, followUpFrom, openedRecipients, repliedFrom } from '@/lib/home/recruiterRows';
+import { FOLLOW_UP_AFTER_DAYS, followUpFrom, openedRecipients, repliedFrom, type OpenedRecipient } from '@/lib/home/recruiterRows';
 
 /**
  * The rows behind every Home and Deliverability & Health number (drill kind `home-cohort`): the send cohort of
@@ -266,6 +267,71 @@ export async function homeRecruiterDrill(c: DrillQuery): Promise<Loaded> {
       href: `/recruiter-send/${r.blast_id}`,
       fields: compactFields([field('Recruiter', r.name ? `${r.name} <${r.email}>` : r.email), field('Latest send', r.blast_name, { href: `/recruiter-send/${r.blast_id}` }), field('Sent', ist(new Date(r.sent_at))), field('Sent from mailbox', r.from_email), field('Replied', ist(r.replied_at ? new Date(r.replied_at) : null))]),
     })),
+  };
+}
+
+// ── emails a person opened, every channel (drill kind `emails-opened`) ───────────────────────
+
+/**
+ * The rows behind the Dashboard's "Emails opened" and "Open rate": the Campaign and Quick Send emails a person opened (the metric
+ * dictionary's "opened" cohort, as before) together with the Recruiter Bulk Send individual copies that have a counted reading
+ * (`openedRecipients`, the very rows the Recruiter row's "Opened" tile counts), newest send first, one list. Recruiter mail is for
+ * admins only, and a list narrowed to one campaign, batch or person stays campaign-only. The total is the two counts added, so the tile
+ * and the list agree.
+ */
+export async function emailsOpenedDrill(c: DrillQuery): Promise<Loaded> {
+  const win = windowOfDrill(c);
+  const withRecruiter = c.isAdmin && !c.campaignId && !c.batchId && !c.userId;
+  const needed = c.skip + c.take;
+  const q = c.q ? c.q.toLowerCase() : null;
+  const [camp, copiesAll] = await Promise.all([
+    campaignOutcomeIds(c.scope, { from: win.from, to: win.to }, 'opened', { campaignId: c.campaignId, userId: c.userId, batchId: c.batchId, accountId: c.params.get('accountId') ?? undefined, search: c.q }, { skip: 0, take: needed }),
+    withRecruiter ? openedRecipients(homeScopeOfDrill(c), win) : Promise.resolve([] as OpenedRecipient[]),
+  ]);
+  const copies = q ? copiesAll.filter((r) => [r.email, r.name, r.blastName, r.subject].some((v) => (v ?? '').toLowerCase().includes(q))) : copiesAll;
+
+  // One list, newest send first: the first `needed` of each source are all the page can need.
+  const sentAt = new Map((camp.ids.length ? await prisma.emailJob.findMany({ where: { id: { in: camp.ids } }, select: { id: true, sentAt: true } }) : []).map((j) => [j.id, j.sentAt?.getTime() ?? 0]));
+  type Entry = { t: number; key: string; job?: string; copy?: OpenedRecipient };
+  const entries: Entry[] = [
+    ...camp.ids.map((id): Entry => ({ t: sentAt.get(id) ?? 0, key: id, job: id })),
+    ...copies.map((r): Entry => ({ t: r.sentAt?.getTime() ?? 0, key: r.id, copy: r })),
+  ].sort((a, b) => b.t - a.t || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const page = entries.slice(c.skip, c.skip + c.take);
+
+  const jobIds = page.flatMap((e) => (e.job ? [e.job] : []));
+  const jobRows = jobIds.length ? (await emailJobs({ ...c, skip: 0, take: jobIds.length }, 'SENT', { ids: jobIds, total: camp.total })).rows : [];
+  const byJob = new Map(jobRows.map((r) => [r.id, r]));
+  const rows: DrillRow[] = page.flatMap((e): DrillRow[] => {
+    if (e.job) return byJob.has(e.job) ? [byJob.get(e.job)!] : [];
+    const r = e.copy!;
+    const href = `/recruiter-send/${r.blastId}`;
+    return [
+      {
+        id: `recruiter:${r.id}`,
+        title: r.name ? `${r.name} <${r.email}>` : r.email,
+        subtitle: `${r.blastName}${r.subject ? ` · ${r.subject}` : ''}`,
+        badge: { text: 'Sent', tone: 'good' },
+        at: ist(r.sentAt) ?? undefined,
+        href,
+        fields: compactFields([
+          field('Recipient', r.name ? `${r.name} <${r.email}>` : r.email),
+          field('Recruiter send', r.blastName, { href }),
+          field('Type', r.followUp ? 'Recruiter follow-up' : 'Recruiter Bulk Send'),
+          field('Subject', r.subject),
+          field('Sent', ist(r.sentAt)),
+          field('Sent from mailbox', r.fromEmail),
+          field('Opened', `${r.countedOpens} counted open${r.countedOpens === 1 ? '' : 's'}`),
+          field('First opened', ist(r.openedAt)),
+        ]),
+      },
+    ];
+  });
+  return {
+    title: 'Emails a person opened',
+    description: `Delivered emails a person opened, sent between ${ist(win.from)} and ${ist(new Date(win.to.getTime() - 1))} (India time): Campaign and Quick Send emails${withRecruiter ? ' and Recruiter Bulk Send individual copies (a Bcc message cannot say who opened it)' : ''}. Link scanners and image proxies are left out, an open counts once per email, and it must come at least a minute after sending.`,
+    total: camp.total + copies.length,
+    rows,
   };
 }
 

@@ -44,6 +44,14 @@ export const DEFINITION_CHANGES: DefinitionChange[] = [
     findings: 'DASH-03, DASH-07, CAMP-03, CAMP-04, CAMP-08, CAMP-14, INS-03',
   },
   {
+    id: 'opens-recruiter',
+    pages: ['dashboard'],
+    what: 'Emails opened and Open rate (from 15 Dec 2026)',
+    was: 'Campaign and Quick Send emails only. In a period with no campaign mail they showed 0 while thousands of Recruiter Bulk Send emails were opened, and the list behind them left those out.',
+    now: 'For admins, Campaign and Quick Send emails plus the Recruiter Bulk Send individual copies a person opened (same counted-open rule as the Recruiter pages; a Bcc message cannot say who opened it, so it is not in the count or in the rate). The list behind the tile holds both, newest send first, and each tile\'s note shows the split. Everyone else still sees the campaign-only number.',
+    findings: 'DASH-03',
+  },
+  {
     id: 'funnel',
     pages: ['dashboard'],
     what: 'Email outcomes',

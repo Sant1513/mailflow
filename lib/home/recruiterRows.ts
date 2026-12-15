@@ -49,14 +49,18 @@ export interface OpenedRecipient {
   countedOpens: number;
   openedAt: Date | null;
   fromEmail: string | null;
+  /** The subject of the send (what the recruiter saw). */
+  subject: string | null;
+  /** A follow-up round (it has a parent send), not the first email. */
+  followUp: boolean;
 }
 
 /** Individual copies sent in the window with at least one counted reading, newest first. */
 export async function openedRecipients(scope: HomeScope, win: TimeWindow): Promise<OpenedRecipient[]> {
   const rows = await prisma.$queryRaw<
-    { id: string; email: string; name: string | null; blast_id: string; blast_name: string; status: string; sent_at: Date | null; open_count: number; opened_at: Date | null; group_sent_at: Date | null; last_opened_at: Date | null; from_email: string | null }[]
+    { id: string; email: string; name: string | null; blast_id: string; blast_name: string; blast_subject: string | null; follow_up: boolean; status: string; sent_at: Date | null; open_count: number; opened_at: Date | null; group_sent_at: Date | null; last_opened_at: Date | null; from_email: string | null }[]
   >`
-    SELECT r."id", r."email", r."name", b."id" AS blast_id, b."name" AS blast_name, r."status", r."sentAt" AS sent_at, r."openCount" AS open_count, r."openedAt" AS opened_at,
+    SELECT r."id", r."email", r."name", b."id" AS blast_id, b."name" AS blast_name, b."subject" AS blast_subject, (b."parentBlastId" IS NOT NULL) AS follow_up, r."status", r."sentAt" AS sent_at, r."openCount" AS open_count, r."openedAt" AS opened_at,
            g."sentAt" AS group_sent_at, g."lastOpenedAt" AS last_opened_at, g."fromEmail" AS from_email
     ${FROM}
     WHERE ${blastScopeSql(scope, 'b')} AND ${inWindow(win)} AND b."mode" = 'INDIVIDUAL' AND r."openCount" > 0
@@ -64,7 +68,7 @@ export async function openedRecipients(scope: HomeScope, win: TimeWindow): Promi
   const out: OpenedRecipient[] = [];
   for (const r of rows) {
     const counted = recipientOpens({ status: r.status, sentAt: r.sent_at, openCount: r.open_count, openedAt: r.opened_at, group: { sentAt: r.group_sent_at, lastOpenedAt: r.last_opened_at } }).count;
-    if (counted > 0) out.push({ id: r.id, email: r.email, name: r.name, blastId: r.blast_id, blastName: r.blast_name, sentAt: r.group_sent_at, openCount: r.open_count, countedOpens: counted, openedAt: r.opened_at, fromEmail: r.from_email });
+    if (counted > 0) out.push({ id: r.id, email: r.email, name: r.name, blastId: r.blast_id, blastName: r.blast_name, sentAt: r.group_sent_at, openCount: r.open_count, countedOpens: counted, openedAt: r.opened_at, fromEmail: r.from_email, subject: r.blast_subject, followUp: r.follow_up });
   }
   return out;
 }

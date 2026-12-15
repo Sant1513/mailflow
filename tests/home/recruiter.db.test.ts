@@ -65,6 +65,50 @@ describeDb('Home Recruiter KPIs on a scratch database', () => {
     expect((await drill.loadDrill(query('replied'))).total).toBe(k.replied);
   });
 
+  it('Emails opened: campaign opens and Recruiter copies are one list, and its total is the two counts added', async () => {
+    const engagement = await import('@/lib/metrics/engagement');
+    const jobs = await prisma.emailJob.findMany({ where: { campaign: { organizationId: w.orgId, workspaceId: w.ws1 }, status: 'SENT' }, select: { id: true, campaignId: true, toEmail: true, sentAt: true } });
+    expect(jobs.length).toBeGreaterThan(3);
+    // A person opened every one of them five minutes after sending; two more hits are a link scanner (kept for the record, never counted).
+    await prisma.emailTrackingEvent.createMany({
+      data: [
+        ...jobs.map((j) => ({ campaignId: j.campaignId, emailJobId: j.id, email: j.toEmail, type: 'OPEN', createdAt: new Date(j.sentAt!.getTime() + 5 * 60_000) })),
+        ...jobs.slice(0, 2).map((j) => ({ campaignId: j.campaignId, emailJobId: j.id, email: j.toEmail, type: 'OPEN', automated: true, createdAt: new Date(j.sentAt!.getTime() + 5_000) })),
+      ],
+    });
+    try {
+      const emailsOpened = (o: { org?: boolean; admin?: boolean; q?: string; take?: number; page?: number } = {}) => ({ ...query('opened', o), kind: 'emails-opened' });
+      const campaign = await engagement.campaignEngagement({ workspaceId: w.ws1 }, { from: win.from });
+      const k = (await adapter.recruiterKpis(scopeOf('ADMIN', w.ws1), win, w.now))!;
+      expect(campaign.opened).toBeGreaterThan(0);
+      expect(k.openedRecruiters).toBe(5);
+
+      const all = await drill.loadDrill(emailsOpened({ org: false, take: 500 }));
+      expect(all.total).toBe(campaign.opened + k.openedRecruiters);
+      expect(all.rows).toHaveLength(all.total);
+      const types = all.rows.map((r) => r.fields.find((f) => f.label === 'Type')?.value);
+      expect(types.filter((t) => t === 'Recruiter Bulk Send')).toHaveLength(k.openedRecruiters);
+      expect(types.filter((t) => t === 'Campaign' || t === 'Quick Send')).toHaveLength(campaign.opened);
+      // Paging walks the whole list once: no row twice, none missing.
+      const seen: string[] = [];
+      for (let page = 1; page <= Math.ceil(all.total / 4); page++) seen.push(...(await drill.loadDrill(emailsOpened({ org: false, take: 4, page }))).rows.map((r) => r.id));
+      expect(new Set(seen).size).toBe(all.total);
+      expect(seen).toEqual(all.rows.map((r) => r.id));
+
+      // Search reaches the Recruiter rows too (a recruiter's address and the subject of the send).
+      expect((await drill.loadDrill(emailsOpened({ org: false, q: 'rec009' }))).rows.map((r) => r.title)).toEqual(['rec009@recipients.example.com']);
+      const bySubject = await drill.loadDrill(emailsOpened({ org: false, q: 'Subject ' }));
+      expect(bySubject.total).toBeGreaterThanOrEqual(k.openedRecruiters);
+
+      // Someone who cannot open Recruiter sends gets the campaign emails only, and the same list as the old campaign-only one.
+      const operator = await drill.loadDrill(emailsOpened({ org: false, admin: false, take: 500 }));
+      expect(operator.total).toBe(campaign.opened);
+      expect(operator.rows.map((r) => r.id)).toEqual((await drill.loadDrill({ ...query('opened', { org: false, admin: false, take: 500 }), kind: 'emails-sent', params: new URLSearchParams({ outcome: 'opened' }) })).rows.map((r) => r.id));
+    } finally {
+      await prisma.emailTrackingEvent.deleteMany({ where: { emailJobId: { in: jobs.map((j) => j.id) } } });
+    }
+  });
+
   it('search narrows, paging adds up, and an operator is refused', async () => {
     expect((await drill.loadDrill(query('replied', { q: 'f00' }))).total).toBe(2);
     const first = await drill.loadDrill(query('followup', { take: 3, page: 1 }));

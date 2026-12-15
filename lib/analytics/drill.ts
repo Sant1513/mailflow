@@ -153,7 +153,8 @@ function requireOrg(c: DrillQuery): string {
 
 // ── emails sent / failed / queued (campaigns + Quick Send) ───────────────────
 
-async function emailJobs(c: DrillQuery, mode: 'SENT' | 'FAILED' | 'PENDING' | 'SKIPPED' | 'ALL'): Promise<Loaded> {
+// `only`: the caller already chose the emails (ids, newest send first) and how many the list has in all; this builds their rows.
+export async function emailJobs(c: DrillQuery, mode: 'SENT' | 'FAILED' | 'PENDING' | 'SKIPPED' | 'ALL', only?: { ids: string[]; total: number }): Promise<Loaded> {
   const range = istRange(c.since, c.until);
   const dateKey = mode === 'SENT' ? 'sentAt' : mode === 'FAILED' ? 'lastAttemptAt' : null;
   const engagement = c.params.get('engagement');
@@ -163,7 +164,7 @@ async function emailJobs(c: DrillQuery, mode: 'SENT' | 'FAILED' | 'PENDING' | 'S
   const wanted = c.params.get('outcome');
   const outcome = mode === 'SENT' && wanted && (ENGAGEMENT_OUTCOMES as string[]).includes(wanted) ? (wanted as EngagementOutcome) : null;
   const channel = c.params.get('channel');
-  const picked = outcome
+  const picked = only ?? (outcome
     ? await campaignOutcomeIds(
         c.scope,
         { from: range.gte, to: range.lt },
@@ -171,7 +172,7 @@ async function emailJobs(c: DrillQuery, mode: 'SENT' | 'FAILED' | 'PENDING' | 'S
         { campaignId: c.campaignId, userId: c.userId, batchId: c.batchId, accountId: c.params.get('accountId') ?? undefined, search: c.q, channels: channel === 'QUICK_SEND' || channel === 'CAMPAIGN' ? [channel as EngagementChannel] : undefined },
         { skip: c.skip, take: c.take },
       )
-    : null;
+    : null);
   const where: Prisma.EmailJobWhereInput = picked ? { id: { in: picked.ids } } : {
     campaign: campaignWhere(c),
     ...(mode === 'ALL' ? {} : { status: mode === 'PENDING' ? { in: [EmailJobStatus.QUEUED, EmailJobStatus.SENDING] } : mode === 'SENT' ? EmailJobStatus.SENT : mode === 'SKIPPED' ? EmailJobStatus.SKIPPED : EmailJobStatus.FAILED }),
@@ -1330,6 +1331,8 @@ async function recruiterEmailsSent(c: DrillQuery): Promise<Loaded> {
 
 const LOADERS: Record<string, (c: DrillQuery) => Promise<Loaded>> = {
   'emails-sent': (c) => emailJobs(c, 'SENT'),
+  // Emails a person opened across Campaign, Quick Send and Recruiter Bulk Send (the dashboard's Emails opened and Open rate).
+  'emails-opened': (c) => import('@/lib/home/drill').then((m) => m.emailsOpenedDrill(c)),
   'emails-failed': (c) => emailJobs(c, 'FAILED'),
   'emails-pending': (c) => emailJobs(c, 'PENDING'),
   'emails-skipped': (c) => emailJobs(c, 'SKIPPED'),
