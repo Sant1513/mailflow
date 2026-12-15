@@ -31,6 +31,7 @@ const db = {
   recruiterBlast: { findUnique: vi.fn(async () => ({ rootBlastId: null })) },
   recruiterBlastRecipient: { updateMany: vi.fn(async () => ({ count: 1 })) },
   contact: { upsert: vi.fn(async () => ({ id: 'contact-r' })), updateMany: vi.fn(async () => ({ count: 0 })) },
+  user: { findMany: vi.fn(async (_q: any): Promise<any[]> => []) },
   $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
 };
 vi.mock('@/lib/db/client', () => ({ prisma: db }));
@@ -49,7 +50,7 @@ vi.mock('@/lib/email/ndr', () => ({
 }));
 
 const { ingestInboundMessage, RetryLaterError } = await import('@/lib/gmail/ingest');
-const { gmailThreadOf, recruiterThreadKey } = await import('@/lib/recruiterSend/replies');
+const { gmailThreadOf, recruiterThreadKey, replyToAddresses } = await import('@/lib/recruiterSend/replies');
 const { applyDeliveryReport } = await import('@/lib/email/ndr');
 
 // A teammate's backup mailbox carried the send; the admin (u-admin, workspace w-admin) made it.
@@ -84,6 +85,7 @@ beforeEach(() => {
   created.length = 0;
   notifications.length = 0;
   db.recruiterBlastGroup.findFirst.mockResolvedValue({ blast });
+  db.user.findMany.mockReset().mockResolvedValue([]);
 });
 
 describe('recruiter replies', () => {
@@ -227,5 +229,80 @@ describe('recruiter replies', () => {
     expect(gmailThreadOf(recruiterThreadKey('18c2f0a', 'Priya@Corp.com'))).toBe('18c2f0a');
     expect(gmailThreadOf('18c2f0a')).toBe('18c2f0a');
     expect(gmailThreadOf(null)).toBeNull();
+  });
+});
+
+/** The Reply-To person is who the replies are for: it is their Inbox and their bell they must show up in. */
+describe('recruiter replies assigned to the Reply-To person', () => {
+  const manas = { id: 'u-manas', email: 'manas@masaischool.com' };
+  const withReplyTo = (replyTo: string | null) => db.recruiterBlastGroup.findFirst.mockResolvedValue({ blast: { ...blast, replyTo } });
+
+  it('parses the addresses out of a Reply-To value', () => {
+    expect(replyToAddresses(null)).toEqual([]);
+    expect(replyToAddresses('')).toEqual([]);
+    expect(replyToAddresses('Manas@MasaiSchool.com')).toEqual(['manas@masaischool.com']);
+    expect(replyToAddresses('Manas T <manas@masaischool.com>, "Ops" <ops@masaischool.com>; manas@masaischool.com')).toEqual(['manas@masaischool.com', 'ops@masaischool.com']);
+  });
+
+  it("assigns a new conversation to the member named in the Reply-To; workspace and owner stay the admin's", async () => {
+    withReplyTo('Manas <Manas@masaischool.com>');
+    db.user.findMany.mockResolvedValue([manas]);
+    await ingestInboundMessage(mailbox, reply('priya@corp.com'));
+    expect(created[0]).toMatchObject({ workspaceId: 'w-admin', ownerId: 'u-admin', assigneeId: 'u-manas', recruiterBlastId: 'b1' });
+    // Only active members of the send's organisation count.
+    expect(db.user.findMany.mock.calls[0]![0].where).toEqual({ organizationId: 'org1', status: 'ACTIVE', email: { in: ['manas@masaischool.com'], mode: 'insensitive' } });
+    // The Reply-To person is told, and so is the admin who made the send.
+    expect(notifications.map((n) => n.userId)).toEqual(['u-manas', 'u-admin']);
+    expect(notifications.every((n) => n.workspaceId === 'w-admin' && n.type === 'NEW_REPLY')).toBe(true);
+  });
+
+  it('keeps it with the admin when the Reply-To is not a member of the organisation', async () => {
+    withReplyTo('placementops@partner.example');
+    await ingestInboundMessage(mailbox, reply('priya@corp.com'));
+    expect(created[0]).toMatchObject({ assigneeId: 'u-admin' });
+    expect(notifications.map((n) => n.userId)).toEqual(['u-admin']);
+  });
+
+  it("keeps it with the admin when the admin's own address is in the Reply-To", async () => {
+    withReplyTo('manas@masaischool.com, admin@masaischool.com');
+    db.user.findMany.mockResolvedValue([manas, { id: 'u-admin', email: 'admin@masaischool.com' }]);
+    await ingestInboundMessage(mailbox, reply('priya@corp.com'));
+    expect(created[0]).toMatchObject({ assigneeId: 'u-admin' });
+    expect(notifications.map((n) => n.userId)).toEqual(['u-admin']);
+  });
+
+  it('takes the first listed member when several are named', async () => {
+    withReplyTo('second@masaischool.com, manas@masaischool.com');
+    db.user.findMany.mockResolvedValue([manas, { id: 'u-second', email: 'second@masaischool.com' }]);
+    await ingestInboundMessage(mailbox, reply('priya@corp.com'));
+    expect(created[0]).toMatchObject({ assigneeId: 'u-second' });
+  });
+
+  it('a failed lookup never drops the reply: it goes to the admin', async () => {
+    withReplyTo('manas@masaischool.com');
+    db.user.findMany.mockRejectedValue(new Error('connection reset'));
+    const out = await ingestInboundMessage(mailbox, reply('priya@corp.com'));
+    expect(out.status).toBe('STORED');
+    expect(created[0]).toMatchObject({ assigneeId: 'u-admin' });
+  });
+
+  it('does not look anyone up for a send without a Reply-To', async () => {
+    await ingestInboundMessage(mailbox, reply('priya@corp.com'));
+    expect(db.user.findMany).not.toHaveBeenCalled();
+    expect(created[0]).toMatchObject({ assigneeId: 'u-admin' });
+  });
+
+  it("a recruiter's later message stays with whoever the conversation was given to", async () => {
+    withReplyTo('manas@masaischool.com');
+    db.conversation.findUnique.mockImplementation(async ({ where }: any) =>
+      where.emailProviderAccountId_gmailThreadId.gmailThreadId === 'thread-1#priya@corp.com'
+        ? { id: 'c-existing', contactId: 'contact-r', workspaceId: 'w-admin', ownerId: 'u-admin', assigneeId: 'u-someone-else', recruiterBlastId: 'b1', recipientEmail: 'priya@corp.com' }
+        : null,
+    );
+    await ingestInboundMessage(mailbox, reply('priya@corp.com', { gmailMessageId: 'g3', inReplyTo: null, references: null }));
+    expect(db.user.findMany).not.toHaveBeenCalled();
+    expect(created).toHaveLength(0);
+    expect(notifications.map((n) => n.userId)).toEqual(['u-someone-else', 'u-admin']);
+    db.conversation.findUnique.mockReset().mockResolvedValue(null);
   });
 });

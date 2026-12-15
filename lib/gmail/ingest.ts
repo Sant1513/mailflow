@@ -11,7 +11,7 @@ import { handleUnsubscribeEmail, parseUnsubscribeSubject } from '@/lib/email/uns
 import { cleanName } from '@/lib/contacts/names';
 import { applyReplyRules } from '@/lib/replyRules/apply';
 import { messageIdVariants } from '@/lib/gmail/dedupe';
-import { findRecruiterSend, markRecruiterReplied, recruiterContact, recruiterThreadKey, type RecruiterReplyMatch } from '@/lib/recruiterSend/replies';
+import { findRecruiterSend, markRecruiterReplied, recruiterAssigneeId, recruiterContact, recruiterThreadKey, type RecruiterReplyMatch } from '@/lib/recruiterSend/replies';
 
 /**
  * §47-§50 inbound ingestion. Given an already-parsed Gmail message and the
@@ -155,6 +155,8 @@ export async function ingestInboundMessage(account: AccountShape, message: Parse
 
   let contactId = knownThread?.contactId ?? null;
   let recruiter: RecruiterReplyMatch | null = null;
+  // Who a NEW recruiter conversation is assigned to: the person in the send's Reply-To, else the admin.
+  let recruiterAssignee: string | null = null;
   // ── Classify ──
   const cls = classifyInbound(message);
   const isReply = countsAsReply(cls.classification);
@@ -228,6 +230,9 @@ export async function ingestInboundMessage(account: AccountShape, message: Parse
       if (!knownThread && !isReply) return { status: 'IGNORED', reason: `Automatic answer (${cls.classification}) to a recruiter send.` };
       contactId = knownThread?.contactId ?? (await recruiterContact(recruiterSend, fromEmail, message.from?.name ?? null));
       recruiter = recruiterSend;
+      // Only a new conversation is assigned here; an existing one keeps whoever it was given to. A failed lookup
+      // must never drop the reply, so it falls back to the admin.
+      if (!knownThread) recruiterAssignee = await recruiterAssigneeId(recruiterSend).catch(() => recruiterSend.adminId);
     }
 
     // Rule 3 (removed): we no longer accept unsolicited messages from known
@@ -275,7 +280,7 @@ export async function ingestInboundMessage(account: AccountShape, message: Parse
               organizationId: recruiter.organizationId,
               workspaceId: recruiter.workspaceId,
               ownerId: recruiter.adminId,
-              assigneeId: recruiter.adminId,
+              assigneeId: recruiterAssignee ?? recruiter.adminId,
               recruiterBlastId: recruiter.blastId,
               contactId: contactId!,
               recipientEmail: fromEmail.toLowerCase(),
@@ -399,6 +404,19 @@ export async function ingestInboundMessage(account: AccountShape, message: Parse
           link: `/inbox/${conversation.id}`,
         },
       });
+      // A recruiter reply handed to the Reply-To person still tells the admin who made the send.
+      if (forAdmin && conversation.assigneeId && conversation.assigneeId !== fallbackUserId) {
+        await tx.notification.create({
+          data: {
+            workspaceId: notifyWorkspaceId,
+            userId: fallbackUserId,
+            type: 'NEW_REPLY',
+            title: `New reply from ${message.from?.name ?? fromEmail}`,
+            body: message.snippet.slice(0, 200),
+            link: `/inbox/${conversation.id}`,
+          },
+        });
+      }
     }
 
     return {

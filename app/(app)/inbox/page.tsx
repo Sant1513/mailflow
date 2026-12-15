@@ -2,13 +2,25 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { CheckCheck, MailOpen } from 'lucide-react';
+import { CheckCheck, MailOpen, SlidersHorizontal, X } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
 import { toast } from 'sonner';
 import { useAutoSync } from '@/components/inbox/useAutoSync';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { contextLine } from '@/lib/loading/pick';
 import { fmtDate } from '@/lib/format';
+import { advancedCount, cleanDay, type InboxAdvanced } from '@/lib/inbox/filters';
+
+/** India's calendar day, n days back (YYYY-MM-DD), for the date presets. */
+const istDay = (back = 0) => new Date(Date.now() + 330 * 60_000 - back * 86_400_000).toISOString().slice(0, 10);
+const DATE_PRESETS: { label: string; from: () => string; to: () => string }[] = [
+  { label: 'Today', from: () => istDay(0), to: () => istDay(0) },
+  { label: 'Yesterday', from: () => istDay(1), to: () => istDay(1) },
+  { label: 'Last 7 days', from: () => istDay(6), to: () => istDay(0) },
+  { label: 'Last 30 days', from: () => istDay(29), to: () => istDay(0) },
+];
+const showDay = (ymd: string) => new Date(`${ymd}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const SOURCE_LABEL: Record<InboxAdvanced['source'], string> = { any: 'All conversations', recruiter: 'Recruiter sends only', other: 'Everything except recruiter sends' };
 
 interface InboxRow {
   id: string;
@@ -54,6 +66,16 @@ function timeAgo(iso: string | null): string {
   return fmtDate(iso);
 }
 
+/** One active filter as a removable chip. */
+function Chip({ children, onClear }: { children: React.ReactNode; onClear: () => void }) {
+  return (
+    <span className="inline-flex max-w-[22rem] items-center gap-1 rounded-full border bg-muted px-2 py-0.5">
+      <span className="truncate">{children}</span>
+      <button type="button" onClick={onClear} aria-label="Remove this filter" className="rounded-full hover:bg-elevated"><X className="h-3 w-3" aria-hidden /></button>
+    </span>
+  );
+}
+
 /** §51/§109 Inbox: filter rail + conversation list with bulk actions. */
 export default function InboxPage() {
   const [filter, setFilter] = useState('open');
@@ -69,6 +91,16 @@ export default function InboxPage() {
   const [q, setQ] = useState('');
   const [assigneeId, setAssigneeId] = useState('');
   const [tag, setTag] = useState('');
+  // Advanced filters (lib/inbox/filters.ts): who the conversation is with, a date range (India days), where it came from.
+  const [showFilters, setShowFilters] = useState(false);
+  const [sender, setSender] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [dateBy, setDateBy] = useState<InboxAdvanced['dateBy']>('last');
+  const [source, setSource] = useState<InboxAdvanced['source']>('any');
+  const [senderHints, setSenderHints] = useState<{ email: string; name: string | null; count: number }[]>([]);
+  const advancedActive = advancedCount({ sender: sender.trim(), from: dateFrom, to: dateTo, dateBy, source });
+  const clearAdvanced = () => { setSender(''); setDateFrom(''); setDateTo(''); setDateBy('last'); setSource('any'); };
   const [rows, setRows] = useState<InboxRow[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [total, setTotal] = useState(0);
@@ -97,6 +129,11 @@ export default function InboxPage() {
     if (assigneeId) params.set('assigneeId', assigneeId);
     if (tag.trim()) params.set('tag', tag.trim());
     if (scope === 'team' && ownerId) params.set('ownerId', ownerId);
+    if (sender.trim()) params.set('sender', sender.trim());
+    if (dateFrom) params.set('from', dateFrom);
+    if (dateTo) params.set('to', dateTo);
+    if (dateFrom || dateTo) params.set('dateBy', dateBy);
+    if (source !== 'any') params.set('source', source);
     try {
       const res = await fetch(`/api/inbox?${params}`);
       const json = await res.json().catch(() => ({}));
@@ -116,16 +153,38 @@ export default function InboxPage() {
     } finally {
       if (seq === loadSeq.current) { setLoading(false); setLoadedOnce(true); }
     }
-  }, [filter, scope, q, page, assigneeId, tag, ownerId]);
+  }, [filter, scope, q, page, assigneeId, tag, ownerId, sender, dateFrom, dateTo, dateBy, source]);
 
-  // Links into the inbox (e.g. "Replied" on a Recruiter Bulk Send) can preset ?filter= and ?q=.
+  // Links into the inbox (e.g. "Replied" on a Recruiter Bulk Send) can preset ?filter= and ?q=, and the advanced filters.
   useEffect(() => {
     const url = new URLSearchParams(window.location.search);
     const f = url.get('filter');
     if (f && ['unread', 'mine', 'open', 'waiting', 'resolved', 'all'].includes(f)) setFilter(f);
     const query = url.get('q');
     if (query) setQ(query);
+    const s = url.get('sender');
+    const from = cleanDay(url.get('from'));
+    const to = cleanDay(url.get('to'));
+    const src = url.get('source');
+    if (s) setSender(s.slice(0, 120));
+    if (from) setDateFrom(from);
+    if (to) setDateTo(to);
+    if (url.get('dateBy') === 'first') setDateBy('first');
+    if (src === 'recruiter' || src === 'other') setSource(src);
+    if (s || from || to || src === 'recruiter' || src === 'other') setShowFilters(true);
   }, []);
+
+  // Sender suggestions for the filter box: who the conversations in view are with, most first (one small request per pause in typing).
+  useEffect(() => {
+    if (!showFilters) return;
+    const t = setTimeout(() => {
+      const p = new URLSearchParams({ scope });
+      if (sender.trim()) p.set('q', sender.trim());
+      if (scope === 'team' && ownerId) p.set('ownerId', ownerId);
+      fetch(`/api/inbox/senders?${p}`).then((r) => r.json()).then((j) => setSenderHints(j.senders ?? [])).catch(() => undefined);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [showFilters, sender, scope, ownerId]);
 
   useEffect(() => {
     fetch('/api/members')
@@ -140,10 +199,10 @@ export default function InboxPage() {
   useEffect(() => {
     setPage(1);
     loadedPage.current = 1;
-    const t = setTimeout(() => load(1), q ? 250 : 0);
+    const t = setTimeout(() => load(1), q || sender ? 250 : 0);
     return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter, scope, q, assigneeId, tag, ownerId]);
+  }, [filter, scope, q, assigneeId, tag, ownerId, sender, dateFrom, dateTo, dateBy, source]);
 
   useEffect(() => {
     if (loadedPage.current === page) return;
@@ -351,10 +410,75 @@ export default function InboxPage() {
           <input value={q} onChange={(e) => setQ(e.target.value)}
             placeholder="Search name, email, subject, message text, or thread id…"
             className="min-w-0 flex-1 btn-secondary" />
+          <button type="button" onClick={() => setShowFilters((v) => !v)} aria-expanded={showFilters} aria-controls="inbox-advanced" data-testid="inbox-filters-button"
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-elevated ${advancedActive || showFilters ? 'border-primary text-primary' : ''}`}>
+            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+            Filters
+            {advancedActive > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground" aria-label={`${advancedActive} filter${advancedActive === 1 ? '' : 's'} on`}>{advancedActive}</span>}
+          </button>
           {total > 0 && !loading && (
             <span className="shrink-0 text-xs text-muted-foreground">{total} conversation{total !== 1 ? 's' : ''}</span>
           )}
         </div>
+
+        {/* Advanced filters: sender, date range, source */}
+        {showFilters && (
+          <div id="inbox-advanced" data-testid="inbox-advanced" className="border-b bg-card px-4 py-3">
+            <div className="grid gap-4 md:grid-cols-3">
+              <label className="block text-xs">
+                <span className="mb-1 block text-[11px] font-semibold uppercase text-muted-foreground">Sender</span>
+                <input value={sender} onChange={(e) => setSender(e.target.value)} list="inbox-senders" autoComplete="off" maxLength={120} aria-label="Sender"
+                  placeholder="Pick, or type a name, email or company.com" className="w-full rounded border bg-background px-2 py-1.5 text-xs" />
+                <datalist id="inbox-senders">
+                  {senderHints.map((h) => <option key={h.email} value={h.email}>{`${h.name ? `${h.name} · ` : ''}${h.count} conversation${h.count === 1 ? '' : 's'}`}</option>)}
+                </datalist>
+                <span className="mt-1 block text-[11px] text-faint">Part of an address or name is enough; a company address ending lists everyone there.</span>
+              </label>
+              <div className="text-xs">
+                <span className="mb-1 block text-[11px] font-semibold uppercase text-muted-foreground">Date</span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input type="date" value={dateFrom} max={dateTo || undefined} onChange={(e) => setDateFrom(cleanDay(e.target.value))} aria-label="From date" className="rounded border bg-background px-2 py-1 text-xs" />
+                  <span className="text-muted-foreground">to</span>
+                  <input type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => setDateTo(cleanDay(e.target.value))} aria-label="To date" className="rounded border bg-background px-2 py-1 text-xs" />
+                  <select value={dateBy} onChange={(e) => setDateBy(e.target.value === 'first' ? 'first' : 'last')} aria-label="Which date" className="rounded border bg-background px-1.5 py-1 text-xs">
+                    <option value="last">Last message</option>
+                    <option value="first">First message</option>
+                  </select>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {DATE_PRESETS.map((p) => (
+                    <button key={p.label} type="button" onClick={() => { setDateFrom(p.from()); setDateTo(p.to()); }}
+                      className={`rounded-full border px-2 py-0.5 text-[11px] hover:bg-elevated ${dateFrom === p.from() && dateTo === p.to() ? 'border-primary text-primary' : ''}`}>{p.label}</button>
+                  ))}
+                </div>
+                <span className="mt-1 block text-[11px] text-faint">India days, both ends included.</span>
+              </div>
+              <label className="block text-xs">
+                <span className="mb-1 block text-[11px] font-semibold uppercase text-muted-foreground">Came from</span>
+                <select value={source} onChange={(e) => setSource(e.target.value === 'recruiter' || e.target.value === 'other' ? e.target.value : 'any')} aria-label="Came from" className="w-full rounded border bg-background px-2 py-1.5 text-xs">
+                  {(Object.keys(SOURCE_LABEL) as InboxAdvanced['source'][]).map((s) => <option key={s} value={s}>{SOURCE_LABEL[s]}</option>)}
+                </select>
+              </label>
+            </div>
+            {advancedActive > 0 && (
+              <button type="button" onClick={clearAdvanced} className="mt-3 text-xs text-muted-foreground underline hover:text-foreground">Clear these filters</button>
+            )}
+          </div>
+        )}
+
+        {/* What is filtered, visible even with the panel closed */}
+        {advancedActive > 0 && !showFilters && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b bg-card px-4 py-1.5 text-xs" data-testid="inbox-filter-chips">
+            {sender.trim() && <Chip onClear={() => setSender('')}>Sender: {sender.trim()}</Chip>}
+            {(dateFrom || dateTo) && (
+              <Chip onClear={() => { setDateFrom(''); setDateTo(''); }}>
+                {dateBy === 'first' ? 'Started' : 'Last message'}: {dateFrom ? showDay(dateFrom) : 'any time'}{dateFrom && dateFrom === dateTo ? '' : ` – ${dateTo ? showDay(dateTo) : 'today'}`}
+              </Chip>
+            )}
+            {source !== 'any' && <Chip onClear={() => setSource('any')}>{SOURCE_LABEL[source]}</Chip>}
+            <button type="button" onClick={clearAdvanced} className="text-muted-foreground underline hover:text-foreground">Clear all</button>
+          </div>
+        )}
 
         {/* Bulk actions toolbar */}
         {someSelected && (
@@ -403,7 +527,12 @@ export default function InboxPage() {
               loadedOnce ? <div className="p-6 text-sm text-muted-foreground">Loading…</div> : <LoadingScreen context={[contextLine('Looking for “{}”…', q.trim()), contextLine('Narrowing it down to {}…', filter)].filter(Boolean)} />
             ) : rows.length === 0 ? (
               <div className="p-12 text-center text-sm text-muted-foreground">
-                {filter === 'unread' ? "You're all caught up." : 'No conversations yet.'}
+                {advancedActive > 0 || q.trim() || tag.trim() || assigneeId ? (
+                  <>
+                    No conversations match these filters.{' '}
+                    <button type="button" onClick={() => { clearAdvanced(); setQ(''); setTag(''); setAssigneeId(''); }} className="underline">Clear them</button>
+                  </>
+                ) : filter === 'unread' ? "You're all caught up." : 'No conversations yet.'}
               </div>
             ) : (
               <ul>

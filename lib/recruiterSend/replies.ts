@@ -4,9 +4,11 @@ import { recordHardBounce } from '@/lib/email/bounces';
 /**
  * Replies to Recruiter Bulk Send emails (used by lib/gmail/ingest.ts and lib/gmail/sync.ts).
  *
- * Ownership: the conversation belongs to the admin who made the send — their workspace,
- * assigned to them — even when a teammate's backup mailbox carried the email. The mailbox
- * owner doesn't see it (access is by workspace; see lib/conversations/access.ts).
+ * Ownership: the conversation belongs to the admin who made the send — their workspace —
+ * even when a teammate's backup mailbox carried the email. The mailbox owner doesn't see it
+ * (access is by workspace; see lib/conversations/access.ts). It is ASSIGNED to the person named
+ * in the send's Reply-To when that is a member of the organisation (recruiterAssigneeId), else to
+ * the admin: an assignee sees it in their own Inbox and bell.
  *
  * One conversation per recruiter: with BCC, every recruiter who answers lands in the SAME
  * Gmail thread in the sending mailbox. A conversation is keyed by (mailbox, gmailThreadId),
@@ -19,6 +21,8 @@ export interface RecruiterReplyMatch {
   organizationId: string;
   workspaceId: string;
   adminId: string;
+  /** The send's Reply-To as typed (may be empty), see recruiterAssigneeId(). */
+  replyTo: string | null;
 }
 
 const KEY_SEPARATOR = '#';
@@ -53,9 +57,40 @@ export async function findRecruiterSend(mailbox: MailboxRef, referencedIds: stri
   if (!or.length) return null;
   const group = await prisma.recruiterBlastGroup.findFirst({
     where: { status: 'SENT', OR: or },
-    select: { blast: { select: { id: true, name: true, organizationId: true, workspaceId: true, createdById: true } } },
+    select: { blast: { select: { id: true, name: true, organizationId: true, workspaceId: true, createdById: true, replyTo: true } } },
   });
-  return group ? { blastId: group.blast.id, blastName: group.blast.name, organizationId: group.blast.organizationId, workspaceId: group.blast.workspaceId, adminId: group.blast.createdById } : null;
+  return group
+    ? { blastId: group.blast.id, blastName: group.blast.name, organizationId: group.blast.organizationId, workspaceId: group.blast.workspaceId, adminId: group.blast.createdById, replyTo: group.blast.replyTo ?? null }
+    : null;
+}
+
+/** The email addresses in a Reply-To value ("a@x.com", "Name <a@x.com>", "a@x.com, b@y.com"), lower-cased, in order, once each. */
+export function replyToAddresses(replyTo: string | null | undefined): string[] {
+  if (!replyTo) return [];
+  const found = replyTo.match(/[^\s<>,;"']+@[^\s<>,;"']+/g) ?? [];
+  return [...new Set(found.map((a) => a.toLowerCase()))];
+}
+
+/**
+ * Who a new recruiter conversation is assigned to: the person named in the send's Reply-To when that
+ * address belongs to an active member of the organisation (the Reply-To is who the sender wants the
+ * answers to go to, and the assignee is whose inbox and bell they show up in), else the admin who made
+ * the send. When the sender's own address is in the Reply-To, it stays with the sender. The workspace
+ * and owner stay the admin's either way.
+ */
+export async function recruiterAssigneeId(match: Pick<RecruiterReplyMatch, 'organizationId' | 'adminId' | 'replyTo'>): Promise<string> {
+  const addresses = replyToAddresses(match.replyTo);
+  if (!addresses.length) return match.adminId;
+  const people = await prisma.user.findMany({
+    where: { organizationId: match.organizationId, status: 'ACTIVE', email: { in: addresses, mode: 'insensitive' } },
+    select: { id: true, email: true },
+  });
+  if (people.some((p) => p.id === match.adminId)) return match.adminId;
+  for (const address of addresses) {
+    const person = people.find((p) => p.email.toLowerCase() === address);
+    if (person) return person.id;
+  }
+  return match.adminId;
 }
 
 /** Of these Gmail threads (this mailbox) / Message-IDs (the organization), which belong to recruiter sends — sync triage, bulk. */

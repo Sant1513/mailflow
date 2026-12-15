@@ -30,6 +30,9 @@ import { formatMinutes, responseTimes } from '@/lib/metrics/responseTimes';
 import { pct } from '@/lib/metrics/types';
 import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';
 import { ExceptionsLoader } from '@/components/home/ExceptionsLoader';
+import { RecruiterKpiRow } from '@/components/home/KpiRows';
+import { recruiterKpis } from '@/lib/home/metricsAdapter';
+import { homeScopeOf } from '@/lib/home/scope';
 
 export const dynamic = 'force-dynamic';
 
@@ -106,7 +109,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
 
   // Admins also see the Recruiter Bulk Send emails and follow-ups on the sending chart (nobody else can open those sends).
   const canSeeRecruiter = session.role === 'SUPER_ADMIN' || session.role === 'ADMIN';
-  const [t, replyNow, replyBefore, funnel, prevSent, series, batches, conversations, activity, approvals, rt, campaigns, tracking, recruiter] = await Promise.all([
+  const [t, replyNow, replyBefore, funnel, prevSent, series, batches, conversations, activity, approvals, rt, campaigns, tracking, recruiter, recruiterKpi] = await Promise.all([
     totals(scope, new Date(), since),
     // Replies and the reply rate: one cohort per channel (lib/metrics/replies.ts), this period and the one before it.
     repliesByChannel(scope, { from: since }, { includeRecruiter: canSeeRecruiter }),
@@ -144,7 +147,17 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
           return null;
         })
       : Promise.resolve(null),
+    // The Recruiter Bulk Send row (recruiters emailed, delivered, OPENED, replied): the same numbers, counting rules and lists as Home.
+    // The headline tiles above count Campaign and Quick Send mail only, so without this row a period with no campaign mail showed 0 opens
+    // while thousands of Recruiter emails were being opened.
+    canSeeRecruiter
+      ? recruiterKpis(homeScopeOf(session, orgView), { from: since, to: new Date() }).catch((err) => {
+          console.error('[dashboard] recruiter kpis', err);
+          return null;
+        })
+      : Promise.resolve(null),
   ]);
+  const asOf = new Date().toISOString();
 
   // What a bar (and a legend count) says on hover besides the emails: different people, different campaigns / sends.
   const campaignDetail: TrendDetail = { counts: series.emailsDetail, people: ['person', 'people'], refs: ['campaign', 'campaigns'] };
@@ -208,7 +221,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
         <StaggerItem className="grid grid-cols-2 gap-4 lg:col-span-4" lift={false}>
           <StatCard icon="reply" label="Replies received" value={n(replies)} pct={changePct(replies, prev.replies)} note={canSeeRecruiter ? `campaign & Quick Send · Recruiter Bulk: ${n(replyNow.received.recruiter)}` : 'campaign & Quick Send, vs the period before'} href="/inbox" drill={drill('replies', 'Replies received', { channel: 'campaign' })} />
           <StatCard icon="percent" label="Reply rate" value={pct(replyRate)} pct={replyRate !== null && prevReplyRate !== null ? Math.round((replyRate - prevReplyRate) * 1000) / 10 : undefined} note={`${n(replyNow.campaign.replied)} of ${n(replyNow.campaign.delivered)} delivered emails got a reply`} drill={drill('emails-sent', 'Emails that got a reply', { outcome: 'replied' })} />
-          <StatCard icon="eye" label="Emails opened" value={n(tracking.uniqueOpens)} note={tracking.openRate !== null ? `${tracking.openRate}% of delivered` : 'no delivered emails yet'} drill={drill('emails-sent', 'Emails a person opened', { outcome: 'opened' })} />
+          <StatCard icon="eye" label="Emails opened" value={n(tracking.uniqueOpens)} note={`${tracking.openRate !== null ? `${tracking.openRate}% of delivered` : 'no delivered emails yet'}${recruiterKpi ? ` · Recruiter Bulk: ${n(recruiterKpi.openedRecruiters)}` : ''}`} drill={drill('emails-sent', 'Emails a person opened', { outcome: 'opened' })} />
           <StatCard icon="click" label="Emails clicked" value={n(tracking.uniqueClicks)} note={tracking.clickRate !== null ? `${tracking.clickRate}% of delivered` : 'no delivered emails yet'} drill={drill('emails-sent', 'Emails with a link clicked', { outcome: 'clicked' })} />
         </StaggerItem>
         <StaggerItem className="lg:col-span-4">
@@ -216,7 +229,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
             <div className="mb-3 flex items-baseline justify-between gap-2">
               <div>
                 <div className="font-heading text-sm font-semibold text-foreground">Delivery funnel</div>
-                <div className="text-xs text-faint">Where the {n(funnel.sent)} emails sent in the last {days} days ended up</div>
+                <div className="text-xs text-faint">Where the {n(funnel.sent)} campaign &amp; Quick Send emails sent in the last {days} days ended up</div>
               </div>
               <Link href="/batches" className="text-xs text-faint hover:text-foreground">Batches</Link>
             </div>
@@ -236,6 +249,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
           </div>
         </StaggerItem>
       </Stagger>
+
+      {/* Row 1b: Recruiter Bulk Send (admins only), the same row and counting rules as Home */}
+      {recruiterKpi && (
+        <Reveal>
+          <RecruiterKpiRow k={recruiterKpi} win={{ from: since, to: new Date(asOf) }} scopeOrg={orgView} asOf={asOf} />
+        </Reveal>
+      )}
 
       {/* Row 2: sending trend · quick actions */}
       <Reveal className="grid gap-4 lg:grid-cols-12">
@@ -306,7 +326,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
         <StaggerItem><StatCard icon="timer" label="First response (median)" value={formatMinutes(rt.medianMinutes)} note={rt.answered ? `P90 ${formatMinutes(rt.p90Minutes)} · ${n(rt.answered)} answered` : 'nobody answered yet'} drill={drill('conversations', 'Conversations we answered', { view: 'responded' })} /></StaggerItem>
         <StaggerItem><StatCard icon="reply" label="Answer rate" value={pct(rt.answerRate.rate, 0)} note={`we answered ${n(rt.answered)} of ${n(rt.withHumanInbound)} people who wrote`} drill={drill('conversations', 'Conversations nobody has answered', { view: 'unanswered' })} /></StaggerItem>
         <StaggerItem><StatCard icon="inbox" label="People who wrote back" value={n(rt.withHumanInbound)} note="conversations with a real reply" drill={drill('conversations', 'Conversations a person wrote in', { view: 'with-inbound' })} /></StaggerItem>
-        <StaggerItem><StatCard icon="eye" label="Open rate" value={tracking.openRate !== null ? `${tracking.openRate}%` : '—'} note="of delivered emails" drill={drill('emails-sent', 'Emails a person opened', { outcome: 'opened' })} /></StaggerItem>
+        <StaggerItem><StatCard icon="eye" label="Open rate" value={tracking.openRate !== null ? `${tracking.openRate}%` : '—'} note={recruiterKpi ? `of delivered campaign emails · Recruiter Bulk: ${recruiterKpi.openedPct === null ? `${n(recruiterKpi.openedRecruiters)} opened` : `${recruiterKpi.openedPct}%`}` : 'of delivered emails'} drill={drill('emails-sent', 'Emails a person opened', { outcome: 'opened' })} /></StaggerItem>
         <StaggerItem><StatCard icon="click" label="Click rate" value={tracking.clickRate !== null ? `${tracking.clickRate}%` : '—'} note="of delivered emails" drill={drill('emails-sent', 'Emails with a link clicked', { outcome: 'clicked' })} /></StaggerItem>
         <StaggerItem><StatCard icon="unsub" label="Unsubscribes" value={n(tracking.unsubscribes)} tone={tracking.unsubscribes > 0 ? 'warn' : undefined} note={`people who opted out, last ${days} days`} href="/suppressions" drill={drill('suppressions', 'People who unsubscribed', { view: 'unsubscribed' })} /></StaggerItem>
         <StaggerItem><StatCard icon="alert" label="Bounced addresses blocked" value={n(tracking.bouncedBlocked)} note={`last ${days} days`} href="/suppressions" drill={drill('suppressions', 'Bounced addresses blocked', { view: 'bounced-blocked' })} /></StaggerItem>

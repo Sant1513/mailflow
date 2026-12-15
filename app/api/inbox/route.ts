@@ -2,27 +2,24 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/client';
 import { requireSession } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
-import { resolveWorkspaceId } from '@/lib/permissions/workspace';
 import { Prisma } from '@prisma/client';
 import { AWAITING_REPLY_STATUSES, NEEDS_REPLY_STATUSES, RESOLVED_STATUSES, VISIBLE_CONVERSATION } from '@/lib/metrics/conversations';
 import { checkSlaBreach } from '@/lib/sla';
-import { ownersSharingWith, teamScope } from '@/lib/conversations/access';
 import { accountScope, replySyncHealth } from '@/lib/gmail/health';
 import { intParam } from '@/lib/api/paging';
+import { inboxScope } from '@/lib/inbox/scope';
+import { advancedWhere, parseInboxAdvanced } from '@/lib/inbox/filters';
 
 /**
  * §51 Inbox list. Filters: unread | mine | open | waiting | resolved | all,
- * plus tag, campaign and free-text search (§64).
+ * plus tag, free-text search (§64) and the advanced filters (lib/inbox/filters.ts): sender, a date range, recruiter-or-other.
  *
- * scope=mine (default): this workspace's conversations, plus any assigned to me from another
- * inbox. scope=shared: the inboxes teammates shared with me (Settings → Inbox sharing).
- * scope=team (admins only): every reply that landed in any mailbox of the admin's organisation (Super Admin: the whole
- * company), optionally one mailbox owner (?ownerId=).
+ * The scope (mine / shared / team, ?ownerId=) is decided in lib/inbox/scope.ts.
  */
 export const GET = withErrorHandling(async (req) => {
   const session = await requireSession();
   const url = new URL(req.url);
-  const workspaceId = await resolveWorkspaceId(session, url.searchParams.get('workspaceId'));
+  const { workspaceId, scope, team, sharingOwners, where: scopeWhere } = await inboxScope(session, url);
 
   const filter = url.searchParams.get('filter') ?? 'open';
   const tag = url.searchParams.get('tag');
@@ -31,19 +28,7 @@ export const GET = withErrorHandling(async (req) => {
   const page = intParam(url.searchParams.get('page'), 1);
   const pageSize = intParam(url.searchParams.get('pageSize'), 40, 1, 100);
 
-  const team = teamScope(session);
-  const wanted = url.searchParams.get('scope');
-  const scope: 'mine' | 'shared' | 'team' = wanted === 'shared' ? 'shared' : wanted === 'team' && team ? 'team' : 'mine';
-  const sharingOwners = await ownersSharingWith(session);
-  const ownerFilter = url.searchParams.get('ownerId');
-  const scopeWhere: Prisma.ConversationWhereInput =
-    scope === 'team'
-      ? { AND: [team!, ...(ownerFilter ? [{ ownerId: ownerFilter }] : [])] }
-      : scope === 'shared'
-      ? { ownerId: { in: sharingOwners }, workspaceId: { not: workspaceId } }
-      : workspaceId === session.workspaceId
-        ? { OR: [{ workspaceId }, { assigneeId: session.userId }] }
-        : { workspaceId };
+  const advanced = advancedWhere(parseInboxAdvanced(url.searchParams));
   // A conversation that only holds delivery reports (a bounce that was stored as a thread before bounces were kept
   // out of the inbox) is not a conversation: hidden, and left out of every count. The rule, and what "open", "waiting" and
   // "resolved" mean, live in lib/metrics/conversations.ts so the dashboard, Admin, Performance and this list agree.
@@ -87,7 +72,7 @@ export const GET = withErrorHandling(async (req) => {
 
   const [conversations, total, counts, slaRules] = await Promise.all([
     prisma.conversation.findMany({
-      where: { AND: [scopeWhere, visible, where] },
+      where: { AND: [scopeWhere, visible, where, ...advanced] },
       orderBy: [{ unread: 'desc' }, { lastMessageAt: 'desc' }],
       skip: (page - 1) * pageSize,
       take: pageSize,
@@ -103,7 +88,7 @@ export const GET = withErrorHandling(async (req) => {
         },
       },
     }),
-    prisma.conversation.count({ where: { AND: [scopeWhere, visible, where] } }),
+    prisma.conversation.count({ where: { AND: [scopeWhere, visible, where, ...advanced] } }),
     // Badge counts for the filter rail, independent of the active filter.
     Promise.all([
       prisma.conversation.count({ where: { AND: [scopeWhere, visible, { unread: true }] } }),
@@ -121,7 +106,7 @@ export const GET = withErrorHandling(async (req) => {
   // Team view: whose mailbox each reply landed in, with counts, for the owner filter.
   let owners: { id: string; name: string; count: number }[] | undefined;
   if (scope === 'team') {
-    const grouped = await prisma.conversation.groupBy({ by: ['ownerId'], where: { AND: [team!, visible, where] }, _count: { _all: true } });
+    const grouped = await prisma.conversation.groupBy({ by: ['ownerId'], where: { AND: [team!, visible, where, ...advanced] }, _count: { _all: true } });
     const people = await prisma.user.findMany({ where: { id: { in: grouped.map((g) => g.ownerId) } }, select: { id: true, name: true } });
     owners = grouped.map((g) => ({ id: g.ownerId, name: people.find((p) => p.id === g.ownerId)?.name ?? 'Unknown', count: g._count._all })).sort((a, b) => b.count - a.count);
   }
