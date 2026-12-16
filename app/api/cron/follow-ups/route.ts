@@ -1,15 +1,16 @@
 import { NextResponse } from 'next/server';
 import { cronAuthorised } from '@/lib/cron/auth';
 import { prisma } from '@/lib/db/client';
-import { SlackClient, esc, mention } from '@/lib/slack/client';
+import { SlackClient, dmTarget, esc, mention } from '@/lib/slack/client';
 import { appUrl } from '@/lib/campaigns/approvalEmails';
 
 /**
  * §4.3 / §87 follow-up reminders. Runs on a schedule (vercel.json, every
  * 15 min) or by hand with the secret. Every due, incomplete follow-up that
  * has not been reminded yet gets one in-app notification for the
- * conversation's assignee (or owner) and one Slack reply in the
- * conversation's notification thread (or a channel message). `remindedAt`
+ * conversation's assignee (or owner) and one Slack private message to that
+ * person (the alert recipient when they have no Slack id; never the team
+ * channel, which only gets the daily and weekly report). `remindedAt`
  * guarantees exactly one reminder per follow-up.
  */
 /** Shared header-only, constant-time check (lib/cron/auth.ts). */
@@ -34,7 +35,7 @@ export async function GET(req: Request) {
   });
 
   const slack = SlackClient.fromEnv();
-  const settingsCache = new Map<string, { slackChannelId: string | null; slackNotifyFollowUps: boolean } | null>();
+  const settingsCache = new Map<string, { slackNotifyFollowUps: boolean } | null>();
   const results: { id: string; inApp: string; slack: string }[] = [];
 
   for (const f of due) {
@@ -55,17 +56,17 @@ export async function GET(req: Request) {
 
     try {
       if (!settingsCache.has(c.organizationId)) {
-        const s = await prisma.integrationSettings.findUnique({ where: { organizationId: c.organizationId }, select: { slackChannelId: true, slackNotifyFollowUps: true } });
+        const s = await prisma.integrationSettings.findUnique({ where: { organizationId: c.organizationId }, select: { slackNotifyFollowUps: true } });
         settingsCache.set(c.organizationId, s);
       }
       const s = settingsCache.get(c.organizationId);
-      const channel = c.notifySlackChannelId ?? s?.slackChannelId ?? null;
       if (!slack) out.slack = 'SKIPPED: no token';
-      else if (!channel) out.slack = 'SKIPPED: no channel';
-      else if (s && !s.slackNotifyFollowUps) out.slack = 'SKIPPED: off';
+      else if (!s || !s.slackNotifyFollowUps) out.slack = 'SKIPPED: off';
       else {
         const text = `:alarm_clock: ${mention(target?.slackUserId, esc(target?.name ?? 'team'))} — follow-up due for <${url}|${esc(c.subject || '(no subject)')}> with ${esc(c.contact.name || c.recipientEmail)}${f.note ? `\n> ${esc(f.note)}` : ''}`;
-        const r = await slack.postMessage({ channel, text, threadTs: c.notifySlackThreadTs, broadcast: !!c.notifySlackThreadTs });
+        // A private message to the person it is about (the alert recipient when they have no Slack id), never the team channel.
+        const to = dmTarget(target?.slackUserId);
+        const r = await slack.postMessage({ channel: to, text });
         out.slack = r.ok ? 'SENT' : `FAILED: ${r.error}`;
       }
     } catch (err) {

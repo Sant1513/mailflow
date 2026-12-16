@@ -122,6 +122,25 @@ export class SlackClient {
   }
 }
 
+/**
+ * Who gets everything MailFlow sends in Slack except the daily and weekly report: warnings, errors, the two scheduled alerts and the
+ * assignment, resolution and follow-up notices of people who have no Slack id on file. Private messages, never the team channel,
+ * which only gets the report (2026-12-16).
+ */
+export const ALERT_SLACK_USER_ID = 'U04DRTCE9L4';
+
+export function alertSlackUserId(env: Record<string, string | undefined> = process.env): string {
+  return env.SLACK_ALERT_USER_ID?.trim() || ALERT_SLACK_USER_ID;
+}
+
+/**
+ * Where a private notice goes: the person it is about when they have a Slack id on file, else the alert recipient (a notice is never
+ * dropped and never posted to the channel because somebody's id is missing).
+ */
+export function dmTarget(preferredSlackUserId: string | null | undefined, env: Record<string, string | undefined> = process.env): string {
+  return preferredSlackUserId?.trim() || alertSlackUserId(env);
+}
+
 /** Mention markup: <@U123> when a Slack id is known, otherwise the plain name. */
 export function mention(slackUserId: string | null | undefined, fallbackName: string): string {
   return slackUserId?.trim() ? `<@${slackUserId.trim()}>` : fallbackName;

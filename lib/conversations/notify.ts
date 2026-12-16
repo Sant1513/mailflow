@@ -2,7 +2,7 @@ import { prisma } from '@/lib/db/client';
 import { GmailProvider } from '@/lib/email/gmail';
 import { buildReferences } from '@/lib/email/mime';
 import { SendEmailError } from '@/lib/email/provider';
-import { SlackClient, esc, mention } from '@/lib/slack/client';
+import { SlackClient, dmTarget, esc, mention } from '@/lib/slack/client';
 import { escapeHtml, htmlToPlainText } from '@/lib/templates/variables';
 import { appUrl } from '@/lib/campaigns/approvalEmails';
 import { audit } from '@/lib/audit/log';
@@ -10,14 +10,15 @@ import type { AppSession } from '@/lib/auth/session';
 import { EmailProvider as EmailProviderEnum } from '@prisma/client';
 
 /**
- * §57/§87 assignment and resolution notifications, in ONE email thread and
- * ONE Slack thread per conversation:
+ * §57/§87 assignment and resolution notifications, in ONE email thread per
+ * conversation, and in Slack as private messages (never the team channel,
+ * which only gets the daily and weekly report; 2026-12-16):
  *
  *   assign   → email the assignee from the assigner's mailbox (fallback: the
- *              conversation's mailbox), Cc the assigner; post to the Slack
- *              channel mentioning the assignee. Ids stored on the conversation.
- *   resolve  → reply in that email thread and in that Slack thread. If no
- *              thread exists yet, start one rather than stay silent.
+ *              conversation's mailbox), Cc the assigner; Slack DM to the
+ *              assignee (the alert recipient when they have no Slack id).
+ *              Email ids stored on the conversation.
+ *   resolve  → reply in that email thread; Slack DM the same way.
  *
  * Everything is best effort and records its outcome: a missing mailbox,
  * a missing Slack id or a Slack outage never blocks the change.
@@ -172,20 +173,17 @@ export async function notifyAssignment(conversationId: string, assigneeId: strin
     out.email = `FAILED: ${describeError(err)}`;
   }
 
-  // Slack — channel message mentioning the assignee; becomes the thread root.
+  // Slack — a private message to the assignee (the alert recipient when they have no Slack id), never the team channel.
   try {
     const settings = await integration(c.organizationId);
     const slack = SlackClient.fromEnv();
     if (!slack) out.slack = 'SKIPPED: SLACK_BOT_TOKEN not set';
-    else if (!settings?.slackChannelId) out.slack = 'SKIPPED: no Slack channel configured';
-    else if (!settings.slackNotifyAssignments) out.slack = 'SKIPPED: assignment notifications are off';
+    else if (!settings?.slackNotifyAssignments) out.slack = 'SKIPPED: assignment notifications are off';
     else {
       const text = assignmentSlackText({ assigneeSlackId: assignee.slackUserId, assigneeName: assignee.name, assignerName: session.name, subject: c.subject, student, lastLine, url });
-      const r = await slack.postMessage({ channel: settings.slackChannelId, text });
-      if (r.ok && r.data) {
-        await prisma.conversation.update({ where: { id: c.id }, data: { notifySlackChannelId: r.data.channel, notifySlackThreadTs: r.data.ts } });
-        out.slack = `SENT to ${settings.slackChannelId}${assignee.slackUserId ? '' : ' (assignee has no Slack id — named, not mentioned)'}`;
-      } else out.slack = `FAILED: ${r.error}`;
+      const to = dmTarget(assignee.slackUserId);
+      const r = await slack.postMessage({ channel: to, text });
+      out.slack = r.ok ? `SENT to ${to}${assignee.slackUserId ? '' : ' (assignee has no Slack id: sent to the alert recipient, named)'}` : `FAILED: ${r.error}`;
     }
   } catch (err) {
     out.slack = `FAILED: ${describeError(err)}`;
@@ -249,22 +247,17 @@ export async function notifyResolution(conversationId: string, status: string, s
     out.email = `FAILED: ${describeError(err)}`;
   }
 
-  // Slack — reply in the assignment thread; start one if there is none.
+  // Slack — a private message to the assignee (the alert recipient when they have no Slack id), never the team channel.
   try {
     const settings = await integration(c.organizationId);
     const slack = SlackClient.fromEnv();
-    const channel = c.notifySlackChannelId ?? settings?.slackChannelId ?? null;
     if (!slack) out.slack = 'SKIPPED: SLACK_BOT_TOKEN not set';
-    else if (!channel) out.slack = 'SKIPPED: no Slack channel configured';
     else if (!settings?.slackNotifyResolutions) out.slack = 'SKIPPED: resolution notifications are off';
     else {
       const text = resolutionSlackText({ assigneeSlackId: assignee?.slackUserId ?? null, assigneeName: assignee?.name ?? 'team', actorName: session.name, subject: c.subject, status, url });
-      const r = await slack.postMessage({ channel, text, threadTs: c.notifySlackThreadTs, broadcast: false });
-      if (r.ok && r.data) {
-        if (c.notifySlackThreadTs) await slack.addReaction(channel, c.notifySlackThreadTs, 'white_check_mark');
-        else await prisma.conversation.update({ where: { id: c.id }, data: { notifySlackChannelId: r.data.channel, notifySlackThreadTs: r.data.ts } });
-        out.slack = `SENT${c.notifySlackThreadTs ? ' (in the assignment thread)' : ' (new message)'}`;
-      } else out.slack = `FAILED: ${r.error}`;
+      const to = dmTarget(assignee?.slackUserId);
+      const r = await slack.postMessage({ channel: to, text });
+      out.slack = r.ok ? `SENT to ${to}` : `FAILED: ${r.error}`;
     }
   } catch (err) {
     out.slack = `FAILED: ${describeError(err)}`;

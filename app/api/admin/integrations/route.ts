@@ -78,7 +78,7 @@ export const POST = withErrorHandling(async () => {
   const me = await prisma.user.findUnique({ where: { id: session.userId }, select: { slackUserId: true, name: true } });
   const r = await slack.postMessage({
     channel: settings.slackChannelId,
-    text: `:wave: MailFlow test from ${mention(me?.slackUserId, me?.name ?? session.name)} — notifications for assignments and resolutions will post here. <${appUrl('/admin/system-settings')}|System Settings>`,
+    text: `:wave: MailFlow test from ${mention(me?.slackUserId, me?.name ?? session.name)} — the daily and weekly report post here; assignment, resolution and follow-up notices go as private messages. <${appUrl('/admin/system-settings')}|System Settings>`,
   });
   await audit(session, 'INTEGRATION_SLACK_TEST', { targetType: 'Organization', targetId: session.organizationId, metadata: { ok: r.ok, error: r.error } });
   return NextResponse.json(r.ok ? { ok: true, ts: r.data?.ts } : { ok: false, error: r.error });

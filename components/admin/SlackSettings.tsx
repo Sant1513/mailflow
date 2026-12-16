@@ -95,14 +95,14 @@ export function SlackSettings({ readOnly }: { readOnly: boolean }) {
           {busy === 'test' ? 'Posting…' : 'Send test message'}
         </button>
       </div>
-      <p className="text-[11px] text-muted-foreground">In Slack: open the channel → channel name → <em>About</em> → Channel ID at the bottom. The bot must be invited to the channel.</p>
+      <p className="text-[11px] text-muted-foreground">In Slack: open the channel → channel name → <em>About</em> → Channel ID at the bottom. The bot must be invited to the channel. The channel gets only the daily and weekly report; everything else below goes as a private message to the person it is about (people without a Slack id on file: to the alert recipient).</p>
 
       <div className="grid gap-2 sm:grid-cols-3">
         {(
           [
-            ['slackNotifyAssignments', 'Assignments', 'Post when a conversation is assigned, mentioning the assignee.'],
-            ['slackNotifyResolutions', 'Resolutions', 'Reply in the same thread when it is resolved or closed.'],
-            ['slackNotifyFollowUps', 'Follow-ups due', 'Remind in the thread when a follow-up falls due.'],
+            ['slackNotifyAssignments', 'Assignments', 'Private message to the assignee when a conversation is assigned.'],
+            ['slackNotifyResolutions', 'Resolutions', 'Private message to the assignee when it is resolved or closed.'],
+            ['slackNotifyFollowUps', 'Follow-ups due', 'Private message when a follow-up falls due.'],
           ] as const
         ).map(([key, label, hint]) => (
           <label key={key} className="flex items-start gap-2 rounded-md border border-border-subtle p-3 text-xs">
