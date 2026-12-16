@@ -33,6 +33,9 @@ describe.skipIf(!hasScratch)('scheduled reports on the scratch database', () => 
   const email = () => notify.sendSystemEmail as unknown as ReturnType<typeof vi.fn>;
   const slack = () => notify.postSystemSlack as unknown as ReturnType<typeof vi.fn>;
   const dm = () => notify.postAlertDm as unknown as ReturnType<typeof vi.fn>;
+  // Private messages come in two kinds: the alerts themselves (the report's text, under its own name) and failure notices (start with the warning sign).
+  const alertDms = () => dm().mock.calls.filter((c) => !String(c[0]).startsWith(':warning:'));
+  const notices = () => dm().mock.calls.filter((c) => String(c[0]).startsWith(':warning:'));
   const picture = () => notify.postReportImage as unknown as ReturnType<typeof vi.fn>;
   const marker = async (key: string) => ((await prisma.integrationSettings.findUnique({ where: { organizationId: w.orgId } }))?.settings as Record<string, unknown> | null)?.[key] ?? null;
 
@@ -214,8 +217,11 @@ describe.skipIf(!hasScratch)('scheduled reports on the scratch database', () => 
       expect(sent.html).toContain('Paused drive');
       expect(sent.html).toContain('Waiting for a decision');
       expect(sent.html).not.toContain('Running right now');
-      expect(slack()).toHaveBeenCalledTimes(1);
-      expect(slack().mock.calls[0]![1]).toContain('Paused drive');
+      // In Slack it is a private message under its own name, never a post in the team channel (that only gets the daily and weekly report).
+      expect(alertDms()).toHaveLength(1);
+      expect(alertDms()[0]![0]).toContain('Paused drive');
+      expect(alertDms()[0]![2]).toMatchObject({ username: 'MailFlow Exceptions', iconEmoji: ':rotating_light:' });
+      expect(slack()).not.toHaveBeenCalled();
       expect(picture()).not.toHaveBeenCalled();
       expect(await marker('lastExceptionsReportOn')).toBe(IST_MONDAY);
       expect(await prisma.reportRun.findUnique({ where: { organizationId_kind_period: { organizationId: w.orgId, kind: 'EXCEPTIONS_REPORT', period: IST_MONDAY } } })).toMatchObject({ status: 'SENT', items: 5, attempts: 1 });
@@ -228,13 +234,13 @@ describe.skipIf(!hasScratch)('scheduled reports on the scratch database', () => 
     it('when nothing could be sent the day is given back, it is tried again, and the failure is noticed once', async () => {
       const day2 = TUESDAY;
       email().mockResolvedValue('FAILED: Gmail 401');
-      slack().mockResolvedValue('SKIPPED: Slack is not configured');
+      dm().mockImplementation(async (text: string) => (String(text).startsWith(':warning:') ? 'SENT to U00000000' : 'SKIPPED: Slack is not configured'));
       const first = await runAlertMod.runAlert(exc.EXCEPTIONS_SPEC, w.orgId, { now: day2 });
       expect(first).toMatchObject({ sent: false, status: 'FAILED' });
       expect(await marker('lastExceptionsReportOn')).toBe(IST_MONDAY); // given back: Tuesday is not claimed
       const second = await runAlertMod.runAlert(exc.EXCEPTIONS_SPEC, w.orgId, { now: new Date(day2.getTime() + 30 * 60_000) });
       expect(second.status).toBe('FAILED');
-      expect(dm()).toHaveBeenCalledTimes(1); // one notice for two tries
+      expect(notices()).toHaveLength(1); // one notice for two tries
       email().mockResolvedValue('SENT to 2 from sender@example.com');
       const third = await runAlertMod.runAlert(exc.EXCEPTIONS_SPEC, w.orgId, { now: new Date(day2.getTime() + 60 * 60_000) });
       expect(third).toMatchObject({ sent: true, status: 'SENT' });
@@ -262,6 +268,7 @@ describe.skipIf(!hasScratch)('scheduled reports on the scratch database', () => 
       expect(email().mock.calls[0]![0]).toMatchObject({ to: ['owner@example.com'], cc: [], visible: true });
       expect(email().mock.calls[0]![0].subject).toMatch(/^\[Test\]/);
       expect(slack()).not.toHaveBeenCalled();
+      expect(alertDms()).toHaveLength(0);
       expect(await marker('lastExceptionsReportOn')).toBe(before);
       expect(await prisma.reportRun.count({ where: { organizationId: w.orgId } })).toBe(runsBefore);
       expect(dm()).not.toHaveBeenCalled();
@@ -319,7 +326,9 @@ describe.skipIf(!hasScratch)('scheduled reports on the scratch database', () => 
       expect(sent.subject).toContain('1 mailbox over 10% bounces');
       expect(sent.html).toContain('sender1.');
       expect(sent.html).toContain('12.5%');
-      expect(slack().mock.calls[0]![1]).toContain('12.5%');
+      expect(alertDms()[0]![0]).toContain('12.5%');
+      expect(alertDms()[0]![2]).toMatchObject({ username: 'MailFlow Deliverability' });
+      expect(slack()).not.toHaveBeenCalled(); // the team channel is for the report only
       expect(await marker('lastDeliverabilityDigestOn')).toBe('2026-12-15');
     });
 
@@ -329,6 +338,7 @@ describe.skipIf(!hasScratch)('scheduled reports on the scratch database', () => 
       });
       email().mockClear();
       slack().mockClear();
+      dm().mockClear();
       const tue = await runAlertMod.runAlert(del.DELIVERABILITY_SPEC, w.orgId, { now: new Date('2026-12-22T04:00:00Z') });
       expect(tue).toMatchObject({ sent: false, status: 'CLEAR' });
       expect(email()).not.toHaveBeenCalled();

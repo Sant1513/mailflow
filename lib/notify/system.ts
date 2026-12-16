@@ -84,15 +84,21 @@ export async function postSystemSlack(organizationId: string, text: string, opts
   return res.ok ? `SENT to ${channel}` : `FAILED: ${res.error ?? 'unknown Slack error'}${res.error === 'not_in_channel' ? ' (add the MailFlow app to the channel)' : ''}`;
 }
 
-/** Who gets MailFlow's warnings and errors, as a private message (never the team channel). */
+/**
+ * Who gets everything MailFlow sends in Slack except the daily and weekly report: warnings, errors and the two alerts (the
+ * deliverability digest, the exceptions report). A private message, never the team channel, which only gets the report.
+ */
 export const ALERT_SLACK_USER_ID = 'U04DRTCE9L4';
 
-/** A warning or error, sent as a direct message from the MailFlow app; never throws. */
-export async function postAlertDm(text: string, env: Record<string, string | undefined> = process.env): Promise<ChannelOutcome> {
+/** A warning, error or alert, sent as a direct message from the MailFlow app (optionally under a report's own name and icon); never throws. */
+export async function postAlertDm(text: string, env: Record<string, string | undefined> = process.env, as: { username?: string; iconEmoji?: string } = {}): Promise<ChannelOutcome> {
   const slack = SlackClient.fromEnv(env);
   if (!slack) return 'SKIPPED: Slack is not configured';
   const to = env.SLACK_ALERT_USER_ID?.trim() || ALERT_SLACK_USER_ID;
-  const res = await slack.postMessage({ channel: to, text });
+  const custom = !!(as.username || as.iconEmoji);
+  let res = await slack.postMessage({ channel: to, text, ...(as.username ? { username: as.username } : {}), ...(as.iconEmoji ? { iconEmoji: as.iconEmoji } : {}) });
+  // A private message is never lost over its name or icon: if Slack refuses the custom ones, it goes under the app's own.
+  if (!res.ok && custom) res = await slack.postMessage({ channel: to, text });
   return res.ok ? `SENT to ${to}` : `FAILED: ${res.error ?? 'unknown Slack error'}`;
 }
 

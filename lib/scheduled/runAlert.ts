@@ -1,6 +1,6 @@
 import { getOrgSettings, type OrgSettings } from '@/lib/settings/org';
 import { istDate } from '@/lib/digest/dispatch';
-import { postSystemSlack, sendSystemEmail, type ChannelOutcome } from '@/lib/notify/system';
+import { postAlertDm, sendSystemEmail, type ChannelOutcome } from '@/lib/notify/system';
 import { claimDay, releaseDay, type AlertMarker } from '@/lib/scheduled/claim';
 import { sendFailureNotice } from '@/lib/scheduled/failureNotice';
 import type { ReportKind, RunStatus } from '@/lib/scheduled/kinds';
@@ -9,7 +9,8 @@ import { recordRun } from '@/lib/scheduled/runHistory';
 
 /**
  * Runs one scheduled alert (the deliverability digest, the exceptions report): once per IST day, only sends when there is something
- * to say, writes the run history and raises the failure notice. The report itself is a small spec (what to collect, when to send,
+ * to say, writes the run history and raises the failure notice. Email goes to the report's recipients; Slack is a private message
+ * (the team channel only gets the daily and weekly report). The report itself is a small spec (what to collect, when to send,
  * how to render); everything about claiming the day, recipients, transports and history is here, once.
  *
  *   turned off / already ran today   → no run recorded (nothing was attempted)
@@ -52,14 +53,15 @@ export interface AlertResult {
 
 export interface AlertDeps {
   email: typeof sendSystemEmail;
-  slack: typeof postSystemSlack;
+  /** The alert in Slack: a private message to the alert recipient, never the team channel (that only gets the daily and weekly report). */
+  slack: (text: string, as: { username: string; iconEmoji: string }) => Promise<ChannelOutcome>;
   notice: typeof sendFailureNotice;
 }
 
 export async function runAlert<T>(spec: AlertSpec<T>, organizationId: string, opts: { testTo?: string; now?: Date } = {}, deps: Partial<AlertDeps> = {}): Promise<AlertResult> {
   const now = opts.now ?? new Date();
   const email = deps.email ?? sendSystemEmail;
-  const slack = deps.slack ?? postSystemSlack;
+  const slack = deps.slack ?? ((text: string, as: { username: string; iconEmoji: string }) => postAlertDm(text, process.env, as));
   const notice = deps.notice ?? sendFailureNotice;
   const settings = await getOrgSettings(organizationId);
   const day = istDate(now);
@@ -89,7 +91,7 @@ export async function runAlert<T>(spec: AlertSpec<T>, organizationId: string, op
       organizationId, senderAccountId: settings.senderAccountId, to: test ? [opts.testTo!] : r.to, cc: test ? [] : r.cc, visible: test || r.visible,
       subject: test ? `[Test] ${out.subject}` : out.subject, html: out.html,
     });
-    const s = !test && settings.digest.slack ? await slack(organizationId, out.slackText, { channel: settings.digest.slackChannel || undefined, ...spec.slackName }) : undefined;
+    const s = !test && settings.digest.slack ? await slack(out.slackText, spec.slackName) : undefined;
     const outcomes = [e, s].filter((o): o is ChannelOutcome => o !== undefined);
     const wentOut = outcomes.some((o) => o.startsWith('SENT'));
     const anyFailed = outcomes.some((o) => o.startsWith('FAILED'));

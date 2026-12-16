@@ -89,8 +89,10 @@ export const orgSettingsSchema = z.object({
     })
     .default({}),
   /**
-   * The two alerts that arrive without anyone opening a page (lib/scheduled). They go to the daily report's recipients and Slack
-   * channel (`digest` above) and send only when something is wrong (the deliverability digest also sends a summary on Mondays).
+   * The two alerts that arrive without anyone opening a page (lib/scheduled). They email the daily report's recipients (`digest` above)
+   * and, when its Slack switch is on, go to Slack as a private message to the alert recipient (lib/notify/system.ts postAlertDm), never
+   * the team channel, which only gets the daily and weekly report. They send only when something is wrong (the deliverability digest
+   * also sends a summary on Mondays).
    * They run only when a timer calls their endpoint (scripts/pg-cron/pkg-e-jobs.sql, laptop-server JOBS).
    */
   alerts: z
