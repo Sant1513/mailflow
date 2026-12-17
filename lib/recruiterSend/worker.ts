@@ -243,6 +243,13 @@ const ORPHAN_SLICE = 500;
 
 /** At most this many Gmail messages are out at once in one run (a run has under 60 s). */
 export const MAX_PARALLEL = 10;
+/**
+ * The laptop server's run starts each mailbox's message 20-60 ms after the previous one's. Every message of a round comes from a
+ * different mailbox, so spacing them out protects nothing at Gmail, and the old 0.15-0.5 s spacing made a round with 17
+ * mailboxes take about 5 s longer than its slowest send (a measured 7 s per message per mailbox, of which the Send's 3 s pause
+ * was never the limit). The cloud keeps the default spacing. The pause between two messages of the SAME mailbox is unchanged.
+ */
+export const laptopStaggerMs = (): number => 20 + Math.random() * 40;
 /** Which send is dealt a slot first in the next round (moves on each round, see shareSlots). */
 let fairTurn = 0;
 /** Time kept at the end of a Vercel run (60 s limit) to send safely and hand over. */
