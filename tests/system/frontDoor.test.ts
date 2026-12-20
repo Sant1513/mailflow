@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chooseUpstream, interpretPing, isSwitching, parseUpstreams, parseUpstreamsHeader, upstreamsHeader, type Probe } from '@/lib/system/frontDoor';
+import { addressesOf, chooseUpstream, interpretPing, isSwitching, parseUpstreams, parseUpstreamsHeader, upstreamsHeader, type Probe } from '@/lib/system/frontDoor';
 
 const probe = (label: string, state: Probe['state'], epoch = 1): Probe => ({ label, url: `https://${label}.example`, state, epoch });
 
@@ -11,6 +11,16 @@ describe('front door upstream choice', () => {
     ]);
     expect(parseUpstreams('laptop=ftp://a, =https://x, nonsense, laptop=https://a.example,laptop=https://dup.example')).toEqual([{ label: 'laptop', url: 'https://a.example' }]);
     expect(parseUpstreams(undefined)).toEqual([]);
+  });
+
+  it('reads more than one address per server ("fast|funnel"), first choice first, dropping bad and repeated ones', () => {
+    expect(parseUpstreams('laptop=https://fast.example/|https://funnel.example, server=https://s.example')).toEqual([
+      { label: 'laptop', url: 'https://fast.example', alt: ['https://funnel.example'] },
+      { label: 'server', url: 'https://s.example' },
+    ]);
+    expect(parseUpstreams('laptop=ftp://bad|https://ok.example|https://ok.example/|')).toEqual([{ label: 'laptop', url: 'https://ok.example' }]);
+    expect(addressesOf({ label: 'x', url: 'https://a', alt: ['https://b', 'https://c'] })).toEqual(['https://a', 'https://b', 'https://c']);
+    expect(addressesOf({ label: 'x', url: 'https://a' })).toEqual(['https://a']);
   });
 
   it('forwards to the server that is active', () => {

@@ -1,6 +1,6 @@
 import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
 import { offlineFallback } from '@/lib/system/offlineFallback';
-import { chooseUpstream, interpretPing, isSwitching, parseUpstreams, upstreamTiming, upstreamsHeader, type Probe, type Upstream } from '@/lib/system/frontDoor';
+import { addressesOf, chooseUpstream, interpretPing, isSwitching, parseUpstreams, upstreamTiming, upstreamsHeader, type Probe, type Upstream } from '@/lib/system/frontDoor';
 
 /**
  * Front door for the server switch (lib/system/serverState.ts). MailFlow runs on the cloud
@@ -52,19 +52,67 @@ function upstreamList(): Upstream[] {
   return parseUpstreams(process.env.MAILFLOW_UPSTREAMS);
 }
 
-async function probeOne(u: Upstream): Promise<Probe> {
-  for (let attempt = 1; attempt <= 2; attempt++) {
+/**
+ * A server can have more than one address (lib/system/frontDoor.ts, "laptop=https://fast|https://funnel"). An address that
+ * has not answered lately is tried last for a minute, so a dead fast road costs one slow look and not one per look.
+ */
+const BAD_FOR_MS = 60_000;
+const badUntil = new Map<string, number>();
+
+function addressesInOrder(u: Upstream): string[] {
+  const now = Date.now();
+  const all = addressesOf(u);
+  return [...all.filter((a) => (badUntil.get(a) ?? 0) <= now), ...all.filter((a) => (badUntil.get(a) ?? 0) > now)];
+}
+
+async function pingAddress(url: string, tries: number): Promise<{ state: Probe['state']; epoch: number }> {
+  for (let attempt = 1; attempt <= tries; attempt++) {
     try {
-      const res = await fetch(`${u.url}/api/ping`, { cache: 'no-store', signal: AbortSignal.timeout(3500), headers: { 'accept-encoding': 'identity' } });
+      const res = await fetch(`${url}/api/ping`, { cache: 'no-store', signal: AbortSignal.timeout(3500), headers: { 'accept-encoding': 'identity' } });
       // 502/504 come from the tunnel, not the server: nobody answered. One more try, a clean answer needs none.
-      if ((res.status === 502 || res.status === 504) && attempt < 2) continue;
+      if ((res.status === 502 || res.status === 504) && attempt < tries) continue;
       const body = await res.json().catch(() => null);
-      return { ...u, ...interpretPing(res.status, body) };
+      return interpretPing(res.status, body);
     } catch {
       /* try again once, then call it down */
     }
   }
+  return { state: 'down', epoch: 0 };
+}
+
+/** Looks at one server through its addresses in turn; the picture names the address that answered, which is the one to forward to. */
+async function probeOne(u: Upstream): Promise<Probe> {
+  const addresses = addressesInOrder(u);
+  for (let i = 0; i < addresses.length; i++) {
+    const address = addresses[i]!;
+    const answer = await pingAddress(address, i === addresses.length - 1 ? 2 : 1);
+    if (answer.state !== 'down') {
+      badUntil.delete(address);
+      return { label: u.label, url: address, ...(addresses.length > 1 ? { alt: addresses.filter((a) => a !== address) } : {}), ...answer };
+    }
+    badUntil.set(address, Date.now() + BAD_FOR_MS);
+  }
   return { ...u, state: 'down', epoch: 0 };
+}
+
+/**
+ * Forwards a read to a server through its addresses in turn. With one address it is the usual number of tries; with more, an
+ * address that is not the last gets one try (a refused or failed connection answers at once) and the last gets two, so the
+ * whole thing stays within Vercel's 25 s.
+ */
+async function forwardToServer(req: NextRequest, p: Upstream, attempts: number): Promise<Response | null> {
+  const addresses = addressesInOrder(p);
+  for (let i = 0; i < addresses.length; i++) {
+    const address = addresses[i]!;
+    const tries = addresses.length === 1 ? attempts : i === addresses.length - 1 ? Math.min(attempts, 2) : 1;
+    const res = await forwardRead(req, address, p.label, tries, addresses);
+    if (res) {
+      badUntil.delete(address);
+      return res;
+    }
+    if (addresses.length > 1) badUntil.set(address, Date.now() + BAD_FOR_MS);
+  }
+  return null;
 }
 
 function refreshProbes(list: Upstream[], key: string): Promise<Probe[]> {
@@ -84,7 +132,7 @@ type Picture = { probes: Probe[]; stale: boolean };
 
 /** What the servers look like now. `stale` means the picture is older than the TTL and a fresh look is running in the background. */
 async function probeUpstreams(list: Upstream[], force: boolean, opts: { allowStale?: boolean; waitUntil?: (p: Promise<unknown>) => void } = {}): Promise<Picture> {
-  const key = list.map((u) => `${u.label}=${u.url}`).join(',');
+  const key = list.map((u) => `${u.label}=${addressesOf(u).join('|')}`).join(',');
   const cache = probeCache && probeCache.key === key ? probeCache : null;
   const age = cache ? Date.now() - cache.at : Infinity;
   if (cache && age < (force ? 5_000 : PROBE_TTL_MS)) return { probes: cache.probes, stale: false };
@@ -139,11 +187,11 @@ async function twoServerDoor(req: NextRequest, list: Upstream[], event?: NextFet
   // Writes are forwarded once: retrying them could repeat an action.
   if (req.method !== 'GET' && req.method !== 'HEAD') return NextResponse.rewrite(new URL(pathname + req.nextUrl.search, chosen.url));
   // With an old picture one try is enough: if that server is gone, look again right away instead of waiting out three tries.
-  let res = await forwardRead(req, chosen.url, chosen.label, stale ? 1 : ATTEMPTS);
+  let res = await forwardToServer(req, chosen, stale ? 1 : ATTEMPTS);
   if (!res && stale) {
     probeCache = null;
     const again = chooseUpstream((await probeUpstreams(list, true)).probes);
-    if (again && again.url !== chosen.url) res = await forwardRead(req, again.url, again.label);
+    if (again && again.label !== chosen.label) res = await forwardToServer(req, again, ATTEMPTS);
   }
   if (res) return isPing ? withHeaders(res, seen) : res;
   probeCache = null; // the chosen server stopped answering: look again at the next request
@@ -200,7 +248,7 @@ function unavailable(req: NextRequest, title: string, lines: string[]) {
  * the cloud and the laptop from a slow connection of the person's own. `label` names the server (the two-server door
  * passes the label it was configured with).
  */
-async function forwardRead(req: NextRequest, upstream: string, label: string = 'laptop', attempts: number = ATTEMPTS): Promise<Response | null> {
+async function forwardRead(req: NextRequest, upstream: string, label: string = 'laptop', attempts: number = ATTEMPTS, aliases: string[] = [upstream]): Promise<Response | null> {
   const publicOrigin = req.nextUrl.origin;
   const headers = new Headers(req.headers);
   headers.delete('host');
@@ -245,7 +293,8 @@ async function forwardRead(req: NextRequest, upstream: string, label: string = '
       // Redirects must be absolute here, and must point at the public address, not the laptop.
       const location = out.get('location');
       if (location) {
-        const abs = new URL(location.startsWith(upstream) ? location.slice(upstream.length) || '/' : location, publicOrigin);
+        const own = aliases.find((a) => location.startsWith(a)); // any address of this server counts as "the server itself"
+        const abs = new URL(own ? location.slice(own.length) || '/' : location, publicOrigin);
         out.set('location', abs.toString());
       }
       return new Response(req.method === 'HEAD' ? null : res.body, { status: res.status, statusText: res.statusText, headers: out });

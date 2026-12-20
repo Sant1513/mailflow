@@ -11,7 +11,14 @@ export type UpstreamState = 'active' | 'standby' | 'claiming' | 'switching' | 'd
 
 export interface Upstream {
   label: string;
+  /** The address to use first. */
   url: string;
+  /**
+   * Other addresses of the SAME server, tried when `url` does not answer ("laptop=https://fast|https://funnel"). The fast one
+   * (a reverse proxy in Mumbai on the Oracle server) saves about 1.3 s per new connection compared with the Tailscale Funnel's
+   * public address (in Paris); the Funnel stays as the way round it, so the proxy is never the only road to a server.
+   */
+  alt?: string[];
 }
 
 export interface Probe extends Upstream {
@@ -19,17 +26,32 @@ export interface Probe extends Upstream {
   epoch: number;
 }
 
-/** "laptop=https://a.example,server=https://b.example" → [{label:'laptop',url:'https://a.example'}, …] (bad entries dropped). */
+function cleanUrl(raw: string): string | null {
+  const url = raw.trim().replace(/\/+$/, '');
+  return /^https?:\/\//.test(url) ? url : null;
+}
+
+/** "laptop=https://a.example,server=https://b.example|https://b2.example" → [{label:'laptop',url:'https://a.example'}, {label:'server',url:'https://b.example',alt:['https://b2.example']}] (bad entries dropped). */
 export function parseUpstreams(raw: string | undefined | null): Upstream[] {
   const out: Upstream[] = [];
   for (const part of String(raw ?? '').split(',')) {
     const i = part.indexOf('=');
     if (i < 1) continue;
     const label = part.slice(0, i).trim();
-    const url = part.slice(i + 1).trim().replace(/\/+$/, '');
-    if (/^[a-z][a-z0-9_-]{0,15}$/.test(label) && /^https?:\/\//.test(url) && !out.some((u) => u.label === label)) out.push({ label, url });
+    const urls: string[] = [];
+    for (const piece of part.slice(i + 1).split('|')) {
+      const url = cleanUrl(piece);
+      if (url && !urls.includes(url)) urls.push(url);
+    }
+    const [url, ...alt] = urls;
+    if (url && /^[a-z][a-z0-9_-]{0,15}$/.test(label) && !out.some((u) => u.label === label)) out.push(alt.length ? { label, url, alt } : { label, url });
   }
   return out;
+}
+
+/** Every address of a server, first choice first. */
+export function addressesOf(u: Upstream): string[] {
+  return [u.url, ...(u.alt ?? [])];
 }
 
 /** What one /api/ping answer means. A server that is up but too old to say its role counts as active if it is the app, standby if it says so. */

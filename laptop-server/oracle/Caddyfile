@@ -1,0 +1,44 @@
+# MailFlow entry point on the Oracle server (Mumbai), see docs/oracle-entry-point.md.
+# The Vercel front door sends its requests here instead of to the Tailscale Funnel addresses (the Funnel's public address is in
+# Paris, about 1.5 s per new connection). Two names, one per server; the door still decides which one is active from /api/ping.
+# Caddy listens on this machine's private address only (the public address is NAT-ed to it by Oracle); the tailnet address keeps
+# its own port 443 for `tailscale serve`.
+#
+# X-Forwarded-For / -Host / -Proto are passed through exactly as the door sent them (Caddy 2.6 would otherwise replace them with
+# its own view of the connection): the app reads the first X-Forwarded-For hop as the person's address (audit trail, open and click
+# tracking, signing records). Checked with a throwaway server on 2026-12-20.
+
+laptop.130-210-122-32.sslip.io {
+	bind 10.0.0.172
+	# Over the tailnet (WireGuard, relayed by Tailscale's Mumbai server, 20-45 ms) to the laptop, on kept-open connections.
+	reverse_proxy https://abhishesh.tail66d6e3.ts.net {
+		header_up Host abhishesh.tail66d6e3.ts.net
+		header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+		header_up X-Forwarded-Host {http.request.header.X-Forwarded-Host}
+		header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+		flush_interval -1
+		transport http {
+			tls_server_name abhishesh.tail66d6e3.ts.net
+			dial_timeout 5s
+			response_header_timeout 60s
+			keepalive 2m
+			keepalive_idle_conns 32
+		}
+	}
+}
+
+server.130-210-122-32.sslip.io {
+	bind 10.0.0.172
+	# This machine's own copy (the app when this server is active, the supervisor's standby answer otherwise).
+	reverse_proxy http://127.0.0.1:3100 {
+		header_up Host mailflow-server.tail66d6e3.ts.net
+		header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+		header_up X-Forwarded-Host {http.request.header.X-Forwarded-Host}
+		header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+		flush_interval -1
+		transport http {
+			dial_timeout 3s
+			response_header_timeout 60s
+		}
+	}
+}
