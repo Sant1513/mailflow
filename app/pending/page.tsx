@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { getOptionalSession } from '@/lib/auth/session';
 import { PendingSignOut } from './PendingSignOut';
+import { SeasonShell } from '@/components/season/SeasonShell'; // season
 
 export default async function PendingPage() {
   const session = await getOptionalSession();
@@ -14,6 +15,7 @@ export default async function PendingPage() {
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-background px-6 text-center">
+      <SeasonShell /> {/* season */}
       <div className="mb-6 text-5xl">⏳</div>
       <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
         Account pending approval

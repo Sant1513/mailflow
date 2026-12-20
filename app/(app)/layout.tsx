@@ -17,10 +17,7 @@ import { reviewScope } from '@/lib/permissions/reviewer';
 import { orgAccessFor, platformContacts } from '@/lib/orgs/status';
 import { OrgGate, type OrgGateInfo } from '@/components/org/OrgGate';
 import '../print.css';
-import '../season.css'; // season: the festive looks, 20 Dec 2026 to 4 Jan 2027 (the signed-in app only)
-import { activeSeason, seasonInitScript } from '@/lib/season/schedule'; // season
-import { SeasonScope } from '@/components/season/SeasonScope'; // season
-import { SeasonDecor } from '@/components/season/SeasonDecor'; // season
+import { SeasonShell } from '@/components/season/SeasonShell'; // season: the festive looks, 20 Dec 2026 to 4 Jan 2027
 
 // The installable-app bits live here, not in the root layout: see the note in app/layout.tsx.
 export const metadata: Metadata = {
@@ -52,17 +49,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   const lastProduct = cookies().get(CURRENT_PRODUCT_COOKIE)?.value;
   const user = { name: session.name, email: session.email, image: null, role: session.role };
-  const season = activeSeason(); // season: null outside the festive days, so the lines below render nothing
 
   return (
     <MotionProvider>
-      {season && (
-        <>
-          <script dangerouslySetInnerHTML={{ __html: seasonInitScript(season.id) }} />
-          <SeasonScope active={season.id} />
-          <SeasonDecor />
-        </>
-      )}
+      <SeasonShell /> {/* season: renders nothing outside the festive days */}
       {/* On desktop only the page column scrolls (never the browser page behind it). */}
       <div className="print-shell flex min-h-dvh flex-col lg:h-dvh lg:flex-row lg:overflow-hidden">
         {/* First stop in the tab order: jumps past the sidebar and top bar (the dashboard's first number was the 46th Tab stop, VIS-14). */}

@@ -21,6 +21,9 @@ import { Reveal } from './Reveal';
 import { SectionLink } from './SectionLink';
 import type { FaqGroup } from './Faq';
 import { LeapJourney, LeapUseCases } from './LeapSections';
+import { SeasonShell } from '@/components/season/SeasonShell'; // season
+import { SeasonGreeting } from '@/components/season/SeasonGreeting'; // season
+import { SeasonFooterSwitch } from '@/components/season/SeasonSwitch'; // season
 
 // Below the fold: split into their own chunks so the hero's JavaScript stays small.
 const Features = dynamic(() => import('./Features').then((m) => m.Features));
@@ -214,6 +217,8 @@ function faqGroups(domains: string | null): FaqGroup[] {
 export function LandingPage({ stats, domains }: { stats: PublicStat[]; domains: string | null }) {
   const year = new Date().getFullYear();
   return (
+    <>
+    <SeasonShell /> {/* season */}
     <div id="top" className="relative min-h-screen overflow-x-clip bg-background">
       <a href="#main" className="sr-only z-50 rounded-full bg-card px-4 py-2 text-sm text-foreground focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
         Skip to content
@@ -222,6 +227,7 @@ export function LandingPage({ stats, domains }: { stats: PublicStat[]; domains: 
       <div aria-hidden className="pointer-events-none absolute -left-40 -top-40 h-[32rem] w-[32rem] rounded-full bg-primary/20 blur-[120px]" />
 
       <TopBar />
+      <SeasonGreeting /> {/* season */}
 
       <main id="main">
         {/* 2. Hero: text and CTA are rendered visible (no entrance animation on the LCP text) */}
@@ -365,9 +371,13 @@ export function LandingPage({ stats, domains }: { stats: PublicStat[]; domains: 
               </li>
             </ul>
           </nav>
-          <p className="text-xs text-faint">© {year} Masai School · Internal tool</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <SeasonFooterSwitch /> {/* season */}
+            <p className="text-xs text-faint">© {year} Masai School · Internal tool</p>
+          </div>
         </div>
       </footer>
     </div>
+    </>
   );
 }

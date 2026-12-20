@@ -5,6 +5,7 @@ import { getOptionalSession } from '@/lib/auth/session';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { DEFAULT_PRODUCT_COOKIE, isProduct } from '@/lib/products';
 import { ProductChooser } from './ProductChooser';
+import { SeasonShell } from '@/components/season/SeasonShell'; // season
 
 export const metadata = { title: 'Choose a product — MailFlow' };
 
@@ -18,6 +19,7 @@ export default async function ChooseProductPage() {
 
   return (
     <div className="relative flex min-h-screen flex-col bg-background">
+      <SeasonShell /> {/* season */}
       <div aria-hidden className="pointer-events-none absolute -left-40 -top-40 h-[32rem] w-[32rem] rounded-full bg-primary/20 blur-[120px]" />
 
       <header className="relative z-10 flex items-center justify-between px-6 py-5 sm:px-10">

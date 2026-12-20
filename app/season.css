@@ -2,10 +2,13 @@
  * The festive looks, 20 Dec 2026 to 4 Jan 2027 (lib/season/schedule.ts decides the day; the signed-in layout sets
  * data-season on <html> before first paint). Every component reads colour tokens, so a look is only a set of token
  * overrides, light and dark. Masai red stays --primary in every look: the app uses it as the "danger" and link colour
- * too. Imported by app/(app)/layout.tsx only, so the public pages never download it.
+ * too. Imported by components/season/SeasonShell.tsx, so only the pages that wear the look download it (the signed-in
+ * app, the landing and sign-in page); the signing, unsubscribe and RSVP pages for people outside the team never do.
  *
  * To remove: delete this file, lib/season, components/season, tests/season and the lines marked "season" in
- * app/(app)/layout.tsx, components/nav/TopBar.tsx, app/(app)/dashboard/page.tsx and app/(app)/home/page.tsx.
+ * app/(app)/layout.tsx, components/nav/TopBar.tsx, components/brand/MasaiLogo.tsx, app/(app)/dashboard/page.tsx,
+ * app/(app)/home/page.tsx, components/marketing/LandingPage.tsx, app/choose/page.tsx, app/pending/page.tsx,
+ * app/not-found.tsx and app/login/error/layout.tsx.
  */
 
 /* ───────────── Christmas: evergreen and champagne ───────────── */
@@ -196,7 +199,79 @@ html[data-season='aqua'].dark {
     linear-gradient(160deg, #051517 0%, #082226 45%, #041012 100%);
 }
 
-/* The decorations (components/season/SeasonDecor): static, never over the clickable parts, not printed. */
+/* ───────────── what moves and the hats: colours for components/season/SeasonFx and SeasonHat ───────────── */
+html[data-season='evergreen'] {
+  --fx-snow: 207 58% 70%;
+}
+html[data-season='evergreen'].dark {
+  --fx-snow: 0 0% 100%;
+}
+html[data-season='frost'] {
+  --fx-snow: 214 72% 62%;
+}
+html[data-season='frost'].dark {
+  --fx-snow: 205 85% 92%;
+}
+html[data-season='midnight'] {
+  --fx-1: 38 82% 42%;
+  --fx-2: 232 62% 46%;
+  --fx-3: 340 70% 50%;
+  --fx-4: 172 62% 34%;
+  --hat-a: #232c7a;
+  --hat-b: #e4c06e;
+  --hat-c: #f5e7be;
+}
+html[data-season='midnight'].dark {
+  --fx-1: 43 82% 66%;
+  --fx-2: 232 85% 78%;
+  --fx-3: 0 0% 100%;
+  --fx-4: 340 88% 72%;
+}
+html[data-season='aqua'] {
+  --fx-1: 176 80% 32%;
+  --fx-2: 10 85% 58%;
+  --fx-3: 40 92% 46%;
+  --fx-4: 232 60% 54%;
+  --hat-a: #18a5a1;
+  --hat-b: #ffffff;
+  --hat-c: #ff7f6b;
+}
+html[data-season='aqua'].dark {
+  --fx-1: 176 72% 60%;
+  --fx-2: 10 100% 72%;
+  --fx-3: 45 96% 64%;
+  --fx-4: 0 0% 100%;
+}
+
+/* The hat on the logo: in the markup all year, shown only while a look is painted (SeasonHat). */
+.season-hat {
+  display: none;
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+}
+html[data-season] .season-hat {
+  display: block !important;
+}
+.season-hat svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.22));
+}
+html[data-season='evergreen'] .season-hat > .hat-santa,
+html[data-season='frost'] .season-hat > .hat-beanie,
+html[data-season='midnight'] .season-hat > .hat-party,
+html[data-season='aqua'] .season-hat > .hat-party {
+  display: block !important;
+}
+
+/* The greeting banner goes when the person switched the look off (no look painted on <html>). */
+html:not([data-season]) .season-banner {
+  display: none;
+}
+
+/* The decorations (components/season/SeasonDecor, SeasonFx): never clickable, not printed. */
 .season-decor {
   pointer-events: none;
   position: fixed;
@@ -204,8 +279,39 @@ html[data-season='aqua'].dark {
   top: 0;
   z-index: 60;
 }
+.season-fx {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  z-index: 58;
+}
+@keyframes season-twinkle {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.32;
+  }
+}
+.season-lights-a {
+  animation: season-twinkle 2.8s ease-in-out infinite;
+}
+.season-lights-b {
+  animation: season-twinkle 2.8s ease-in-out infinite 1.4s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .season-lights-a,
+  .season-lights-b {
+    animation: none;
+  }
+}
 @media print {
-  .season-decor {
+  .season-decor,
+  .season-fx,
+  .season-hat {
     display: none;
   }
 }

@@ -11,5 +11,5 @@ export async function SeasonBannerLoader({ scope, canSeeRecruiter, orgView }: { 
   const season = activeSeason();
   if (!season) return null;
   const recap = await yearRecap(scope, canSeeRecruiter);
-  return <SeasonBanner recap={recap} scopeLabel={orgView ? 'across the organization' : 'in your workspace'} />;
+  return <SeasonBanner initial={season.id} recap={recap} scopeLabel={orgView ? 'across the organization' : 'in your workspace'} />;
 }
