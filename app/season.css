@@ -1,0 +1,211 @@
+/*
+ * The festive looks, 20 Dec 2026 to 4 Jan 2027 (lib/season/schedule.ts decides the day; the signed-in layout sets
+ * data-season on <html> before first paint). Every component reads colour tokens, so a look is only a set of token
+ * overrides, light and dark. Masai red stays --primary in every look: the app uses it as the "danger" and link colour
+ * too. Imported by app/(app)/layout.tsx only, so the public pages never download it.
+ *
+ * To remove: delete this file, lib/season, components/season, tests/season and the lines marked "season" in
+ * app/(app)/layout.tsx, components/nav/TopBar.tsx, app/(app)/dashboard/page.tsx and app/(app)/home/page.tsx.
+ */
+
+/* ───────────── Christmas: evergreen and champagne ───────────── */
+html[data-season='evergreen'] {
+  --background: 41 42% 93%;
+  --card: 43 100% 99%;
+  --elevated: 42 43% 88%;
+  --muted: 43 50% 95%;
+  --muted-foreground: 142 10% 32%;
+  --faint: 141 7% 39%;
+  --foreground: 147 30% 12%;
+  --border: 41 34% 80%;
+  --border-subtle: 41 39% 85%;
+  --ink: 159 48% 15%;
+  --ink-foreground: 43 100% 99%;
+  --accent-from: 157 54% 24%;
+  --accent-to: 162 55% 13%;
+  --shadow-card: 0 1px 2px rgb(60 45 10 / 0.05), 0 10px 28px -14px rgb(60 45 10 / 0.14);
+  --shadow-lift: 0 2px 4px rgb(60 45 10 / 0.06), 0 18px 40px -18px rgb(60 45 10 / 0.25);
+  --glass: 43 100% 99%;
+  --glass-alpha: 0.78;
+}
+html[data-season='evergreen'].dark {
+  --background: 155 46% 5%;
+  --card: 154 38% 8%;
+  --elevated: 156 35% 14%;
+  --muted: 155 37% 10%;
+  --muted-foreground: 145 15% 74%;
+  --faint: 147 12% 61%;
+  --foreground: 44 55% 92%;
+  --border: 44 55% 92% / 0.13;
+  --border-subtle: 44 55% 92% / 0.07;
+  --ink: 43 59% 63%;
+  --ink-foreground: 41 69% 6%;
+  --accent-from: 157 55% 27%;
+  --accent-to: 159 59% 14%;
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 18px 40px -22px rgb(0 0 0 / 0.7);
+  --shadow-lift: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 26px 50px -22px rgb(0 0 0 / 0.8);
+  --glass: 154 38% 8%;
+  --glass-alpha: 0.62;
+  --nav-glass: 154 41% 7%;
+  --nav-pill: linear-gradient(135deg, hsl(43 62% 68%), hsl(41 56% 52%));
+  --nav-pill-shadow: 0 0 0 1px rgb(255 255 255 / 0.18) inset, 0 8px 24px -8px rgb(217 185 106 / 0.5);
+  --body-backdrop:
+    radial-gradient(1000px 650px at 8% -5%, rgb(40 160 110 / 0.16), transparent 60%),
+    radial-gradient(900px 650px at 100% 105%, rgb(217 185 106 / 0.08), transparent 60%),
+    linear-gradient(160deg, #07140f 0%, #0a1c15 45%, #050e0a 100%);
+}
+
+/* ───────────── Winter frost ───────────── */
+html[data-season='frost'] {
+  --background: 212 48% 94%;
+  --card: 210 100% 99%;
+  --elevated: 211 51% 91%;
+  --muted: 213 52% 96%;
+  --muted-foreground: 217 27% 38%;
+  --faint: 217 23% 44%;
+  --foreground: 217 52% 15%;
+  --border: 213 42% 86%;
+  --border-subtle: 213 46% 91%;
+  --ink: 217 52% 15%;
+  --ink-foreground: 0 0% 100%;
+  --accent-from: 221 66% 49%;
+  --accent-to: 220 72% 33%;
+  --shadow-card: 0 1px 2px rgb(19 35 60 / 0.05), 0 10px 28px -14px rgb(19 35 60 / 0.14);
+  --shadow-lift: 0 2px 4px rgb(19 35 60 / 0.06), 0 18px 40px -18px rgb(19 35 60 / 0.25);
+  --glass: 210 100% 99%;
+  --glass-alpha: 0.82;
+}
+html[data-season='frost'].dark {
+  --background: 218 52% 8%;
+  --card: 219 46% 12%;
+  --elevated: 219 44% 19%;
+  --muted: 221 47% 10%;
+  --muted-foreground: 218 34% 75%;
+  --faint: 218 29% 65%;
+  --foreground: 215 68% 95%;
+  --border: 214 50% 90% / 0.12;
+  --border-subtle: 214 50% 90% / 0.07;
+  --ink: 214 71% 77%;
+  --ink-foreground: 218 52% 8%;
+  --accent-from: 221 64% 50%;
+  --accent-to: 220 64% 26%;
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 18px 40px -22px rgb(0 0 0 / 0.7);
+  --shadow-lift: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 26px 50px -22px rgb(0 0 0 / 0.8);
+  --glass: 219 46% 12%;
+  --glass-alpha: 0.62;
+  --nav-glass: 219 53% 7%;
+  --nav-pill: linear-gradient(135deg, hsl(214 75% 82%), hsl(216 66% 66%));
+  --nav-pill-shadow: 0 0 0 1px rgb(255 255 255 / 0.2) inset, 0 8px 24px -8px rgb(120 170 240 / 0.5);
+  --body-backdrop:
+    radial-gradient(1000px 650px at 8% -5%, rgb(80 130 240 / 0.16), transparent 60%),
+    radial-gradient(900px 650px at 100% 105%, rgb(156 192 238 / 0.07), transparent 60%),
+    linear-gradient(160deg, #0a1220 0%, #0e1a30 45%, #080e1a 100%);
+}
+
+/* ───────────── New Year: midnight and gold ───────────── */
+html[data-season='midnight'] {
+  --background: 43 44% 94%;
+  --card: 45 100% 98%;
+  --elevated: 44 41% 89%;
+  --muted: 44 48% 95%;
+  --muted-foreground: 233 22% 37%;
+  --faint: 233 20% 45%;
+  --foreground: 232 52% 15%;
+  --border: 43 31% 80%;
+  --border-subtle: 44 37% 86%;
+  --ink: 233 55% 17%;
+  --ink-foreground: 45 73% 85%;
+  --accent-from: 233 52% 34%;
+  --accent-to: 234 59% 19%;
+  --shadow-card: 0 1px 2px rgb(20 26 69 / 0.05), 0 10px 28px -14px rgb(20 26 69 / 0.14);
+  --shadow-lift: 0 2px 4px rgb(20 26 69 / 0.06), 0 18px 40px -18px rgb(20 26 69 / 0.25);
+  --glass: 45 100% 98%;
+  --glass-alpha: 0.78;
+}
+html[data-season='midnight'].dark {
+  --background: 229 58% 7%;
+  --card: 231 48% 13%;
+  --elevated: 231 44% 19%;
+  --muted: 231 49% 11%;
+  --muted-foreground: 230 32% 75%;
+  --faint: 230 29% 64%;
+  --foreground: 46 56% 91%;
+  --border: 230 40% 92% / 0.12;
+  --border-subtle: 230 40% 92% / 0.07;
+  --ink: 42 69% 66%;
+  --ink-foreground: 41 69% 6%;
+  --accent-from: 233 51% 35%;
+  --accent-to: 234 59% 19%;
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 18px 40px -22px rgb(0 0 0 / 0.7);
+  --shadow-lift: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 26px 50px -22px rgb(0 0 0 / 0.8);
+  --glass: 231 48% 13%;
+  --glass-alpha: 0.62;
+  --nav-glass: 231 58% 6%;
+  --nav-pill: linear-gradient(135deg, hsl(44 74% 74%), hsl(41 62% 56%));
+  --nav-pill-shadow: 0 0 0 1px rgb(255 255 255 / 0.2) inset, 0 8px 24px -8px rgb(228 192 110 / 0.5);
+  --body-backdrop:
+    radial-gradient(1000px 650px at 8% -5%, rgb(228 192 110 / 0.12), transparent 60%),
+    radial-gradient(900px 650px at 100% 105%, rgb(80 96 220 / 0.14), transparent 60%),
+    linear-gradient(160deg, #080c1e 0%, #0d1331 45%, #060919 100%);
+}
+
+/* ───────────── Fresh start: aqua ───────────── */
+html[data-season='aqua'] {
+  --background: 173 40% 96%;
+  --card: 0 0% 100%;
+  --elevated: 175 35% 93%;
+  --muted: 170 43% 97%;
+  --muted-foreground: 182 17% 33%;
+  --faint: 182 15% 36%;
+  --foreground: 184 57% 11%;
+  --border: 177 27% 86%;
+  --border-subtle: 175 28% 91%;
+  --ink: 184 57% 11%;
+  --ink-foreground: 0 0% 100%;
+  --accent-from: 178 80% 28%;
+  --accent-to: 186 81% 21%;
+  --shadow-card: 0 1px 2px rgb(12 42 44 / 0.04), 0 10px 28px -14px rgb(12 42 44 / 0.12);
+  --shadow-lift: 0 2px 4px rgb(12 42 44 / 0.05), 0 18px 40px -18px rgb(12 42 44 / 0.22);
+  --glass: 0 0% 100%;
+  --glass-alpha: 0.8;
+}
+html[data-season='aqua'].dark {
+  --background: 187 64% 5%;
+  --card: 187 57% 9%;
+  --elevated: 186 53% 15%;
+  --muted: 188 59% 8%;
+  --muted-foreground: 182 24% 72%;
+  --faint: 183 20% 60%;
+  --foreground: 176 50% 95%;
+  --border: 176 45% 90% / 0.12;
+  --border-subtle: 176 45% 90% / 0.07;
+  --ink: 177 51% 63%;
+  --ink-foreground: 183 83% 9%;
+  --accent-from: 178 78% 28%;
+  --accent-to: 186 79% 19%;
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 18px 40px -22px rgb(0 0 0 / 0.7);
+  --shadow-lift: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 26px 50px -22px rgb(0 0 0 / 0.8);
+  --glass: 187 57% 9%;
+  --glass-alpha: 0.62;
+  --nav-glass: 187 60% 6%;
+  --nav-pill: linear-gradient(135deg, hsl(177 60% 72%), hsl(178 50% 52%));
+  --nav-pill-shadow: 0 0 0 1px rgb(255 255 255 / 0.2) inset, 0 8px 24px -8px rgb(111 208 203 / 0.5);
+  --body-backdrop:
+    radial-gradient(1000px 650px at 8% -5%, rgb(40 190 180 / 0.15), transparent 60%),
+    radial-gradient(900px 650px at 100% 105%, rgb(111 208 203 / 0.07), transparent 60%),
+    linear-gradient(160deg, #051517 0%, #082226 45%, #041012 100%);
+}
+
+/* The decorations (components/season/SeasonDecor): static, never over the clickable parts, not printed. */
+.season-decor {
+  pointer-events: none;
+  position: fixed;
+  inset-inline: 0;
+  top: 0;
+  z-index: 60;
+}
+@media print {
+  .season-decor {
+    display: none;
+  }
+}

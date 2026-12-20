@@ -33,6 +33,7 @@ import { ExceptionsLoader } from '@/components/home/ExceptionsLoader';
 import { RecruiterKpiRow } from '@/components/home/KpiRows';
 import { recruiterKpis } from '@/lib/home/metricsAdapter';
 import { homeScopeOf } from '@/lib/home/scope';
+import { SeasonBannerLoader } from '@/components/season/SeasonBannerLoader'; // season
 
 export const dynamic = 'force-dynamic';
 
@@ -207,6 +208,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
           <Link href="/campaigns" className="btn-primary !py-1.5 text-sm">+ New campaign</Link>
         </div>
       </div>
+
+      {/* season: the festive greeting (nothing outside 20 Dec to 4 Jan) */}
+      <Suspense fallback={null}>
+        <SeasonBannerLoader scope={scope} canSeeRecruiter={canSeeRecruiter} orgView={orgView} />
+      </Suspense>
 
       {/* Row 1: highlight card · four headline numbers · email outcomes */}
       <Stagger className="grid gap-4 lg:grid-cols-12">

@@ -11,6 +11,7 @@ import { ServerBadge } from '@/components/nav/ServerBadge';
 import { ADMIN_ITEMS, REVIEWER_ITEMS, SETTINGS_ITEM, initials } from '@/components/nav/AppNav';
 import { FALLBACK_ICON, NAV_ICON } from '@/components/nav/navMeta';
 import { applyTheme, readTheme, THEME_KEY, type ThemePreference } from '@/components/theme/ThemeToggle';
+import { SeasonSwitch } from '@/components/season/SeasonSwitch'; // season
 import { PRODUCT_NAV, PRODUCTS, type NavItem, type Product } from '@/lib/products';
 
 /**
@@ -148,6 +149,7 @@ function ProfileMenu({ user }: { user: { name?: string | null; email?: string | 
               <div className="truncate text-xs text-faint">{user.email} · {user.role.replace('_', ' ').toLowerCase()}</div>
             </div>
             <div className="my-1 h-px bg-border-subtle" />
+            <SeasonSwitch onDone={() => setOpen(false)} /> {/* season */}
             <button type="button" onClick={matchSystem} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-muted-foreground hover:bg-elevated hover:text-foreground"><Monitor size={15} /> Match system theme</button>
             <Link href="/choose" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2 text-muted-foreground hover:bg-elevated hover:text-foreground"><Repeat size={15} /> Choose start product</Link>
             <button type="button" onClick={() => signOut({ callbackUrl: '/login' })} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-muted-foreground hover:bg-elevated hover:text-foreground"><LogOut size={15} /> Sign out</button>

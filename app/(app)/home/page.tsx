@@ -12,6 +12,7 @@ import { FreshnessStamp } from '@/components/home/FreshnessStamp';
 import { DeliveryStripView } from '@/components/home/DeliveryStripView';
 import { KpiRow, RecruiterKpiRow } from '@/components/home/KpiRows';
 import { DefinitionNote } from '@/components/home/DefinitionNote';
+import { SeasonBannerLoader } from '@/components/season/SeasonBannerLoader'; // season
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Home · MailFlow' };
@@ -62,6 +63,11 @@ export default async function HomePage({ searchParams }: { searchParams: Record<
           </Link>
         </div>
       </div>
+
+      {/* season: the festive greeting (nothing outside 20 Dec to 4 Jan) */}
+      <Suspense fallback={null}>
+        <SeasonBannerLoader scope={ctx.scope.workspaceId ? { workspaceId: ctx.scope.workspaceId } : { organizationId: session.organizationId }} canSeeRecruiter={ctx.canSeeRecruiter} orgView={orgView} />
+      </Suspense>
 
       <Suspense fallback={null}>
         <GlobalFilterBar

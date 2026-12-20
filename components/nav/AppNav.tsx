@@ -268,7 +268,7 @@ function NavLink({ item, active, rail, pillId, carry }: { item: NavItem & { badg
       aria-current={active ? 'page' : undefined}
       title={rail ? item.label : undefined}
       className={`group relative flex min-h-[38px] items-center gap-3 rounded-xl text-sm ${rail ? 'justify-center px-0' : 'px-3'} ${
-        active ? 'font-medium text-white' : 'text-muted-foreground hover:bg-elevated hover:text-foreground'
+        active ? 'font-medium text-ink-foreground' : 'text-muted-foreground hover:bg-elevated hover:text-foreground'
       }`}
     >
       {/* The active pill slides from item to item. */}
