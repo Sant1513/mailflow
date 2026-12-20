@@ -11,18 +11,24 @@ const ORIGIN = 'https://mailflowbymasai.vercel.app';
 const html = { accept: 'text/html' };
 const calls: string[] = [];
 
-type Behaviour = { role?: string; epoch?: number; down?: boolean; standbyHeader?: boolean };
+type Behaviour = { role?: string; epoch?: number; down?: boolean; standbyHeader?: boolean; hold?: Promise<void> };
 let world: Record<'laptop' | 'server', Behaviour> = { laptop: {}, server: {} };
 
+let lastForwardHeaders: Headers | null = null;
+
 function stub() {
-  vi.stubGlobal('fetch', async (input: string | URL) => {
+  vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push(url);
+    if (!url.endsWith('/api/ping')) lastForwardHeaders = new Headers(init?.headers);
     const which = url.startsWith(LAPTOP) ? 'laptop' : url.startsWith(SERVER) ? 'server' : null;
     if (!which) throw new Error('unexpected address ' + url);
     const b = world[which];
     if (b.down) throw new Error('connect ECONNREFUSED');
-    if (new URL(url).pathname === '/api/ping') return Response.json({ ok: true, node: which, role: b.role ?? 'standby', epoch: b.epoch ?? 1 });
+    if (new URL(url).pathname === '/api/ping') {
+      if (b.hold) await b.hold; // a slow look: the test decides when it finishes
+      return Response.json({ ok: true, node: which, role: b.role ?? 'standby', epoch: b.epoch ?? 1 });
+    }
     if (b.standbyHeader) return new Response('standby', { status: 503, headers: { 'x-mailflow-standby': '1' } });
     return new Response(`hello from the ${which}`, { status: 200 });
   });
@@ -63,6 +69,15 @@ describe('front door with two servers', () => {
     const res = await middleware(new NextRequest(`${ORIGIN}/inbox`, { headers: html }));
     expect(await res.text()).toBe('hello from the server');
   }, 15_000);
+
+  it('tells the server a click is an in-page navigation (Next hides the RSC header from the middleware; Next-Url stays)', async () => {
+    world.laptop = { role: 'active', epoch: 3 };
+    const middleware = await door();
+    await middleware(new NextRequest(`${ORIGIN}/inbox`, { headers: { 'next-url': '/dashboard' } }));
+    expect(lastForwardHeaders?.get('rsc')).toBe('1');
+    await middleware(new NextRequest(`${ORIGIN}/inbox`, { headers: html }));
+    expect(lastForwardHeaders?.get('rsc')).toBeNull(); // an ordinary page visit is left alone
+  });
 
   it('prefers the higher epoch when both say active', async () => {
     world.laptop = { role: 'active', epoch: 2 };
@@ -166,4 +181,108 @@ describe('front door with two servers', () => {
     const res = await middleware(new NextRequest(`${ORIGIN}/inbox`, { headers: html }));
     expect(await res.text()).toBe('old laptop');
   }, 15_000);
+});
+
+describe('front door with an old picture of the servers (older than 15 s, younger than 2 minutes)', () => {
+  const pending: Promise<unknown>[] = [];
+  const event = { waitUntil: (p: Promise<unknown>) => void pending.push(p) } as unknown as import('next/server').NextFetchEvent;
+  const pings = () => calls.filter((u) => u.endsWith('/api/ping')).length;
+
+  beforeEach(() => {
+    pending.length = 0;
+    vi.useFakeTimers({ toFake: ['Date'] }); // only the clock: promises and the abort timers keep running
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+  it('answers a read at once from the old picture and looks again in the background', async () => {
+    world.laptop = { role: 'active', epoch: 1 };
+    const middleware = await door();
+    await middleware(new NextRequest(`${ORIGIN}/warm`, { headers: html }), event);
+    later(30_000);
+    let release!: () => void;
+    world.laptop = { role: 'active', epoch: 1, hold: new Promise<void>((r) => (release = r)) }; // the new look is slow
+    const before = pings();
+    const res = await middleware(new NextRequest(`${ORIGIN}/inbox`, { headers: html }), event);
+    expect(await res.text()).toBe('hello from the laptop'); // did not wait for the slow look
+    release();
+    await Promise.all(pending);
+    expect(pings() - before).toBe(2); // one look per server, done in the background
+    expect(pending.length).toBeGreaterThan(0); // the edge instance was told to stay alive for it
+  });
+
+  it('uses what the background look found for the next request', async () => {
+    world.laptop = { role: 'active', epoch: 1 };
+    const middleware = await door();
+    await middleware(new NextRequest(`${ORIGIN}/warm`, { headers: html }), event);
+    later(30_000);
+    world.laptop = { role: 'standby', epoch: 2, standbyHeader: true };
+    world.server = { role: 'active', epoch: 2 };
+    const first = await middleware(new NextRequest(`${ORIGIN}/one`, { headers: html }), event); // old picture: tries the laptop, finds it on standby
+    expect(await first.text()).toBe('hello from the server'); // and is not shown the paused page: the door looks again and uses the server
+    await Promise.all(pending);
+    calls.length = 0;
+    const second = await middleware(new NextRequest(`${ORIGIN}/two`, { headers: html }), event);
+    expect(await second.text()).toBe('hello from the server');
+    expect(calls.filter((u) => u.startsWith(LAPTOP))).toEqual([]); // straight to the server now
+  });
+
+  it('never uses an old picture for a write: it looks first and forwards to the server that is active now', async () => {
+    world.laptop = { role: 'active', epoch: 1 };
+    const middleware = await door();
+    await middleware(new NextRequest(`${ORIGIN}/warm`, { headers: html }), event);
+    later(30_000);
+    world.laptop = { role: 'standby', epoch: 2 };
+    world.server = { role: 'active', epoch: 2 };
+    const post = await middleware(new NextRequest(`${ORIGIN}/api/thing`, { method: 'POST', body: '{}' }), event);
+    expect(post.headers.get('x-middleware-rewrite')).toBe(`${SERVER}/api/thing`);
+  });
+
+  it('never uses an old picture that says nobody is active', async () => {
+    world.laptop = { role: 'standby', epoch: 1 };
+    world.server = { role: 'standby', epoch: 1 };
+    const middleware = await door();
+    const paused = await middleware(new NextRequest(`${ORIGIN}/warm`, { headers: html }), event);
+    expect(paused.status).toBe(503);
+    later(30_000);
+    world.laptop = { role: 'active', epoch: 2 };
+    const res = await middleware(new NextRequest(`${ORIGIN}/inbox`, { headers: html }), event);
+    expect(await res.text()).toBe('hello from the laptop'); // waited for the fresh look instead of showing "paused"
+  });
+
+  it('still shows the paused page when the old picture points at a server that is gone and nobody else is active', async () => {
+    world.laptop = { role: 'active', epoch: 1 };
+    const middleware = await door();
+    await middleware(new NextRequest(`${ORIGIN}/warm`, { headers: html }), event);
+    later(30_000);
+    world.laptop = { role: 'standby', epoch: 1, standbyHeader: true };
+    world.server = { role: 'standby', epoch: 1 };
+    const res = await middleware(new NextRequest(`${ORIGIN}/inbox`, { headers: html }), event);
+    expect(res.status).toBe(503);
+    expect(await res.text()).toContain('paused');
+  }, 15_000);
+
+  it('after 2 minutes the old picture is not used any more (the request waits for the look)', async () => {
+    world.laptop = { role: 'active', epoch: 1 };
+    const middleware = await door();
+    await middleware(new NextRequest(`${ORIGIN}/warm`, { headers: html }), event);
+    later(150_000);
+    world.laptop = { role: 'standby', epoch: 2 };
+    world.server = { role: 'active', epoch: 2 };
+    const res = await middleware(new NextRequest(`${ORIGIN}/inbox`, { headers: html }), event);
+    expect(await res.text()).toBe('hello from the server');
+    expect(pending.length).toBe(0); // nothing left running in the background: the look was part of the request
+  });
+
+  it('a ping with ?watchdog= is never answered from an old picture', async () => {
+    world.laptop = { role: 'active', epoch: 1 };
+    const middleware = await door();
+    await middleware(new NextRequest(`${ORIGIN}/warm`, { headers: html }), event);
+    later(30_000);
+    world.laptop = { role: 'standby', epoch: 1 };
+    const res = await middleware(new NextRequest(`${ORIGIN}/api/ping?watchdog=1`), event);
+    expect(res.headers.get('x-mailflow-upstreams')).toContain('laptop:standby:1');
+  });
 });

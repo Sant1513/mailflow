@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
 import { offlineFallback } from '@/lib/system/offlineFallback';
 import { chooseUpstream, interpretPing, isSwitching, parseUpstreams, upstreamTiming, upstreamsHeader, type Probe, type Upstream } from '@/lib/system/frontDoor';
 
@@ -37,6 +37,14 @@ function pinnedLaptop(): string | null {
  * ?watchdog= forces a fresh look (at most once per 5 s). Takes the place of MAILFLOW_LAPTOP_URL when set.
  */
 const PROBE_TTL_MS = 15_000;
+/**
+ * A page or data READ may be answered from a look that is older than PROBE_TTL_MS but younger than this, while a fresh look
+ * is taken in the background. Looking is slow (each look is a new connection to each server's public address, 1.5 s or
+ * more), and a person who clicks every 20 seconds used to wait for it on almost every click. Writes, pings and a picture
+ * that says "nobody is active" always wait for a fresh look; if the old picture points at a server that no longer answers,
+ * the door looks again at once and tries the server that is active now.
+ */
+const PROBE_STALE_MS = 120_000;
 let probeCache: { at: number; key: string; probes: Probe[] } | null = null;
 let probing: Promise<Probe[]> | null = null;
 
@@ -59,10 +67,7 @@ async function probeOne(u: Upstream): Promise<Probe> {
   return { ...u, state: 'down', epoch: 0 };
 }
 
-async function probeUpstreams(list: Upstream[], force: boolean): Promise<Probe[]> {
-  const key = list.map((u) => `${u.label}=${u.url}`).join(',');
-  const age = probeCache && probeCache.key === key ? Date.now() - probeCache.at : Infinity;
-  if (probeCache && age < (force ? 5_000 : PROBE_TTL_MS)) return probeCache.probes;
+function refreshProbes(list: Upstream[], key: string): Promise<Probe[]> {
   if (probing) return probing;
   probing = Promise.all(list.map(probeOne))
     .then((probes) => {
@@ -73,6 +78,22 @@ async function probeUpstreams(list: Upstream[], force: boolean): Promise<Probe[]
       probing = null;
     });
   return probing;
+}
+
+type Picture = { probes: Probe[]; stale: boolean };
+
+/** What the servers look like now. `stale` means the picture is older than the TTL and a fresh look is running in the background. */
+async function probeUpstreams(list: Upstream[], force: boolean, opts: { allowStale?: boolean; waitUntil?: (p: Promise<unknown>) => void } = {}): Promise<Picture> {
+  const key = list.map((u) => `${u.label}=${u.url}`).join(',');
+  const cache = probeCache && probeCache.key === key ? probeCache : null;
+  const age = cache ? Date.now() - cache.at : Infinity;
+  if (cache && age < (force ? 5_000 : PROBE_TTL_MS)) return { probes: cache.probes, stale: false };
+  if (cache && !force && opts.allowStale && age < PROBE_STALE_MS) {
+    const look = refreshProbes(list, key);
+    opts.waitUntil?.(look.catch(() => undefined)); // keeps the edge instance alive until the look is done
+    return { probes: cache.probes, stale: true };
+  }
+  return { probes: await refreshProbes(list, key), stale: false };
 }
 
 function withHeaders(res: Response, extra: Record<string, string>): Response {
@@ -86,10 +107,16 @@ function withHeaders(res: Response, extra: Record<string, string>): Response {
   }
 }
 
-async function twoServerDoor(req: NextRequest, list: Upstream[]): Promise<Response> {
+async function twoServerDoor(req: NextRequest, list: Upstream[], event?: NextFetchEvent): Promise<Response> {
   const { pathname } = req.nextUrl;
-  const isPing = pathname === '/api/ping' && (req.method === 'GET' || req.method === 'HEAD');
-  const probes = await probeUpstreams(list, isPing && req.nextUrl.searchParams.has('watchdog'));
+  const isRead = req.method === 'GET' || req.method === 'HEAD';
+  const isPing = pathname === '/api/ping' && isRead;
+  const waitUntil = event ? (p: Promise<unknown>) => event.waitUntil(p) : undefined;
+  let { probes, stale } = await probeUpstreams(list, isPing && req.nextUrl.searchParams.has('watchdog'), { allowStale: isRead && !isPing && !pathname.startsWith('/api/cron/'), waitUntil });
+  // An old picture is only good for sending a read to a server it says is active: with nobody active, wait for the fresh look.
+  if (stale && !chooseUpstream(probes)) {
+    ({ probes, stale } = await probeUpstreams(list, true));
+  }
   // The servers read this to see what Vercel sees of each of them (the picture they decide a take-over from).
   const seen: Record<string, string> = isPing ? { 'x-mailflow-upstreams': upstreamsHeader(probes) } : {};
   const chosen = chooseUpstream(probes);
@@ -111,7 +138,13 @@ async function twoServerDoor(req: NextRequest, list: Upstream[]): Promise<Respon
   if (pathname.startsWith('/api/cron/')) return NextResponse.json({ skipped: 'MailFlow runs on its own server, which has its own schedule.' });
   // Writes are forwarded once: retrying them could repeat an action.
   if (req.method !== 'GET' && req.method !== 'HEAD') return NextResponse.rewrite(new URL(pathname + req.nextUrl.search, chosen.url));
-  const res = await forwardRead(req, chosen.url, chosen.label);
+  // With an old picture one try is enough: if that server is gone, look again right away instead of waiting out three tries.
+  let res = await forwardRead(req, chosen.url, chosen.label, stale ? 1 : ATTEMPTS);
+  if (!res && stale) {
+    probeCache = null;
+    const again = chooseUpstream((await probeUpstreams(list, true)).probes);
+    if (again && again.url !== chosen.url) res = await forwardRead(req, again.url, again.label);
+  }
   if (res) return isPing ? withHeaders(res, seen) : res;
   probeCache = null; // the chosen server stopped answering: look again at the next request
   if (isPing) return withHeaders(NextResponse.json({ ok: false, paused: true }, { status: 503, headers: { 'cache-control': 'no-store' } }), { ...seen, 'x-mailflow-paused': '1' });
@@ -167,19 +200,21 @@ function unavailable(req: NextRequest, title: string, lines: string[]) {
  * the cloud and the laptop from a slow connection of the person's own. `label` names the server (the two-server door
  * passes the label it was configured with).
  */
-async function forwardRead(req: NextRequest, upstream: string, label: string = 'laptop'): Promise<Response | null> {
+async function forwardRead(req: NextRequest, upstream: string, label: string = 'laptop', attempts: number = ATTEMPTS): Promise<Response | null> {
   const publicOrigin = req.nextUrl.origin;
   const headers = new Headers(req.headers);
   headers.delete('host');
   headers.set('x-forwarded-host', req.nextUrl.host);
   headers.set('x-forwarded-proto', 'https');
   headers.set('accept-encoding', 'identity'); // Vercel compresses the reply to the browser itself
+  // Next removed the RSC header from what a middleware sees (see restoreRouterHeader): Next-Url, which stays, marks an in-page navigation.
+  if (req.headers.has('next-url')) headers.set('rsc', '1');
 
   // Vercel stops middleware at 25 s. Each try gets 7 s to *start* answering (the timer is
   // cleared once headers arrive, so a large download is never cut off), and no new try
   // starts after 18 s.
   const started = Date.now();
-  for (let attempt = 1; attempt <= ATTEMPTS && Date.now() - started < 18_000; attempt++) {
+  for (let attempt = 1; attempt <= attempts && Date.now() - started < 18_000; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.min(7_000, 22_000 - (Date.now() - started)));
     try {
@@ -194,7 +229,7 @@ async function forwardRead(req: NextRequest, upstream: string, label: string = '
       // 502/504 here come from the tunnel, not the app: the laptop side didn't answer.
       // After the last try it counts as unreachable too, so people get the "offline" page, not a bare 502.
       if (res.status === 502 || res.status === 504) {
-        if (attempt < ATTEMPTS) continue;
+        if (attempt < attempts) continue;
         return null;
       }
       // A server that is on standby (its supervisor answers instead of the app) is not serving MailFlow: no retry.
@@ -216,23 +251,42 @@ async function forwardRead(req: NextRequest, upstream: string, label: string = '
       return new Response(req.method === 'HEAD' ? null : res.body, { status: res.status, statusText: res.statusText, headers: out });
     } catch {
       clearTimeout(timer);
-      if (attempt < ATTEMPTS) await new Promise((r) => setTimeout(r, 300 * attempt));
+      if (attempt < attempts) await new Promise((r) => setTimeout(r, 300 * attempt));
     }
   }
   return null;
 }
 
-export async function middleware(req: NextRequest) {
+/**
+ * Next.js removes its "flight" headers (RSC, Next-Router-State-Tree, Next-Router-Prefetch) from the request a middleware
+ * sees, so the Vercel front door, which builds its own request to this server from those headers, could never pass the RSC
+ * header on. Without it this server answered every in-page navigation (a click on a link) with a whole HTML page, the
+ * browser saw "not an in-page answer" and reloaded the entire page on EVERY click (measured 2026-12-20: 40 requests and
+ * 3 to 5 s per click through the public address). `Next-Url` is NOT removed and only the App Router's own fetches send it, so
+ * a read that carries it is put back to what it was: an RSC request. The state tree stays missing (the server then renders
+ * the whole page instead of only what changed, which the browser accepts). A request that came straight to this server
+ * already had the header, which Next puts back after this runs, so nothing changes for it.
+ */
+function restoreRouterHeader(req: NextRequest) {
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.headers.has('next-url')) {
+    const headers = new Headers(req.headers);
+    headers.set('rsc', '1');
+    return NextResponse.next({ request: { headers } });
+  }
+  return NextResponse.next();
+}
+
+export async function middleware(req: NextRequest, event?: NextFetchEvent) {
   const { pathname } = req.nextUrl;
   // The laptop's own copy of the app (laptop-server/start.mjs sets MAILFLOW_SERVER) is where
   // everything is forwarded to: it must never forward again, skip its own timers, or show the
   // "switching servers" page, which would also block its own health check during a handover.
-  if (process.env.MAILFLOW_SERVER === 'laptop') return NextResponse.next();
+  if (process.env.MAILFLOW_SERVER === 'laptop') return restoreRouterHeader(req);
   if (pathname === STATE_PATH) return NextResponse.next();
 
   // Two servers configured: forward to whichever one says it is running MailFlow.
   const servers = upstreamList();
-  if (servers.length) return twoServerDoor(req, servers);
+  if (servers.length) return twoServerDoor(req, servers, event);
 
   const state = await serverState(req);
 
