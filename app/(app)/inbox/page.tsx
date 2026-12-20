@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { CheckCheck, MailOpen, SlidersHorizontal, X } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
 import { toast } from 'sonner';

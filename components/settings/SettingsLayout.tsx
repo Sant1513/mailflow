@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { motion } from 'framer-motion';
 import { Archive, ArrowRight, Bell, CalendarClock, Cpu, Link2, Mail, MessageSquareText, PenLine, Server, Timer, UserRound, Users, Webhook, type LucideIcon } from 'lucide-react';
 

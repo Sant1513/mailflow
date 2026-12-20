@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { toast } from 'sonner';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { LoadGate } from '@/components/loading/LoadingScreen';
 
 interface SlaRule {

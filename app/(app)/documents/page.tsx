@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { DateInput } from '@/components/ui/DateInput';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { Avatar } from '@/components/ui/Avatar';
 import { toast } from 'sonner';
 import { EditSigningRequestModal } from '@/components/documents/EditSigningRequestModal';

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { useParams, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';

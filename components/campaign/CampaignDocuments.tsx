@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { toast } from 'sonner';
 import { LOCK_MODE_LABELS, type LockMode } from '@/lib/documents/types';
 import { fmtDateTime } from '@/lib/format';

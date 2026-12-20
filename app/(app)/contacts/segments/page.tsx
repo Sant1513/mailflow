@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ListPager } from '@/components/ui/ListPager';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { Avatar } from '@/components/ui/Avatar';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';

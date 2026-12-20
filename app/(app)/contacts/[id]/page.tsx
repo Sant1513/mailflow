@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { Avatar } from '@/components/ui/Avatar';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { CoolOffBadge } from '@/components/contacts/EmailedBits';

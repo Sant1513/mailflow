@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { AlertTriangle, Clock } from 'lucide-react';
 import type { Freshness } from '@/lib/home/homeData';
 import { HOME_CACHE_MS } from '@/lib/home/homeData';

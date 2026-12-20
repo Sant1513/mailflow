@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { Drill } from '@/components/drill/Drill';
 import type { DeliveryStrip, StripCell } from '@/lib/home/mailboxHealth';
 import { homeDrillParams } from '@/lib/home/drillParams';

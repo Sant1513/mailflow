@@ -3,7 +3,7 @@
 import { SUPPRESSION_CSV_ROWS } from '@/lib/export/csvCore';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DateInput } from '@/components/ui/DateInput';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { Download, Plus, X } from 'lucide-react';

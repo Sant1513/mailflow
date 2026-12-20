@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { fmtDate, fmtDateTime } from '@/lib/format';
 import { TruncationNote } from '@/components/ui/TruncationNote';

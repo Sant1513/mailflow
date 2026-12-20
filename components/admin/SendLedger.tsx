@@ -1,7 +1,7 @@
 'use client';
 
 import { csvCapNotice, csvLine } from '@/lib/export/csvCore';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { DateInput } from '@/components/ui/DateInput';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';

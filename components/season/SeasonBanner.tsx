@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { NEW_YEAR_MIDNIGHT_IST, countdownTo, type SeasonId } from '@/lib/season/schedule';

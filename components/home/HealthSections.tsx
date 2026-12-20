@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import type { HealthReport, MailboxHealthRow } from '@/lib/home/mailboxHealth';
 import { homeDrillParams, type HomeMetric } from '@/lib/home/drillParams';

@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { getOptionalSession } from '@/lib/auth/session';

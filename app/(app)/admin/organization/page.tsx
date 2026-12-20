@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { requireSuperAdminPage } from '@/lib/auth/adminGuard';
 import { prisma } from '@/lib/db/client';
 import {

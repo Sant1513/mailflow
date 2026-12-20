@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ListPager, useClientPaging } from '@/components/ui/ListPager';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { useRouter } from 'next/navigation';
 import { LoadGate } from '@/components/loading/LoadingScreen';
 

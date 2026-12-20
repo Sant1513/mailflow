@@ -6,7 +6,7 @@ import { LoadError, loadErrorMessage } from '@/components/ui/LoadError';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, CheckCheck, ChevronsUpDown, Download, GitMerge, RotateCcw } from 'lucide-react';
 import { ThreadMessage } from '@/components/inbox/ThreadMessage';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { Avatar } from '@/components/ui/Avatar';
 import { toast } from 'sonner';
 import { AiSummaryCard } from '@/components/ai/ReplyAssistant';

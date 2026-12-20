@@ -5,7 +5,7 @@ import { ListPager } from '@/components/ui/ListPager';
 import { LoadError, loadErrorMessage } from '@/components/ui/LoadError';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { useParams } from 'next/navigation';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { toast } from 'sonner';
 import { ExplainButton } from '@/components/ai/ExplainButton';
 import { ConditionBuilder, type Group } from '@/components/automation-builder/ConditionBuilder';

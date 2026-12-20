@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { DateInput } from '@/components/ui/DateInput';
 import { istYmd } from '@/lib/dates/istRange';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { LoadGate } from '@/components/loading/LoadingScreen';
 import { Drill, type DrillSpec } from '@/components/drill/Drill';
 import { DefinitionChanges } from '@/components/metrics/DefinitionChanges';

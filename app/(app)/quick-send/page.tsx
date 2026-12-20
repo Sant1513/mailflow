@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { MessageEditor, type MessageEditorHandle } from '@/components/editor/MessageEditor';

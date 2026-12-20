@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { Avatar } from '@/components/ui/Avatar';
 import { ListPager } from '@/components/ui/ListPager';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';

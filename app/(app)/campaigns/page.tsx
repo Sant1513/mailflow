@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, Fragment } from 'react';
 import { ListPager, useClientPaging } from '@/components/ui/ListPager';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { Search, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';

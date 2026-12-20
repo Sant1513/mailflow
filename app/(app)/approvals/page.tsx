@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, Suspense, useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { ListPager } from '@/components/ui/ListPager';

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LoadError, loadErrorMessage } from '@/components/ui/LoadError';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { useParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';

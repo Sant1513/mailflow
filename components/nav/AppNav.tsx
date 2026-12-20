@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { MasaiLogo, MasaiMark } from '@/components/brand/MasaiLogo';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { signOut } from 'next-auth/react';
 import { AnimatePresence, motion } from 'framer-motion';

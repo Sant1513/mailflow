@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 
 /**
  * What a page shows when its data could not be loaded (instead of "Loading…" forever):

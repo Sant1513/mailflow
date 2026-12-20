@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ListPager, useClientPaging } from '@/components/ui/ListPager';
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { ImportDialog } from '@/components/data-grid/ImportDialog';

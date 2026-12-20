@@ -11,6 +11,7 @@ import { TopBar } from '@/components/nav/TopBar';
 import { ViewAsBanner } from '@/components/nav/ViewAsBanner';
 import { KeyboardShortcuts } from '@/components/nav/KeyboardShortcuts';
 import { RouteTitle } from '@/components/nav/RouteTitle';
+import { NavProgress } from '@/components/nav/NavProgress';
 import { MotionProvider, PageTransition } from '@/components/motion/Motion';
 import { Role } from '@prisma/client';
 import { reviewScope } from '@/lib/permissions/reviewer';
@@ -60,6 +61,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           Skip to content
         </a>
         <RouteTitle />
+        <NavProgress />
         <KeyboardShortcuts />
         <AppNav user={user} pendingApprovals={pendingApprovals} initialProduct={isProduct(lastProduct) ? lastProduct : 'mail'} />
         {/* The page column scrolls on its own (lg) so the floating sidebar and top bar stay put. */}

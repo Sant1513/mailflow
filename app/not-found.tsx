@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { SeasonShell } from '@/components/season/SeasonShell'; // season
 
 export default function NotFound() {

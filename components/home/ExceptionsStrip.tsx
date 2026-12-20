@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/ui/AppLink';
 import { AlertTriangle, ArrowRight, CheckCircle2, Info } from 'lucide-react';
 import { ageText, type ExceptionList, type HomeException } from '@/lib/home/exceptions';
 import { istStamp } from '@/components/home/format';
