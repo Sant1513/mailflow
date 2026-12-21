@@ -78,7 +78,7 @@ describe('scanMailboxReplies', () => {
     expect(source.listInboxSince).toHaveBeenCalledTimes(2); // stops at the failed window
     expect(r.more).toBe(true);
     expect(r.errors).toBe(1);
-    const firstWindowEnd = prev.getTime() - OVERLAP_MS + WINDOW_MS;
+    const firstWindowEnd = prev.getTime() + WINDOW_MS; // after a long gap the mark is exact: no 2 h margin is read again
     expect(saved[0].data.replyScanAt).toEqual(new Date(firstWindowEnd)); // only the finished window counts
     expect(saved[0].data.replyScanError).toContain('Backend Error');
   });
@@ -121,6 +121,39 @@ describe('scanMailboxReplies', () => {
     const prev = new Date(NOW - 21 * 86_400_000);
     await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
     expect(source.listInboxSince.mock.calls.length).toBeLessThan(30);
+  });
+
+  it('after a long gap it starts at the mark itself, not two hours before it (2026-12-21: the margin was read again on every call and the mark crept forward 9 minutes in ten calls)', async () => {
+    const { source, d } = deps(() => mk(1));
+    const prev = new Date(NOW - 2 * 86_400_000);
+    await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
+    expect(source.listInboxSince.mock.calls[0]![0]).toBe(prev.getTime());
+  });
+
+  it('a dense margin before the mark is left out, so a busy mailbox moves on instead of reading the same two hours every run, and the mark never goes back', async () => {
+    // 50 messages a minute everywhere: the 2 h margin alone is 6,000, far more than one run can read.
+    const { source, sync, d } = deps((start, end) => mk(Math.round(((end ?? NOW) - start) / 60_000 * 50)));
+    const prev = new Date(NOW - 4 * HOUR); // a gap short enough to keep the margin
+    const r = await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
+    const starts = source.listInboxSince.mock.calls.map((c) => c[0] as number);
+    expect(starts[0]).toBe(prev.getTime() - OVERLAP_MS); // first look includes the margin...
+    expect(starts.slice(1).some((s) => s >= prev.getTime())).toBe(true); // ...then it goes on from the mark
+    for (const call of sync.mock.calls) {
+      const e = call[2].entries as { messageId: string }[];
+      expect(e.length).toBeLessThan(400);
+    }
+    expect(saved[0].data.replyScanAt.getTime()).toBeGreaterThanOrEqual(prev.getTime());
+    expect(r.errors).toBe(0);
+  });
+
+  it('a run that only got through the margin does not lower the mark', async () => {
+    const sync = vi.fn(async (..._a: any[]) => syncOk());
+    const { d } = deps(() => mk(2), sync);
+    const prev = new Date(NOW - 15 * 60_000);
+    let t = NOW;
+    // The clock jumps past the deadline after the first slice: only the (quiet) margin slice was finished.
+    await scanMailboxReplies(acct(prev), { deadline: NOW + 10_000, clock: () => { t += 6_000; return t; }, deps: d });
+    expect(saved[0].data.replyScanAt.getTime()).toBeGreaterThanOrEqual(prev.getTime());
   });
 
   it('when even the smallest slice is too much for the time left it stops without an error, keeping the mark', async () => {

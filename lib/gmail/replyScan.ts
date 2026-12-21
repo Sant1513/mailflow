@@ -78,7 +78,11 @@ export async function scanMailboxReplies(account: EmailProviderAccount, opts: { 
   const clock = opts.clock ?? Date.now;
   const scanStart = clock();
   const prev = account.replyScanAt?.getTime() ?? null;
-  const from = prev !== null ? prev - OVERLAP_MS : scanStart - (opts.firstWindowDays ?? FIRST_WINDOW_DAYS) * 86_400_000;
+  // The overlap is only a margin for mail that arrived late, so it is used when the last scan was recent. After a long gap everything
+  // before the mark is already read (the mark is exact), and re-reading the two hours before it on every call, in a mailbox that gets
+  // thousands of messages an hour, used the whole call and moved the mark back as often as forward (found 2026-12-21 in the catch-up).
+  const overlap = prev !== null && scanStart - prev > QUIET_GAP_MS ? 0 : OVERLAP_MS;
+  const from = prev !== null ? prev - overlap : scanStart - (opts.firstWindowDays ?? FIRST_WINDOW_DAYS) * 86_400_000;
   const quiet = prev === null || scanStart - prev > QUIET_GAP_MS;
   const result: ReplyScanMailbox = { email: account.emailAddress, ok: true, listed: 0, stored: 0, errors: 0, more: false, from: new Date(from).toISOString() };
 
@@ -96,8 +100,17 @@ export async function scanMailboxReplies(account: EmailProviderAccount, opts: { 
       // a slice that cannot be finished saves nothing (messages that are not replies are never stored, so they are fetched again
       // next run), and trying the whole day first used up the run and left the mark where it was, for ever.
       const capacity = Math.max(MIN_SLICE_ENTRIES, Math.floor((opts.deadline - SAFETY_MS - clock()) * perMs));
+      // The margin before the old mark is not work: when it is dense (a big send's replies), reading it again every run would use the
+      // whole run before reaching anything new, so it is left out; the history sync is the first reader and has seen it.
+      if (prev !== null && end <= prev && entries.length > capacity / 4) {
+        start = end;
+        continue;
+      }
       if (entries.length > capacity && end - start > MIN_WINDOW_MS) {
-        step = Math.max(MIN_WINDOW_MS, Math.floor(((end - start) * capacity) / entries.length / 1.25));
+        // A window that holds the margin and the new mail is cut at the old mark first, so the margin is judged on its own.
+        step = prev !== null && start < prev && prev < end
+          ? prev - start
+          : Math.max(MIN_WINDOW_MS, Math.floor(((end - start) * capacity) / entries.length / 1.25));
         continue;
       }
       result.listed += entries.length;
@@ -123,7 +136,7 @@ export async function scanMailboxReplies(account: EmailProviderAccount, opts: { 
           break;
         }
       }
-      readUpTo = end;
+      readUpTo = Math.max(readUpTo ?? end, end); // never back past the old mark (a slice inside the overlap is not progress)
       start = end;
       // A quiet slice: the next one can be bigger again (a long gap is read in few calls, not thousands).
       if (entries.length < capacity / 4) step = Math.min(WINDOW_MS, step * 2);
