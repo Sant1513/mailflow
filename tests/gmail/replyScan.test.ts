@@ -146,6 +146,22 @@ describe('scanMailboxReplies', () => {
     expect(r.errors).toBe(0);
   });
 
+  it('a burst of auto-replies that is more than a run can read in 5 minutes is read in slices of seconds, and the mark gets past it (2026-12-21: abhishesh.kumar stood still at 12 Dec 14:29)', async () => {
+    const burstStart = NOW - 20 * 60_000;
+    const burstEnd = burstStart + 120_000;
+    // 30 a second for two minutes (3,600 messages), one a minute otherwise.
+    const count = (s: number, e: number) => Math.round(Math.max(0, Math.min(e, burstEnd) - Math.max(s, burstStart)) / 1000 * 30) + Math.round((e - s) / 60_000);
+    // A run reads at most ~340 messages; a slice with more comes back with the rest left over, like the real time limit.
+    const sync = vi.fn(async (_a: any, _s: any, o: any) => syncOk({ remaining: Math.max(0, o.entries.length - 340) }));
+    const { d } = deps((start, end) => mk(count(start, end ?? NOW)), sync);
+    const prev = new Date(NOW - 30 * 60_000);
+    const r = await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
+    expect(r.more).toBe(false);
+    expect(r.errors).toBe(0);
+    expect(saved[0].data.replyScanAt).toEqual(new Date(NOW));
+    for (const call of sync.mock.calls) expect(call[2].entries.length).toBeLessThanOrEqual(340);
+  });
+
   it('a run that only got through the margin does not lower the mark', async () => {
     const sync = vi.fn(async (..._a: any[]) => syncOk());
     const { d } = deps(() => mk(2), sync);

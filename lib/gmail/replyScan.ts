@@ -29,9 +29,12 @@ export const WINDOW_MS = 24 * 3_600_000;
 /**
  * A window that is too much for one run is cut into smaller slices, down to this size. (Was one hour: a mailbox that gets
  * thousands of messages an hour after a big send never finished even the smallest slice, so its mark stood still and the
- * same slice was read, and given up, every 10 minutes for weeks: found 2026-12-21, six mailboxes, the oldest stuck since 5 Dec.)
+ * same slice was read, and given up, every 10 minutes for weeks: found 2026-12-21, six mailboxes, the oldest stuck since 5 Dec.
+ * Then 5 minutes: the catch-up the same day stood still again on 12 Dec 14:29 in one mailbox, where the auto-replies of a big send
+ * come in at over 3 a second for minutes, so even a 5-minute slice held more than a run can read. Gmail's before/after take
+ * whole seconds, and a slice only costs one cheap list call, so the floor is 10 seconds.)
  */
-export const MIN_WINDOW_MS = 5 * 60_000;
+export const MIN_WINDOW_MS = 10_000;
 /** Messages a second one mailbox's read gets through, until the run has measured its own pace. */
 export const FIRST_RATE_PER_SECOND = 6;
 /** Even with little time left, a slice this size is worth reading. */
