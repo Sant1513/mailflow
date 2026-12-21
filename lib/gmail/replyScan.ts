@@ -26,8 +26,18 @@ import { gmailSourceFor, syncAccount, type GmailSource, type SyncResult } from '
  */
 export const OVERLAP_MS = 2 * 3_600_000;
 export const WINDOW_MS = 24 * 3_600_000;
-/** A window that is too much for one run is cut into slices of a quarter, down to this size. */
-export const MIN_WINDOW_MS = 3_600_000;
+/**
+ * A window that is too much for one run is cut into smaller slices, down to this size. (Was one hour: a mailbox that gets
+ * thousands of messages an hour after a big send never finished even the smallest slice, so its mark stood still and the
+ * same slice was read, and given up, every 10 minutes for weeks: found 2026-12-21, six mailboxes, the oldest stuck since 5 Dec.)
+ */
+export const MIN_WINDOW_MS = 5 * 60_000;
+/** Messages a second one mailbox's read gets through, until the run has measured its own pace. */
+export const FIRST_RATE_PER_SECOND = 6;
+/** Even with little time left, a slice this size is worth reading. */
+export const MIN_SLICE_ENTRIES = 60;
+/** The least time one mailbox gets in a run that visits several, so a backlog in one cannot use up the run for the rest. */
+export const MIN_SHARE_MS = 10_000;
 export const FIRST_WINDOW_DAYS = 3;
 /** A gap longer than this is brought in quietly. */
 export const QUIET_GAP_MS = 6 * 3_600_000;
@@ -77,13 +87,27 @@ export async function scanMailboxReplies(account: EmailProviderAccount, opts: { 
   let failure: string | null = null;
   try {
     let step = WINDOW_MS;
+    let perMs = FIRST_RATE_PER_SECOND / 1000;
     for (let start = from; start < scanStart;) {
       if (clock() > opts.deadline - SAFETY_MS) { result.more = true; break; }
       const end = Math.min(start + step, scanStart);
       const entries = await source.listInboxSince(start, MAX_PER_WINDOW, end, { skipReports: true });
+      // How many messages the time left can read. A slice with more is cut down BEFORE anything is fetched, from the count alone:
+      // a slice that cannot be finished saves nothing (messages that are not replies are never stored, so they are fetched again
+      // next run), and trying the whole day first used up the run and left the mark where it was, for ever.
+      const capacity = Math.max(MIN_SLICE_ENTRIES, Math.floor((opts.deadline - SAFETY_MS - clock()) * perMs));
+      if (entries.length > capacity && end - start > MIN_WINDOW_MS) {
+        step = Math.max(MIN_WINDOW_MS, Math.floor(((end - start) * capacity) / entries.length / 1.25));
+        continue;
+      }
       result.listed += entries.length;
       if (entries.length > 0) {
+        const syncStart = clock();
         const r = await deps.sync(account, source, { entries, quiet, budgetMs: Math.max(5_000, opts.deadline - clock() - SAFETY_MS), maxMessages: entries.length + 1 });
+        // The pace this mailbox really reads at (Gmail latency differs by day and by link), for the next slice.
+        const took = clock() - syncStart;
+        const done = entries.length - r.remaining;
+        if (took >= 1_000 && done >= 20) perMs = done / took;
         result.stored += r.stored;
         if (r.errors.length > 0) {
           result.errors += r.errors.length;
@@ -101,6 +125,8 @@ export async function scanMailboxReplies(account: EmailProviderAccount, opts: { 
       }
       readUpTo = end;
       start = end;
+      // A quiet slice: the next one can be bigger again (a long gap is read in few calls, not thousands).
+      if (entries.length < capacity / 4) step = Math.min(WINDOW_MS, step * 2);
     }
   } catch (err) {
     result.ok = false;
@@ -132,16 +158,20 @@ export async function runReplyScan(opts: { budgetMs?: number; clock?: () => numb
   const accounts = found.sort((a, b) => (a.replyScanAt?.getTime() ?? 0) - (b.replyScanAt?.getTime() ?? 0) || a.emailAddress.localeCompare(b.emailAddress));
   const summary: ReplyScanSummary = { mailboxes: [], notReached: [], stored: 0, errors: 0 };
   const queue = [...accounts];
+  const concurrency = Math.max(1, opts.concurrency ?? CONCURRENCY);
+  // Each mailbox gets its fair share of the run (the first three longest-unscanned ones took all of it, every run, for six days, and the
+  // other twenty were never reached). One asked for by name gets the whole run.
+  const shareMs = opts.onlyMailbox ? Infinity : Math.max(MIN_SHARE_MS, Math.floor(((opts.budgetMs ?? 50_000) - SAFETY_MS) * concurrency / Math.max(accounts.length, concurrency)));
   const worker = async () => {
     for (let account = queue.shift(); account; account = queue.shift()) {
       if (clock() > deadline - SAFETY_MS - 2_000) { summary.notReached.push(account.emailAddress); continue; }
-      const r = await scanMailboxReplies(account, { deadline, clock, deps: opts.deps });
+      const r = await scanMailboxReplies(account, { deadline: Math.min(deadline, clock() + shareMs), clock, deps: opts.deps });
       summary.mailboxes.push(r);
       summary.stored += r.stored;
       summary.errors += r.errors + (r.ok ? 0 : 1);
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, opts.concurrency ?? CONCURRENCY) }, worker));
+  await Promise.all(Array.from({ length: concurrency }, worker));
   return summary;
 }
 

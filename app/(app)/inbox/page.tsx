@@ -87,7 +87,7 @@ export default function InboxPage() {
   const [ownerId, setOwnerId] = useState('');
   const [owners, setOwners] = useState<{ id: string; name: string; count: number }[]>([]);
   // Team view: mailboxes whose replies are not being read (behind, or disconnected). Empty when all is well.
-  const [replySync, setReplySync] = useState<{ lagging: { email: string; minutes: number | null }[]; unreadable: { email: string; status: string }[] } | null>(null);
+  const [replySync, setReplySync] = useState<{ lagging: { email: string; minutes: number | null }[]; unreadable: { email: string; status: string }[]; scanBehind?: { email: string; minutes: number | null }[] } | null>(null);
   const [q, setQ] = useState('');
   const [assigneeId, setAssigneeId] = useState('');
   const [tag, setTag] = useState('');
@@ -326,7 +326,7 @@ export default function InboxPage() {
           </div>
         )}
 
-        {scope === 'team' && replySync && (replySync.lagging.length > 0 || replySync.unreadable.length > 0) && (
+        {scope === 'team' && replySync && (replySync.lagging.length > 0 || replySync.unreadable.length > 0 || (replySync.scanBehind?.length ?? 0) > 0) && (
           <div role="status" className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-[11px] leading-snug text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
             <div className="font-semibold">Some replies may be missing</div>
             {replySync.unreadable.length > 0 && (
@@ -337,6 +337,11 @@ export default function InboxPage() {
             {replySync.lagging.length > 0 && (
               <p className="mt-1" title={replySync.lagging.map((m) => `${m.email} (${m.minutes === null ? 'never synced' : `${Math.round(m.minutes / 60)} h ago`})`).join('; ')}>
                 {replySync.lagging.length} mailbox{replySync.lagging.length === 1 ? ' has' : 'es have'} not been read for over 3 hours; the next sync catches {replySync.lagging.length === 1 ? 'it' : 'them'} up.
+              </p>
+            )}
+            {(replySync.scanBehind?.length ?? 0) > 0 && (
+              <p className="mt-1" title={replySync.scanBehind!.map((m) => `${m.email} (${m.minutes === null ? 'never finished' : `${Math.round(m.minutes / 60)} h ago`})`).join('; ')}>
+                {replySync.scanBehind!.length} mailbox{replySync.scanBehind!.length === 1 ? ' is' : 'es are'} still catching up on older replies. New replies keep arriving; an older one that was missed shows up once this finishes.
               </p>
             )}
           </div>

@@ -120,6 +120,14 @@ async function mailboxes(organizationId: string, staleHours: number, now: Date):
     unread.map((l) => { const h = l.minutes === null ? null : Math.round((l.minutes / 60) * 10) / 10; return { label: l.email, detail: h === null ? 'never read' : `last read ${ageText(h)} ago`, ageHours: h, href: '/deliverability' }; }),
   );
   if (u) out.push(u);
+  // The safety-net scan is behind although the normal sync is fine (not already listed above as unread by both).
+  const listed = new Set(unread.map((l) => l.email));
+  const behind = (health.scanBehind ?? []).filter((l) => !listed.has(l.email) && (l.minutes === null || l.minutes >= staleHours * 60));
+  const s = build(
+    { id: 'replies-may-be-missing', severity: behind.some((l) => l.minutes === null || l.minutes >= 72 * 60) ? 'critical' : 'warning', title: 'Replies may be missing', summary: 'The second check that catches replies the normal sync missed has not finished for these mailboxes. New replies mostly still arrive; one the normal sync missed stays missing until this catches up.', href: '/deliverability', hrefLabel: 'Open Deliverability', rule: `A connected mailbox whose reply check has not finished for over ${staleHours} hours.` },
+    behind.map((l) => { const h = l.minutes === null ? null : Math.round((l.minutes / 60) * 10) / 10; return { label: l.email, detail: h === null ? 'reply check never finished' : `reply check last finished ${ageText(h)} ago`, ageHours: h, href: '/deliverability' }; }),
+  );
+  if (s) out.push(s);
   const b = build(
     { id: 'mailbox-broken', severity: 'critical', title: 'Mailboxes disconnected', summary: 'These mailboxes have sent mail, but their Google login is expired or removed: nothing is read or sent from them until they reconnect.', href: '/settings', hrefLabel: 'Reconnect in Settings', rule: 'Status Expired or Disconnected, on a mailbox that has carried sends.' },
     health.unreadable.map((m) => ({ label: m.email, detail: m.status === 'EXPIRED' ? 'login expired' : m.status.toLowerCase(), ageHours: null, href: '/settings' })),

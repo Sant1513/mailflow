@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Role } from '@prisma/client';
-import { accountScope, laggingMailboxes } from '@/lib/gmail/health';
+import { accountScope, laggingMailboxes, scanBehindMailboxes } from '@/lib/gmail/health';
 
 const NOW = Date.parse('2026-12-01T10:00:00Z');
 const ago = (h: number) => new Date(NOW - h * 3_600_000);
@@ -31,6 +31,31 @@ describe('laggingMailboxes', () => {
 
   it('is empty when every mailbox is current', () => {
     expect(laggingMailboxes([{ emailAddress: 'a@x.com', lastSyncAt: ago(1) }], NOW)).toEqual([]);
+  });
+});
+
+describe('scanBehindMailboxes (the safety-net scan stuck while the normal sync works)', () => {
+  it('lists connected mailboxes whose reply scan finished more than 12 hours ago, longest first; a mailbox read by the sync is still listed', () => {
+    const rows = [
+      { emailAddress: 'fresh@x.com', replyScanAt: ago(0.2) },
+      { emailAddress: 'edge@x.com', replyScanAt: ago(11.5) },
+      { emailAddress: 'stuck6d@x.com', replyScanAt: ago(6 * 24) },
+      { emailAddress: 'stuck1d@x.com', replyScanAt: ago(26) },
+    ];
+    const out = scanBehindMailboxes(rows, NOW);
+    expect(out.map((r) => r.email)).toEqual(['stuck6d@x.com', 'stuck1d@x.com']);
+    expect(out[0]!.minutes).toBe(6 * 24 * 60);
+  });
+  it('a mailbox never scanned is behind only once it is older than the limit (a new connection has not had its first scan yet)', () => {
+    const rows = [
+      { emailAddress: 'new@x.com', replyScanAt: null, createdAt: ago(0.5) },
+      { emailAddress: 'old-never@x.com', replyScanAt: null, createdAt: ago(40) },
+    ];
+    const out = scanBehindMailboxes(rows, NOW);
+    expect(out).toEqual([{ email: 'old-never@x.com', minutes: null }]);
+  });
+  it('is empty when every scan is current', () => {
+    expect(scanBehindMailboxes([{ emailAddress: 'a@x.com', replyScanAt: ago(1) }], NOW)).toEqual([]);
   });
 });
 

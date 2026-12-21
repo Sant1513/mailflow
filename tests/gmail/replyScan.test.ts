@@ -105,6 +105,24 @@ describe('scanMailboxReplies', () => {
     expect(saved[0].data.replyScanError).toBeNull();
   });
 
+  it('a window with more messages than the time left can read is cut from the count alone, before anything is fetched (2026-12-21: the whole day was tried first, the run ran out, the mark never moved)', async () => {
+    // 20 messages a minute: a 5 h window lists 6,000.
+    const { sync, d } = deps((start, end) => mk(Math.round(((end ?? NOW) - start) / 60_000 * 20)));
+    const prev = new Date(NOW - 3 * HOUR);
+    const r = await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
+    expect(sync.mock.calls.length).toBeGreaterThan(5); // many small slices
+    for (const call of sync.mock.calls) expect(call[2].entries.length).toBeLessThan(400); // none of the thousands in one go
+    expect(r.more).toBe(false);
+    expect(saved[0].data.replyScanAt).toEqual(new Date(NOW)); // every finished slice moved the mark, so the whole gap got read
+  });
+
+  it('a quiet stretch after a busy one is read in big slices again (a 3-week gap is not thousands of calls)', async () => {
+    const { source, d } = deps(() => mk(1));
+    const prev = new Date(NOW - 21 * 86_400_000);
+    await scanMailboxReplies(acct(prev), { deadline: NOW + 60_000, clock: () => NOW, deps: d });
+    expect(source.listInboxSince.mock.calls.length).toBeLessThan(30);
+  });
+
   it('when even the smallest slice is too much for the time left it stops without an error, keeping the mark', async () => {
     const sync = vi.fn(async (..._a: any[]) => syncOk({ remaining: 10 }));
     const { d } = deps(() => mk(2), sync);
@@ -148,6 +166,25 @@ describe('runReplyScan', () => {
     expect(order.indexOf('m11@x.com')).toBeLessThan(order.indexOf('m1@x.com')); // 11 is older than 1
     expect(summary.mailboxes).toHaveLength(12);
     expect(summary.notReached).toEqual([]);
+  });
+
+  it('a mailbox with a big backlog cannot use up the run: every mailbox is reached (the three oldest took all of it, every run, for six days)', async () => {
+    for (let i = 0; i < 6; i++) accounts.push({ id: `a${i}`, emailAddress: `m${i}@x.com`, replyScanAt: new Date(NOW - (10 - i) * 86_400_000) });
+    let t = NOW;
+    // The oldest mailbox is slow: every call to it takes 30 s of a 50 s run.
+    const spy = vi.fn((a: any) => ({ listInboxSince: async () => { if (a.emailAddress === 'm0@x.com') t += 30_000; return []; } }) as any);
+    const summary = await runReplyScan({ budgetMs: 50_000, clock: () => t, deps: { source: spy as any, sync: vi.fn() as any }, concurrency: 1 });
+    expect(summary.notReached).toEqual([]);
+    expect(summary.mailboxes.map((m) => m.email).sort()).toEqual(['m0@x.com', 'm1@x.com', 'm2@x.com', 'm3@x.com', 'm4@x.com', 'm5@x.com']);
+  });
+
+  it('asked for one mailbox by name, it gets the whole run', async () => {
+    accounts.push({ id: 'a1', emailAddress: 'only@x.com', replyScanAt: new Date(NOW - 5 * 86_400_000) });
+    let t = NOW;
+    const calls: number[] = [];
+    const src = { listInboxSince: async (start: number) => { calls.push(start); t += 8_000; return []; } };
+    await runReplyScan({ budgetMs: 50_000, clock: () => t, onlyMailbox: 'only@x.com', deps: { source: () => src as any, sync: vi.fn() as any }, concurrency: 1 });
+    expect(calls.length).toBeGreaterThan(3); // not cut off after one share
   });
 
   it('lists the mailboxes it ran out of time for, so they go first next run', async () => {

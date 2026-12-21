@@ -11,11 +11,20 @@ import { prisma } from '@/lib/db/client';
  */
 export const LAG_MS = 3 * 3_600_000;
 
+/**
+ * The reply scan (lib/gmail/replyScan.ts) is the safety net behind the inbox sync. A mailbox whose scan has not finished for this long
+ * is "behind" even while the inbox sync is fine: new replies still arrive through the sync, but a reply it misses would stay missing.
+ * (2026-12-21: the scan had been stuck since 5-15 Dec on 23 mailboxes and nothing said so, because only "neither reader" counted.)
+ */
+export const SCAN_BEHIND_MS = 12 * 3_600_000;
+
 export interface ReplySyncHealth {
   /** Connected mailboxes in the admin's scope. */
   mailboxes: number;
   lagging: { email: string; minutes: number | null }[];
   unreadable: { email: string; status: string }[];
+  /** Connected, but the reply scan has not finished for over SCAN_BEHIND_MS (never, for a mailbox older than that). */
+  scanBehind: { email: string; minutes: number | null }[];
 }
 
 /** Which mailboxes an admin is answerable for: Super Admin the whole company, Admin their organisation unit. */
@@ -35,10 +44,19 @@ export function laggingMailboxes(rows: { emailAddress: string; lastSyncAt: Date 
     .sort((a, b) => (b.minutes ?? Infinity) - (a.minutes ?? Infinity));
 }
 
+/** Pure part: connected mailboxes whose reply scan has not finished lately, longest-behind first. */
+export function scanBehindMailboxes(rows: { emailAddress: string; replyScanAt: Date | null; createdAt?: Date }[], now: number, behindMs = SCAN_BEHIND_MS): ReplySyncHealth['scanBehind'] {
+  return rows
+    // A mailbox connected a moment ago has not had its first scan yet.
+    .filter((r) => (r.replyScanAt ? now - r.replyScanAt.getTime() > behindMs : !r.createdAt || now - r.createdAt.getTime() > behindMs))
+    .map((r) => ({ email: r.emailAddress, minutes: r.replyScanAt ? Math.round((now - r.replyScanAt.getTime()) / 60_000) : null }))
+    .sort((a, b) => (b.minutes ?? Infinity) - (a.minutes ?? Infinity));
+}
+
 export async function replySyncHealth(scope: Prisma.EmailProviderAccountWhereInput, now = Date.now()): Promise<ReplySyncHealth> {
   const connected = await prisma.emailProviderAccount.findMany({
     where: { AND: [scope, { status: 'CONNECTED', refreshTokenEnc: { not: null } }] },
-    select: { emailAddress: true, lastSyncAt: true, replyScanAt: true },
+    select: { emailAddress: true, lastSyncAt: true, replyScanAt: true, createdAt: true },
   });
   const others = await prisma.emailProviderAccount.findMany({
     where: { AND: [scope, { OR: [{ status: { not: 'CONNECTED' } }, { refreshTokenEnc: null }] }] },
@@ -53,5 +71,5 @@ export async function replySyncHealth(scope: Prisma.EmailProviderAccountWhereInp
     for (const j of jobs) if (j.emailProviderAccountId) usedIds.add(j.emailProviderAccountId);
     unreadable = others.filter((o) => usedIds.has(o.id)).map((o) => ({ email: o.emailAddress, status: o.status }));
   }
-  return { mailboxes: connected.length, lagging: laggingMailboxes(connected, now), unreadable };
+  return { mailboxes: connected.length, lagging: laggingMailboxes(connected, now), unreadable, scanBehind: scanBehindMailboxes(connected, now) };
 }

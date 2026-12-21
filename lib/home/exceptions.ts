@@ -31,6 +31,7 @@ export type ExceptionId =
   | 'approvals-pending'
   | 'approvals-unsent'
   | 'mailbox-unread'
+  | 'replies-may-be-missing'
   | 'mailbox-broken'
   | 'mailbox-bouncing'
   | 'reputation-block'
@@ -232,6 +233,26 @@ export async function mailboxExceptions(scope: HomeScope, now: Date): Promise<Ho
     }),
   );
   if (u) out.push({ ...u, severity: unread.some((l) => l.minutes === null || l.minutes >= 72 * 60) ? 'critical' : 'warning' });
+  // The safety-net scan is behind although the normal sync is fine (not already listed above as unread by both).
+  const listed = new Set(unread.map((l) => l.email));
+  const behind = (health.scanBehind ?? []).filter((l) => !listed.has(l.email) && (l.minutes === null || l.minutes >= unreadMin));
+  const s = build(
+    {
+      id: 'replies-may-be-missing',
+      severity: 'warning',
+      title: 'Replies may be missing',
+      summary: 'The second check that catches replies the normal sync missed has not finished for these mailboxes. New replies mostly still arrive; one the normal sync missed stays missing until this catches up.',
+      href: '/deliverability-health#mailboxes',
+      hrefLabel: 'Open mailbox health',
+      rule: `A connected mailbox whose reply check has not finished for over ${RULES.mailboxUnreadHours} hours.`,
+      channels: 'any',
+    },
+    behind.map((l) => {
+      const hours = l.minutes === null ? null : Math.round((l.minutes / 60) * 10) / 10;
+      return { label: l.email, detail: hours === null ? 'reply check never finished' : `reply check last finished ${ageText(hours)} ago`, ageHours: hours, href: '/deliverability-health#mailboxes' };
+    }),
+  );
+  if (s) out.push({ ...s, severity: behind.some((l) => l.minutes === null || l.minutes >= 72 * 60) ? 'critical' : 'warning' });
   const b = build(
     {
       id: 'mailbox-broken',
