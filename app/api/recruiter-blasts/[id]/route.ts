@@ -5,7 +5,7 @@ import { withErrorHandling } from '@/lib/api/respond';
 import { audit } from '@/lib/audit/log';
 import { loadBlast, requireBlastAdmin, sendableMailboxes, requireBlastReader } from '@/lib/recruiterSend/access';
 import { orgOfSend, resolveSendOrg, sendableOrgs } from '@/lib/orgs/units';
-import { buildBody, MAX_GROUP_SIZE, MIN_GAP, previewHtml, type BlastMode } from '@/lib/recruiterSend/core';
+import { buildBody, clampGap, MAX_GROUP_SIZE, previewHtml, type BlastMode } from '@/lib/recruiterSend/core';
 import { personalisedPreview } from '@/lib/recruiterSend/plan';
 import { followUpSubject } from '@/lib/recruiterSend/followUp';
 import { sanitizeEmailHtml } from '@/lib/templates/sanitize';
@@ -127,7 +127,10 @@ const patchSchema = z.object({
   accountIds: z.array(z.string()).max(50).optional(),
   attachmentDocumentIds: z.array(z.string()).max(5).optional(),
   groupSize: z.number().int().min(1).max(MAX_GROUP_SIZE).optional(),
-  gapSeconds: z.number().int().min(3).max(3600).optional(),
+  // Not rejected below the minimum: a copy or follow-up of a send whose pause was set lower by hand
+  // sends that number on every save, and "Validation failed" lost the whole edit. It is raised to the
+  // mode's minimum below (clampGap) instead.
+  gapSeconds: z.number().int().min(0).max(3600).optional(),
   /** Repeat guard: skip recruiters emailed in the last N days (0 = off). */
   repeatWindowDays: z.number().int().min(0).max(90).optional(),
   /** Most recruiters per mailbox for this send ({ accountId: number }); 0 / missing = no extra limit. */
@@ -172,7 +175,7 @@ export const PATCH = withErrorHandling(async (req, { params }: { params: { id: s
     const parent = await prisma.recruiterBlast.findUnique({ where: { id: blast.parentBlastId }, select: { subject: true } });
     if (parent) lockedSubject = followUpSubject(parent.subject);
   }
-  const gapSeconds = body.gapSeconds !== undefined || body.mode ? Math.max(MIN_GAP[mode], body.gapSeconds ?? blast.gapSeconds) : undefined;
+  const gapSeconds = body.gapSeconds !== undefined || body.mode ? clampGap(mode, body.gapSeconds ?? blast.gapSeconds) : undefined;
 
   const next = { body: body.body ?? blast.body, format: body.format ?? blast.format, includeSignature: body.includeSignature ?? blast.includeSignature };
   let video = readVideo(blast.video);

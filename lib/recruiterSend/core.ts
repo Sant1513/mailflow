@@ -21,6 +21,12 @@ export type BlastMode = (typeof MODES)[number];
 /** Pause between messages, seconds: BCC groups default to a minute, individual copies to 3 s. */
 export const DEFAULT_GAP: Record<BlastMode, number> = { BCC: 60, INDIVIDUAL: 3 };
 export const MIN_GAP: Record<BlastMode, number> = { BCC: 30, INDIVIDUAL: 3 };
+/**
+ * A pause the product allows: raised to the mode's minimum. A copy or a follow-up starts from
+ * the send it was made from, and that send's pause may have been set lower by hand (2026-12-21:
+ * 1 s on the send of 17 Dec), which the editor would then send back on every save.
+ */
+export const clampGap = (mode: BlastMode, gapSeconds: number): number => Math.max(MIN_GAP[mode], Math.round(gapSeconds) || 0);
 
 export interface Recipient {
   email: string;

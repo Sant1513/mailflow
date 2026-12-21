@@ -5,6 +5,7 @@ import { withErrorHandling } from '@/lib/api/respond';
 import { audit } from '@/lib/audit/log';
 import { allowedMailboxIds, loadBlast, requireBlastAdmin, requireBlastReader } from '@/lib/recruiterSend/access';
 import { orgOfSend } from '@/lib/orgs/units';
+import { clampGap, type BlastMode } from '@/lib/recruiterSend/core';
 import { blastsOpenTotals } from '@/lib/recruiterSend/openStats';
 import { recruiterRepliedWhere } from '@/lib/metrics/recruiter';
 import { applyAudience, FOLLOW_UP_SEGMENTS, followUpSubject, LEGACY_AUDIENCES, NOT_REPLIED_SEGMENTS, parseSegments } from '@/lib/recruiterSend/followUp';
@@ -124,7 +125,7 @@ export const POST = withErrorHandling(async (req) => {
       accountLimits: Object.fromEntries(Object.entries(limits).filter(([id]) => accountIds.includes(id))),
       groupSize: parent.groupSize,
       sendOrder: parent.sendOrder,
-      gapSeconds: parent.gapSeconds,
+      gapSeconds: clampGap(parent.mode as BlastMode, parent.gapSeconds),
       parentBlastId: parent.id,
       rootBlastId: rootId,
       round: parent.round + 1,

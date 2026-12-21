@@ -5,6 +5,7 @@ import { withErrorHandling } from '@/lib/api/respond';
 import { audit } from '@/lib/audit/log';
 import { loadBlast, requireBlastAdmin, sendableMailboxes } from '@/lib/recruiterSend/access';
 import { orgOfSend, resolveSendOrg } from '@/lib/orgs/units';
+import { clampGap, type BlastMode } from '@/lib/recruiterSend/core';
 
 /** Copy a recruiter send into a new draft: same recruiters, email, mailboxes and settings. */
 export const dynamic = 'force-dynamic';
@@ -47,7 +48,7 @@ export const POST = withErrorHandling(async (_req, { params }: { params: { id: s
       attachmentDocumentIds: source.attachmentDocumentIds,
       groupSize: source.groupSize,
       sendOrder: source.sendOrder,
-      gapSeconds: source.gapSeconds,
+      gapSeconds: clampGap(source.mode as BlastMode, source.gapSeconds),
       copiedFromId: source.id,
     },
   });
