@@ -1,0 +1,7 @@
+Template,Name,Phone,Company,Role,Location,Date,Time,Link
+Opt in,Asha Verma,9000000001,Acme Labs,INSTRUCTIONAL_ASSOCIATE,Bengaluru,,,https://example.com/confirm/101
+Opt in,Rohan Iyer,+91 90000-00002,Globex,Associate,"Pune, Mumbai",,,https://example.com/confirm/102
+Prep Call,Meera Nair,9000000003,Acme Labs,,,21-12-2026,6:45 PM - 7:30 PM,https://example.com/zoom/201
+Prep Call,Kabir Singh,09000000004,Initech,,,21-12-2026,6:45 PM - 7:30 PM,https://example.com/zoom/201
+Interview scheduled,Isha Patel,+971501234567,Globex,,,22-12-2026,11:00 AM - 11:45 AM,
+Interview scheduled,Dev Malhotra,9000000006,Initech,,,22-12-2026,3:00 PM - 3:45 PM,

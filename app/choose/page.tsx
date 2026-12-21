@@ -3,7 +3,8 @@ import { cookies } from 'next/headers';
 import { MasaiLogo } from '@/components/brand/MasaiLogo';
 import { getOptionalSession } from '@/lib/auth/session';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
-import { DEFAULT_PRODUCT_COOKIE, isProduct } from '@/lib/products';
+import { DEFAULT_PRODUCT_COOKIE, isProduct, productsFor } from '@/lib/products';
+import { hasWhatsAppAccess } from '@/lib/whatsapp/access';
 import { ProductChooser } from './ProductChooser';
 import { SeasonShell } from '@/components/season/SeasonShell'; // season
 
@@ -14,6 +15,7 @@ export default async function ChooseProductPage() {
   if (!session) redirect('/login');
   if (session.status === 'PENDING') redirect('/pending');
 
+  const products = productsFor(await hasWhatsAppAccess(session));
   const saved = cookies().get(DEFAULT_PRODUCT_COOKIE)?.value;
   const firstName = (session.name ?? session.email).split(/[\s@]/)[0];
 
@@ -36,7 +38,7 @@ export default async function ChooseProductPage() {
           <p className="mt-3 text-sm text-muted-foreground sm:text-base">
             Pick a product. You can switch between them any time from the top of the sidebar.
           </p>
-          <ProductChooser savedDefault={isProduct(saved) ? saved : null} />
+          <ProductChooser products={products} savedDefault={isProduct(saved) && products.includes(saved) ? saved : null} />
         </div>
       </main>
     </div>

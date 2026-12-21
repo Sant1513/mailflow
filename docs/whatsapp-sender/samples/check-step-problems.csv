@@ -1,0 +1,12 @@
+Template,Name,Phone,Company,Role,Location,Date,Time,Link
+Prep Call,Ok Person,9000000001,Acme Labs,,,21-12-2026,6:45 PM - 7:30 PM,https://example.com/zoom/301
+Prep Call,Phone With Spaces,+91 90000-00002,Acme Labs,,,21-12-2026,6:45 PM - 7:30 PM,https://example.com/zoom/301
+Prep Call,Sheets Float,9000000003.0,Acme Labs,,,21-12-2026,6:45 PM - 7:30 PM,https://example.com/zoom/301
+Prep Call,Too Short,900000004,Acme Labs,,,21-12-2026,6:45 PM - 7:30 PM,https://example.com/zoom/301
+Prep Call,Duplicate Of Row 1,90000 00001,Acme Labs,,,21-12-2026,6:45 PM - 7:30 PM,https://example.com/zoom/301
+Prep Call,Missing Time,9000000006,Acme Labs,,,21-12-2026,,https://example.com/zoom/301
+Opt in,Missing Location,9000000009,Globex,Associate,,,,https://example.com/confirm/309
+Opt in,New Line In Location,9000000010,Globex,Associate,"Dubai
+   (remote)",,,https://example.com/confirm/310
+Interview scheduled,Bad First Digit,5000000011,Initech,,,22-12-2026,11:00 AM - 11:45 AM,
+Hello Template,Unknown Template,9000000012,Initech,,,22-12-2026,11:00 AM - 11:45 AM,

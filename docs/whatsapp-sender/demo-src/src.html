@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MailFlow WhatsApp sender: final-version mock-up (invented data, nothing is sent)</title>
+<!-- The look is MailFlow's own: the compiled stylesheet of the live app is embedded below (same tokens, same classes), plus the Outfit font and the Masai logo. -->
+<style>
+@font-face{font-family:'Outfit';font-style:normal;font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,__FONT__) format('woff2')}
+:root{--font-outfit:'Outfit',ui-sans-serif,system-ui,sans-serif;--font-poppins:ui-sans-serif,system-ui,sans-serif}
+</style>
+<style>/*__CSS__*/</style>
+<style>
+/* Only what the app's own stylesheet does not already have: the demo shell and the WhatsApp bubble. */
+html,body{height:100%}
+.demo-shell{display:flex;height:100dvh;overflow:hidden}
+.demo-aside{position:sticky;top:.75rem;margin:.75rem 0 .75rem .75rem;height:calc(100dvh - 1.5rem);width:248px;flex-shrink:0;display:flex;flex-direction:column;overflow:hidden;border-radius:1.5rem}
+.demo-main{flex:1;min-width:0;height:100dvh;overflow-y:auto}
+@media (max-width:860px){
+  .demo-aside{width:76px}
+  .demo-aside .lbl,.demo-aside .grp-label,.demo-aside .psw,.demo-aside .coll{display:none}
+  .demo-aside .nav-link{justify-content:center;padding-left:0;padding-right:0}
+  .demo-aside .logo-wide{display:none}
+  .topbar-search-text,.topbar-kbd{display:none}
+}
+.split{display:grid;gap:1.5rem;grid-template-columns:minmax(0,1fr) 400px;align-items:start}
+@media (max-width:1180px){.split{grid-template-columns:minmax(0,1fr)}}
+.sticky-col{position:sticky;top:5.25rem}
+.grid2{display:grid;gap:1rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+.gridw{display:grid;gap:1rem;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
+@media (max-width:900px){.gridw{grid-template-columns:minmax(0,1fr)}}
+.n-info{border-color:hsl(var(--info)/.35);background:hsl(var(--info)/.1)}.n-warn{border-color:hsl(var(--warning)/.4);background:hsl(var(--warning)/.12)}.n-ok{border-color:hsl(var(--success)/.35);background:hsl(var(--success)/.1)}
+.bd-warn{border-color:hsl(var(--warning)/.5)}.bd-ok{border-color:hsl(var(--success)/.5)}
+.w72{max-width:18rem}.w52{max-width:13rem}
+.btn-sm{padding:.3rem .75rem!important;font-size:.75rem!important}
+.grid3{display:grid;gap:1rem;grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:760px){.grid2,.grid3{grid-template-columns:minmax(0,1fr)}}
+.cards{display:grid;gap:.75rem;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.fld{width:100%;border:1px solid hsl(var(--border));border-radius:.25rem;background:hsl(var(--background));padding:.375rem .5rem;font-size:.875rem;color:hsl(var(--foreground))}
+.fld.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8125rem}
+textarea.fld{min-height:7rem;resize:vertical}
+.lab{display:block;margin-bottom:.25rem;font-size:.75rem;font-weight:500;color:hsl(var(--muted-foreground))}
+.hint{margin-top:.25rem;font-size:.75rem;color:hsl(var(--faint))}
+.chip{display:inline-flex;align-items:center;gap:.25rem;border:1px solid hsl(var(--border));border-radius:999px;padding:.125rem .625rem;font-size:.75rem;color:hsl(var(--muted-foreground));background:hsl(var(--card));cursor:pointer}
+.chip:hover{background:hsl(var(--elevated));color:hsl(var(--foreground))}
+.chip.on{background:hsl(var(--ink));color:hsl(var(--ink-foreground));border-color:transparent}
+.chip.static{cursor:default}.chip.static:hover{background:hsl(var(--card));color:hsl(var(--muted-foreground))}
+.pick{display:block;text-align:left;border:1px solid hsl(var(--border));border-radius:.75rem;background:hsl(var(--card));padding:.75rem;cursor:pointer}
+.pick:hover{border-color:hsl(var(--faint))}
+.pick.on{border-color:hsl(var(--primary));box-shadow:0 0 0 1px hsl(var(--primary))}
+.code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.75rem;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.bar-track{height:8px;border-radius:999px;background:hsl(var(--muted));overflow:hidden}
+.bar-fill{height:100%;border-radius:999px}
+.t-ok{color:hsl(var(--success-text))}.t-warn{color:hsl(var(--warning-text))}.t-bad{color:hsl(var(--primary))}
+tr.row{cursor:pointer}tr.row:hover{background:hsl(var(--elevated)/.6)}tr.row.sel{background:hsl(var(--muted))}
+.sum{display:flex;justify-content:space-between;gap:1rem;padding:.2rem 0;font-size:.875rem}
+.sum b{font-variant-numeric:tabular-nums}
+.kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:.375rem .75rem;font-size:.875rem}
+.kv>div:nth-child(odd){color:hsl(var(--faint))}
+.scrollbox{max-height:430px;overflow:auto}
+.modal-back{position:fixed;inset:0;background:rgb(0 0 0/.5);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;z-index:80;padding:1rem}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:hsl(var(--ink));color:hsl(var(--ink-foreground));padding:.55rem 1rem;border-radius:999px;font-size:.875rem;z-index:90;box-shadow:var(--shadow-lift)}
+.demo-pill{display:inline-flex;align-items:center;gap:.375rem;border-radius:999px;background:hsl(var(--warning)/.15);color:hsl(var(--warning-text));padding:.2rem .65rem;font-size:.75rem;font-weight:500;white-space:nowrap}
+/* WhatsApp bubble */
+.wa{background:#efeae2;border-radius:14px;padding:14px}
+.dark .wa{background:#0b141a}
+.bubble{position:relative;background:#d9fdd3;color:#111b21;border-radius:10px 10px 10px 2px;padding:8px 10px 6px;max-width:340px;box-shadow:0 1px 1px rgba(0,0,0,.13);white-space:pre-wrap;word-wrap:break-word;font-size:14px;line-height:1.4}
+.dark .bubble{background:#005c4b;color:#e9edef}
+.bubble .hd{font-weight:700;display:block;margin-bottom:4px}
+.bubble .ft{display:block;margin-top:6px;font-size:12.5px;color:#667781}
+.bubble .tm{display:block;text-align:right;font-size:11px;color:#667781;margin-top:2px}
+.dark .bubble .ft,.dark .bubble .tm{color:#8696a0}
+.bubble mark{background:#fff3a8;color:inherit;border-radius:3px;padding:0 2px}
+.dark .bubble mark{background:rgba(255,226,102,.28);color:#fff}
+.bubble mark.miss{background:#ffc9c9;color:#8a1c1c;font-style:italic}
+.bubble .lnk{color:#027eb5;text-decoration:underline}
+.dark .bubble .lnk{color:#53bdeb}
+.qr{max-width:340px;background:#fff;color:#027eb5;border-radius:8px;margin-top:3px;text-align:center;font-weight:600;padding:8px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.13)}
+.dark .qr{background:#202c33;color:#53bdeb}
+</style>
+</head>
+<body>
+<div class="demo-shell" id="shell">
+  <aside class="glass-nav demo-aside" id="aside"></aside>
+  <div class="demo-main" id="app-scroll">
+    <div class="sticky top-0 z-20 px-3 pt-3">
+      <div class="glass-nav flex h-14 items-center gap-3 rounded-2xl px-3">
+        <button type="button" class="flex h-9 min-w-0 max-w-md flex-1 items-center gap-2 rounded-full border border-border-subtle bg-muted px-3 text-left text-sm text-faint hover:border-border hover:text-muted-foreground" id="searchBtn">
+          <span data-ic="search" data-s="15"></span>
+          <span class="topbar-search-text min-w-0 flex-1 truncate">Go to a page…</span>
+          <kbd class="topbar-kbd shrink-0 rounded-md border border-border bg-card px-1.5 py-0.5 font-sans text-[10px] text-faint">Ctrl K</kbd>
+        </button>
+        <div class="ml-auto flex shrink-0 items-center gap-2">
+          <span class="demo-pill">Demo · invented data · nothing is sent</span>
+          <button type="button" id="themeBtn" class="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card text-foreground" aria-label="Light or dark"><span data-ic="moon" data-s="16" id="themeIc"></span></button>
+          <button type="button" class="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card text-foreground" aria-label="Notifications"><span data-ic="bell" data-s="16"></span></button>
+          <div class="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-accent-from to-accent-to text-xs font-bold text-white">OW</div>
+        </div>
+      </div>
+    </div>
+    <main id="main-content" class="relative min-h-0 flex-1"><div id="view" class="space-y-6 p-4 sm:p-6"></div></main>
+  </div>
+</div>
+<div class="toast" id="toast" style="display:none"></div>
+<div id="modal"></div>
+
+<script>
+const LOGO_LIGHT = 'data:image/png;base64,__LOGO_LIGHT__';
+const LOGO_DARK = 'data:image/png;base64,__LOGO_DARK__';
+const ICON = __ICONS__;
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const clean = v => String(v ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {4,}/g, ' ').trim();
+const rs = x => 'Rs ' + x.toFixed(2);
+const rate = x => 'Rs ' + String(+x.toFixed(3));
+const ic = (n, s = 16, cls = '') => `<svg class="${cls}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n] || ''}</svg>`;
+const toast = m => { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 2800); };
+const badge = (k, t) => `<span class="badge badge-${k}">${esc(t)}</span>`;
+const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/* ------------------------------------------------------------------ data (all invented) */
+const SETTINGS = { last4: 'x7q2', endpoint: 'backend.api-wa.co/campaign/serri-india/api/v2', userName: 'Hire From Us', rates: { MARKETING: 1.09, UTILITY: 0.145, AUTHENTICATION: 0.145 }, gst: 18 };
+const CAT = { MARKETING: 'Marketing', UTILITY: 'Utility', AUTHENTICATION: 'Authentication' };
+
+// The saved WhatsApp campaigns. The first three are the approved texts from the owner's AiSensy screens; 4 and 5 are examples of adding your own.
+const P = (n, col, label, example, o = {}) => ({ n, col, label, example, alias: '', fmt: 'asTyped', prefix: '', onEmpty: 'block', fallback: '', ...o });
+const CAMPAIGNS = [
+  { id: 'prep', name: 'Prep call', sheetName: 'Prep Call', awc: 'prepcall_1', tpl: 'prepcall_1', category: 'UTILITY', status: 'ready', keyMode: 'default', userName: '', source: 'new-landing-page form', tagSend: false, repeatDays: 0,
+    header: 'Mandatory Prep call', footer: 'Masai Placements', button: 'Okay! i will Join on Time', uses: 14, last: '21 Dec', tested: '21 Dec 6:00 PM',
+    body: 'Hi {{1}},\nWe have scheduled a mandatory preparation call.\n\nCompany: {{2}}\nDate: {{3}}\nTime: {{4}}\nZoom Link: {{5}}\n\nYour participation is important. Please join on time.',
+    params: [P(1, 'Name', 'Name', 'Asha Verma', { alias: 'Full name, Student' }), P(2, 'Company', 'Company', 'Acme Labs'), P(3, 'Date', 'Date', '21-12-2026'), P(4, 'Time', 'Time', '6:45 PM - 7:30 PM'), P(5, 'Link', 'Zoom link', 'https://example.com/zoom/001', { fmt: 'url', alias: 'Zoom Link' })] },
+  { id: 'interview', name: 'Interview scheduled', sheetName: 'Interview scheduled', awc: 'interviewschedueled_2', tpl: 'interviewscheduled_2', category: 'UTILITY', status: 'ready', keyMode: 'default', userName: '', source: 'new-landing-page form', tagSend: false, repeatDays: 0,
+    header: '', footer: 'Masai Placements', button: 'Okay! i will Join on Time', uses: 9, last: '19 Dec', tested: '19 Dec 4:10 PM',
+    body: 'Hi {{1}},\nYour interview with {{2}} has been scheduled.\n\nDate: {{3}}\nTime: {{4}}\n\nPlease check your calendar or email for the official invitation.\n\nYour presence is important to complete the interview process. Kindly be on time.',
+    params: [P(1, 'Name', 'Name', 'Isha Patel'), P(2, 'Company', 'Company', 'Globex'), P(3, 'Date', 'Date', '22-12-2026'), P(4, 'Time', 'Time', '11:00 AM - 11:45 AM')] },
+  { id: 'optin', name: 'Opt in', sheetName: 'Opt in', awc: 'Opt in', tpl: 'optin_8', category: 'MARKETING', status: 'ready', keyMode: 'default', userName: '', source: 'new-landing-page form', tagSend: false, repeatDays: 7,
+    header: '', footer: '', button: 'Sure ! will Check', uses: 6, last: '18 Dec', tested: '12 Dec 11:20 AM',
+    body: 'Hello {{1}},\n\nThere\u2019s a notification regarding {{2}}.\n\nRole: {{3}}\nLocation(s): {{4}}\n\nReview your email for details.\n\nTo proceed, confirm here: {{5}}\n\n\u2013 Masai Placements',
+    params: [P(1, 'Name', 'Name', 'Asha Verma'), P(2, 'Company', 'Company line', 'Acme Labs', { prefix: 'New Opportunity from - ' }), P(3, 'Role', 'Role', 'INSTRUCTIONAL_ASSOCIATE'), P(4, 'Location', 'Location', 'Bengaluru'), P(5, 'Link', 'Confirm link', 'https://example.com/confirm/101', { fmt: 'url' })] },
+  { id: 'docs', name: 'Document reminder', sheetName: 'Document reminder', awc: 'docreminder_1', tpl: 'docreminder_1', category: 'UTILITY', status: 'draft', keyMode: 'default', userName: '', source: '', tagSend: false, repeatDays: 3, example: true,
+    header: '', footer: 'Masai Placements', button: '', uses: 0, last: '', tested: '',
+    body: 'Hi {{1}},\nPlease upload your {{2}} by {{3}}.\n\nUpload here: {{4}}',
+    params: [P(1, 'Name', 'Name', 'Rohan Iyer'), P(2, 'Document', 'Document', 'offer letter'), P(3, 'Deadline', 'Deadline', '24-12-2026'), P(4, 'Link', 'Upload link', 'https://example.com/upload/55', { fmt: 'url' })] },
+  { id: 'drive', name: 'Placement drive invite', sheetName: 'Drive invite', awc: 'drive_invite_1', tpl: 'drive_invite_1', category: 'MARKETING', status: 'ready', keyMode: 'default', userName: '', source: 'drive-list', tagSend: true, repeatDays: 14, example: true,
+    header: '', footer: 'Masai Placements', button: 'Register now', uses: 3, last: '4 Dec', tested: '2 Dec 5:30 PM',
+    body: 'Hi {{1}}, {{2}} is visiting us on {{3}} for {{4}} roles.\n\nRegister here: {{5}}',
+    params: [P(1, 'Name', 'Name', 'Meera Nair'), P(2, 'Company', 'Company', 'Initech'), P(3, 'Date', 'Drive date', '28-12-2026'), P(4, 'Role', 'Role', 'support', { onEmpty: 'text', fallback: 'open' }), P(5, 'Link', 'Register link', 'https://example.com/drive/9', { fmt: 'url' })] },
+];
+const camp = id => CAMPAIGNS.find(c => c.id === id);
+const VERSIONS = { prep: [['v3', '21 Dec 6:00 PM', 'Asha (demo)', 'Time now sent exactly as typed, "6:45 PM - 7:30 PM"'], ['v2', '3 Dec 10:12 AM', 'Owner (demo)', 'Added the Zoom link as {{5}}'], ['v1', '2 Dec 9:40 AM', 'Owner (demo)', 'Created from the approved AiSensy text']] };
+
+const SENDS = [
+  { id: 'prep-21-dec-a', name: 'Prep call 21 Dec, batch A', camp: 'prep', status: 'PAUSED', people: 120, waiting: 6, handed: 114, delivered: 109, read: 94, tapped: 73, failed: 5, skipped: 3, uncertain: 1, replied: 4, cost: 17.11, by: 'Asha (demo)', when: '21 Dec 6:02 PM', note: 'Zoom of 21 Dec, shortlist of 120', file: 'prep-call-21dec.csv' },
+  { id: 'interview-19-dec-globex', name: 'Interview scheduled 19 Dec, Globex', camp: 'interview', status: 'COMPLETED', people: 38, waiting: 0, handed: 38, delivered: 37, read: 31, tapped: 22, failed: 1, skipped: 0, uncertain: 0, replied: 2, cost: 5.1, by: 'Owner (demo)', when: '19 Dec 4:12 PM', note: '', file: 'globex-interviews.csv' },
+  { id: 'prep-18-dec-b', name: 'Prep call 18 Dec, batch B', camp: 'prep', status: 'COMPLETED', people: 90, waiting: 0, handed: 90, delivered: 87, read: 80, tapped: 61, failed: 3, skipped: 2, uncertain: 0, replied: 3, cost: 13.3, by: 'Asha (demo)', when: '18 Dec 6:31 PM', note: 'Second batch', file: 'prep-18dec-b.csv' },
+  { id: 'prep-18-dec-a', name: 'Prep call 18 Dec, batch A', camp: 'prep', status: 'COMPLETED', people: 110, waiting: 0, handed: 110, delivered: 106, read: 97, tapped: 74, failed: 4, skipped: 0, uncertain: 0, replied: 5, cost: 16.2, by: 'Asha (demo)', when: '18 Dec 5:58 PM', note: '', file: 'prep-18dec-a.csv' },
+  { id: 'optin-dec-wave-2', name: 'Opt in - December shortlist, wave 2', camp: 'optin', status: 'COMPLETED', people: 410, waiting: 0, handed: 408, delivered: 301, read: 220, tapped: 140, failed: 107, skipped: 2, uncertain: 0, replied: 12, cost: 387.3, by: 'Owner (demo)', when: '14 Dec 11:05 AM', note: 'Only people who had not confirmed in wave 1', file: 'optin-wave2.csv' },
+  { id: 'test-prep-call', name: 'Test: Prep call', camp: 'prep', test: true, status: 'COMPLETED', people: 1, waiting: 0, handed: 1, delivered: 1, read: 1, tapped: 1, failed: 0, skipped: 0, uncertain: 0, replied: 0, cost: 0.17, by: 'Owner (demo)', when: '21 Dec 6:00 PM', note: 'First test after setting up the campaign', file: 'typed number' },
+  { id: 'optin-dec-wave-1', name: 'Opt in - December shortlist, wave 1', camp: 'optin', status: 'COMPLETED', people: 1500, waiting: 0, handed: 1490, delivered: 1100, read: 780, tapped: 520, failed: 390, skipped: 10, uncertain: 0, replied: 41, cost: 1413.2, by: 'Owner (demo)', when: '12 Dec 11:30 AM', note: '', file: 'optin-wave1.csv' },
+  { id: 'drive-invite-4-dec', name: 'Placement drive invite 4 Dec', camp: 'drive', status: 'COMPLETED', people: 220, waiting: 0, handed: 219, delivered: 198, read: 151, tapped: 96, failed: 21, skipped: 1, uncertain: 0, replied: 9, cost: 254.7, by: 'Asha (demo)', when: '4 Dec 10:00 AM', note: '25th drive', file: 'drive-25.csv' },
+];
+const OPTOUT = [['+91 90000 00008', 'replied STOP', '12 Dec'], ['+91 90000 00020', 'AiSensy said opted out', '14 Dec'], ['+91 90000 00021', 'added by hand', '15 Dec']];
+const LOOKUP = { '+919000000001': [['Prep call 21 Dec, batch A', 'Prep call', 'Read', 'badge-success', '21 Dec 6:03 PM'], ['Prep call 18 Dec, batch A', 'Prep call', 'Delivered', 'badge-success', '18 Dec 5:58 PM'], ['Opt in - December shortlist, wave 1', 'Opt in', 'Read', 'badge-success', '12 Dec 11:31 AM']], '+919000000003': [['Prep call 21 Dec, batch A', 'Prep call', 'Failed: not on WhatsApp', 'badge-danger', '21 Dec 6:03 PM']] };
+
+// The sheet that is pasted in the New send screen (12 invented rows, same as docs/whatsapp-sender/samples/check-step-problems.csv in spirit).
+const ROWS = [
+  { Template: 'Prep Call', Name: 'Asha Verma', Phone: '9000000001', Company: 'Acme Labs', Role: 'INSTRUCTIONAL_ASSOCIATE', Location: '', Date: '21-12-2026', Time: '6:45 PM - 7:30 PM', Link: 'https://example.com/zoom/001' },
+  { Template: 'Prep Call', Name: 'Rohan Iyer', Phone: '+91 90000-00002', Company: 'Acme Labs', Role: '', Location: '', Date: '21-12-2026', Time: '6:45 PM - 7:30 PM', Link: 'https://example.com/zoom/001' },
+  { Template: 'Prep Call', Name: 'Meera Nair', Phone: '9000000003.0', Company: 'Acme Labs', Role: '', Location: '', Date: '21-12-2026', Time: '6:45 PM - 7:30 PM', Link: 'https://example.com/zoom/001' },
+  { Template: 'Prep Call', Name: 'Kabir Singh', Phone: '900000004', Company: 'Acme Labs', Role: '', Location: '', Date: '21-12-2026', Time: '6:45 PM - 7:30 PM', Link: 'https://example.com/zoom/001' },
+  { Template: 'Prep Call', Name: 'Isha Patel', Phone: '90000 00001', Company: 'Acme Labs', Role: '', Location: '', Date: '21-12-2026', Time: '6:45 PM - 7:30 PM', Link: 'https://example.com/zoom/001' },
+  { Template: 'Prep Call', Name: 'Dev Malhotra', Phone: '9000000006', Company: 'Acme Labs', Role: '', Location: '', Date: '21-12-2026', Time: '', Link: 'https://example.com/zoom/001' },
+  { Template: 'Prep Call', Name: 'Sana Khan', Phone: '9000000007', Company: 'Acme Labs', Role: '', Location: '', Date: '21-12-2026', Time: '6:45 PM - 7:30 PM', Link: 'https://example.com/zoom/001' },
+  { Template: 'Prep Call', Name: 'Vikram Rao', Phone: '9000000008', Company: 'Acme Labs', Role: '', Location: '', Date: '21-12-2026', Time: '6:45 PM - 7:30 PM', Link: 'https://example.com/zoom/001' },
+  { Template: 'Opt in', Name: 'Tara Das', Phone: '9000000009', Company: 'Globex', Role: 'Associate', Location: '', Date: '', Time: '', Link: 'https://example.com/confirm/009' },
+  { Template: 'Opt in', Name: 'Neel Joshi', Phone: '+971 50 123 4567', Company: 'Globex', Role: 'Associate', Location: 'Dubai\n   (remote)', Date: '', Time: '', Link: 'https://example.com/confirm/010' },
+  { Template: 'Interview scheduled', Name: 'Zoya Ali', Phone: '09000000011', Company: 'Initech', Role: '', Location: '', Date: '22-12-2026', Time: '11:00 AM - 11:45 AM', Link: '' },
+  { Template: 'Hello Template', Name: 'Ravi Menon', Phone: '9000000012', Company: 'Initech', Role: '', Location: '', Date: '22-12-2026', Time: '11:00 AM - 11:45 AM', Link: '' },
+];
+// What MailFlow already knows about these numbers (earlier sends / opt-outs).
+const RECENT = {
+  '+919000000007:prep': { send: 'Prep call 21 Dec, batch A (first try)', when: '21 Dec 5:41 PM', same: true },
+  '+971501234567:optin': { send: 'Opt in - December shortlist, wave 1', when: '12 Dec', same: false },
+};
+const OPTED = new Set(['+919000000008']);
+
+/* ------------------------------------------------------------------ engine (the same rules the real code will use) */
+function cleanPhone(raw) {
+  let s = String(raw || '').trim(); const notes = [];
+  if (!s) return { err: 'Phone is empty' };
+  s = s.replace(/^p:/i, '');
+  if (/^\d+(\.\d+)?e\+?\d+$/i.test(s)) { s = String(Math.round(Number(s))); notes.push('number format fixed'); }
+  if (/\.0+$/.test(s)) { s = s.replace(/\.0+$/, ''); notes.push('".0" removed'); }
+  const plus = s.startsWith('+'); let d = s.replace(/\D/g, '');
+  if (plus) { if (d.length < 8 || d.length > 15) return { err: 'Phone with country code is not a valid length' }; return { e164: '+' + d, notes: /[\s-]/.test(s) ? notes.concat(['spaces removed']) : notes }; }
+  if (/[\s\-()]/.test(s)) notes.push('spaces or dashes removed');
+  if (d.startsWith('00')) { d = d.slice(2); notes.push('leading 00 removed'); }
+  else if (d.length === 11 && d.startsWith('0')) { d = '91' + d.slice(1); notes.push('leading 0 removed'); }
+  else if (d.length === 10) d = '91' + d;
+  if (d.length === 12 && d.startsWith('91')) {
+    const n = d.slice(2);
+    if (!/^[6-9]/.test(n)) return { err: 'Indian mobile numbers start with 6, 7, 8 or 9' };
+    if (/^(\d)\1{9}$/.test(n)) return { err: 'Not a real number' };
+    return { e164: '+' + d, notes };
+  }
+  return { err: d.length < 10 ? 'Phone too short (' + d.length + ' digits)' : 'Phone has too many digits' };
+}
+const fmtPhone = e => e.startsWith('+91') ? '+91 ' + e.slice(3, 8) + ' ' + e.slice(8) : e;
+function pick(row, col, alias) {
+  const keys = [col, ...String(alias || '').split(',').map(x => x.trim()).filter(Boolean)].map(k => k.toLowerCase());
+  for (const rk of Object.keys(row)) if (keys.includes(rk.toLowerCase())) return row[rk];
+  return '';
+}
+function fmtVal(v, f) {
+  v = clean(v); if (!v) return v;
+  if (f === 'title') return v.toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  if (f === 'upper') return v.toUpperCase();
+  return v;
+}
+// One message: the value for every {{n}} and what is missing.
+function build(c, row) {
+  const values = c.params.map(p => {
+    const raw = pick(row, p.col, p.alias); const v = fmtVal(raw, p.fmt); let shown = v, empty = !v;
+    if (empty && p.onEmpty === 'text' && p.fallback) { shown = p.fallback; empty = false; }
+    else if (!empty && p.prefix) shown = p.prefix + v;
+    const dirty = /[\r\n\t]| {4,}/.test(String(raw || ''));
+    return { n: p.n, label: p.label || ('Value ' + p.n), val: shown, empty, dirty, fromSheet: !!v };
+  });
+  return { values, params: values.map(v => v.val), missing: values.filter(v => v.empty).map(v => v.label), dirty: values.some(v => v.dirty) };
+}
+function bubbleHtml(c, b, hl, time) {
+  let body = esc(c.body || '').replace(/\{\{(\d+)\}\}/g, (m, n) => {
+    const v = b.values[n - 1]; if (!v) return '<mark class="miss">{{' + n + '}}</mark>';
+    let txt = v.empty ? '[' + esc(v.label) + ' missing]' : esc(v.val);
+    if (!v.empty && /^https?:\/\//i.test(v.val)) txt = '<span class="lnk">' + txt + '</span>';
+    return hl ? '<mark class="' + (v.empty ? 'miss' : '') + '">' + txt + '</mark>' : txt;
+  });
+  return '<div class="bubble">' + (c.header ? '<span class="hd">' + esc(c.header) + '</span>' : '') + (body || '<span style="opacity:.6">The approved text appears here.</span>') +
+    (c.footer ? '<span class="ft">' + esc(c.footer) + '</span>' : '') + '<span class="tm">' + (time || '6:03 PM') + '</span></div>' +
+    (c.button ? '<div class="qr">' + esc(c.button) + '</div>' : '');
+}
+function exampleRow(c) { const r = { Phone: '9000000001', Template: c.sheetName }; c.params.forEach(p => { if (p.col) r[p.col] = p.example; }); return r; }
+
+/* ------------------------------------------------------------------ shell: sidebar like the real one */
+const NAV = [
+  ['WhatsApp Sender', [['New send', 'message-circle', 'send'], ['Sends', 'list-checks', 'sends'], ['Campaigns', 'layout-template', 'campaigns'], ['Setup', 'settings-2', 'setup']]],
+  ['Admin', [['Approvals', 'check-circle-2'], ['Recruiter Bulk Send', 'send'], ['Recruiter Follow-up', 'reply'], ['Mailbox usage', 'gauge']]],
+  ['Account', [['Settings', 'settings']]],
+  ['Super Admin', [['Company overview', 'building-2'], ['Organisations', 'network'], ['Users', 'users', 'users'], ['Workspaces', 'folder-kanban'], ['All Data', 'database'], ['All Conversations', 'mail'], ['Audit Logs', 'scroll-text'], ['System Settings', 'sliders-horizontal']]],
+];
+function drawAside(active) {
+  const links = NAV.map(([g, items], gi) => `<div class="${gi ? 'mt-4' : ''}"><div class="grp-label px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-faint">${g}</div><div class="space-y-0.5">` +
+    items.map(([label, icon, route]) => {
+      const on = route && route === active;
+      const inner = `${on ? '<span class="nav-pill absolute inset-0 rounded-xl"></span>' : ''}<span class="relative shrink-0">${ic(icon, 17)}</span><span class="lbl relative min-w-0 flex-1 truncate">${esc(label)}</span>`;
+      const cls = `nav-link group relative flex min-h-[38px] items-center gap-3 rounded-xl px-3 text-sm ${on ? 'font-medium text-ink-foreground' : 'text-muted-foreground hover:bg-elevated hover:text-foreground'}`;
+      return route ? `<a href="#/${route}" class="${cls}" title="${esc(label)}"${on ? ' aria-current="page"' : ''}>${inner}</a>`
+        : `<a href="#" data-off class="${cls}" title="${esc(label)}: not part of this demo">${inner}</a>`;
+    }).join('') + '</div></div>').join('');
+  $('#aside').innerHTML = `
+    <div class="flex items-center justify-between px-4 pb-3 pt-4"><span class="logo-wide min-w-0"><img class="dark:hidden" src="${LOGO_LIGHT}" alt="Masai" style="height:22px;width:auto"><img class="hidden dark:block" src="${LOGO_DARK}" alt="Masai" style="height:22px;width:auto"><span class="mt-1 block truncate text-[11px] font-medium text-faint">MailFlow · WhatsApp Sender</span></span></div>
+    <div class="psw px-3 pb-2"><div role="tablist" aria-label="Product" class="grid grid-cols-3 gap-1 rounded-lg border border-border bg-background p-1 text-xs">${[['Mail', 'mail', false], ['Sign', 'pen-line', false], ['WhatsApp', 'message-circle', true]].map(([n, i, on]) => `<a href="#" ${on ? '' : 'data-off'} role="tab" aria-selected="${on}" title="${on ? 'WhatsApp Sender home' : 'Switch to ' + n + ' (not part of this demo)'}" class="flex flex-col items-center gap-0.5 rounded-md px-1 py-1.5 font-medium ${on ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:bg-elevated hover:text-foreground'}">${ic(i, 15)}${n}</a>`).join('')}</div></div>
+    <nav class="flex-1 overflow-y-auto overflow-x-hidden px-3 py-2" aria-label="WhatsApp Sender navigation">${links}</nav>
+    <div class="border-t border-border-subtle px-3 py-3"><div class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs text-muted-foreground">${ic('chevrons-left', 16)}<span class="coll">Collapse</span></div></div>`;
+}
+
+/* ------------------------------------------------------------------ small page helpers (same as MailFlow's PageHeader, panel, table) */
+function pageHeader({ eyebrow, title, description, actions }) {
+  return `<div class="mb-6 flex flex-wrap items-end justify-between gap-4"><div class="min-w-0">${eyebrow ? `<div class="eyebrow mb-2">${eyebrow}</div>` : ''}<h1 class="font-heading text-2xl font-bold tracking-tight text-foreground">${title}</h1>${description ? `<p class="mt-1 max-w-3xl text-sm text-muted-foreground">${description}</p>` : ''}</div>${actions ? `<div class="flex flex-wrap items-center gap-2">${actions}</div>` : ''}</div>`;
+}
+const panel = (title, body, extra = '') => `<section class="panel p-4 sm:p-5 ${extra}">${title ? `<h2 class="mb-3 font-heading text-sm font-semibold text-foreground">${title}</h2>` : ''}${body}</section>`;
+const notice = (kind, html) => { const k = { info: 'n-info', warn: 'n-warn', ok: 'n-ok' }[kind]; return `<div class="rounded-lg border ${k} px-3 py-2 text-sm text-foreground">${html}</div>`; };
+const statusBadge = s => ({ COMPLETED: badge('success', 'Completed'), PAUSED: badge('warning', 'Paused'), SENDING: badge('info', 'Sending'), CANCELLED: badge('neutral', 'Cancelled') }[s] || badge('neutral', s));
+const campBadge = c => c.status === 'ready' ? badge('success', 'Ready') : c.status === 'draft' ? badge('warning', 'Not tested yet') : badge('neutral', 'Archived');
+const pct = (a, b) => b ? Math.round(a * 100 / b) : 0;
+
+/* ------------------------------------------------------------------ view: campaigns (the saved setups) */
+function viewCampaigns() {
+  for (let i = CAMPAIGNS.length - 1; i >= 0; i--) if (CAMPAIGNS[i]._new) CAMPAIGNS.splice(i, 1); // leaving the editor without saving drops a new, unsaved campaign
+  const rows = CAMPAIGNS.map(c => `
+    <tr class="border-t border-border-subtle align-top">
+      <td class="px-3 py-3"><a href="#/campaigns/${c.id}" class="font-medium text-foreground hover:underline">${esc(c.name || '(unnamed)')}</a>${c.example ? ' ' + badge('info', 'example') : ''}
+        <div class="text-xs text-muted-foreground">AiSensy campaign <code class="rounded bg-muted px-1">${esc(c.awc || '-')}</code></div></td>
+      <td class="px-3 py-3"><div class="flex max-w-xs flex-wrap gap-1">${c.params.map(p => `<span class="chip static">{{${p.n}}} ${esc(p.col || '?')}</span>`).join('') || '<span class="text-xs text-faint">nothing yet</span>'}</div></td>
+      <td class="whitespace-nowrap px-3 py-3">${badge(c.category === 'MARKETING' ? 'warning' : 'info', CAT[c.category])}<div class="mt-1 text-xs text-muted-foreground">${rate(SETTINGS.rates[c.category])} per delivered</div></td>
+      <td class="whitespace-nowrap px-3 py-3">${c.uses} send${c.uses === 1 ? '' : 's'}<div class="text-xs text-muted-foreground">${c.last ? 'last ' + esc(c.last) : 'never used'}</div></td>
+      <td class="px-3 py-3">${campBadge(c)}${c.tagSend ? '<div class="mt-1 text-xs text-faint">tags contact with send name</div>' : ''}</td>
+      <td class="whitespace-nowrap px-3 py-3 text-right"><a href="#/send?c=${c.id}" class="btn-primary btn-sm">Send</a> <a href="#/campaigns/${c.id}" class="btn-secondary btn-sm">Edit</a> <button type="button" data-copy="${c.id}" class="btn-secondary btn-sm">Copy</button></td>
+    </tr>`).join('');
+  return pageHeader({ eyebrow: 'WhatsApp Sender', title: 'WhatsApp Campaigns', description: 'Set up each message once: the AiSensy campaign it uses, its words, and which column of your sheet fills each {{n}}. Every send picks one of these, so keep as many as you use daily or now and then.', actions: `<a href="#/campaigns/new" class="btn-primary">${ic('plus', 16)} Add campaign</a>` }) +
+    notice('info', 'The first three are your approved AiSensy texts, filled in for you. <b>Document reminder</b> and <b>Placement drive invite</b> are examples of what adding your own looks like.') +
+    `<div class="overflow-x-auto rounded-lg border bg-card"><table class="w-full text-sm"><thead class="text-left text-xs text-muted-foreground"><tr><th class="px-3 py-2 font-medium">Campaign</th><th class="px-3 py-2 font-medium">Fills from your sheet</th><th class="px-3 py-2 font-medium">Cost</th><th class="px-3 py-2 font-medium">Used</th><th class="px-3 py-2 font-medium">Status</th><th class="px-3 py-2"></th></tr></thead><tbody>${rows}</tbody></table></div>` +
+    `<p class="text-xs text-faint">A campaign here is the reusable setup. Each time you use one you give that send its own name (see New send), and it shows in Sends.</p>`;
+}
+function bindCampaigns() { $$('[data-copy]').forEach(b => b.onclick = () => toast('Demo: a copy would be made, named "Copy of ' + camp(b.dataset.copy).name + '"')); }
+
+/* ------------------------------------------------------------------ view: campaign editor (the missing piece) */
+let EDIT = null;
+function viewCampaignEdit(id) {
+  if (id === 'new') {
+    const n = { id: 'c' + (CAMPAIGNS.length + 1), name: '', sheetName: '', awc: '', tpl: '', category: 'UTILITY', status: 'draft', keyMode: 'default', userName: '', source: '', tagSend: false, repeatDays: 0, header: '', footer: '', button: '', uses: 0, last: '', tested: '', body: '', params: [], _new: true };
+    CAMPAIGNS.push(n); location.replace('#/campaigns/' + n.id); return '';
+  }
+  const c = camp(id); if (!c) return notice('warn', 'No such campaign.');
+  EDIT = c;
+  const head = pageHeader({
+    eyebrow: '<a href="#/campaigns" class="hover:underline">WhatsApp Campaigns</a> / ' + (c._new ? 'New' : esc(c.name)),
+    title: c.name ? esc(c.name) : 'New WhatsApp campaign',
+    description: 'Everything this message needs, in one place: the AiSensy campaign and key, the approved words, and what fills each {{n}}. Nothing is sent from this page except a test you ask for.',
+    actions: `${campBadge(c)} <a href="#/campaigns" class="btn-secondary">Cancel</a> <button type="button" id="saveBtn" class="btn-primary">Save campaign</button>`,
+  });
+  const keyBlock = `
+    <div class="space-y-2">
+      <label class="pick ${c.keyMode === 'default' ? 'on' : ''}"><div class="flex items-start gap-2"><input type="radio" name="keymode" value="default" ${c.keyMode === 'default' ? 'checked' : ''} class="mt-1"><div><div class="text-sm font-medium text-foreground">Use the AiSensy key saved in Setup</div><div class="text-xs text-muted-foreground">${badge('success', 'Connected')} key ends in <code>${SETTINGS.last4}</code> · one key for the whole account, nothing to paste here</div></div></div></label>
+      <label class="pick ${c.keyMode === 'own' ? 'on' : ''}"><div class="flex items-start gap-2"><input type="radio" name="keymode" value="own" ${c.keyMode === 'own' ? 'checked' : ''} class="mt-1"><div class="min-w-0 flex-1"><div class="text-sm font-medium text-foreground">Use a different key for this campaign</div><div class="text-xs text-muted-foreground">Only if this campaign lives in another AiSensy project or WhatsApp number.</div>
+        <div id="ownKey" class="mt-2 space-y-2" style="${c.keyMode === 'own' ? '' : 'display:none'}"><input class="fld mono" type="password" placeholder="Paste the key. It is stored encrypted and never shown again (only its last 4 characters)." autocomplete="off"><input class="fld mono" type="text" value="${SETTINGS.endpoint}" aria-label="Endpoint"></div></div></div></label>
+    </div>`;
+  const basics = panel('1. Name, AiSensy campaign and key', `
+    <div class="grid2">
+      <div><label class="lab">Campaign name (what your team sees)</label><input class="fld" data-f="name" value="${esc(c.name)}" placeholder="e.g. Prep call"><div class="hint">This is the name on the New send screen.</div></div>
+      <div><label class="lab">Name in your sheet's Template column</label><input class="fld" data-f="sheetName" value="${esc(c.sheetName)}" placeholder="e.g. Prep Call"><div class="hint">Only used when one sheet mixes campaigns, like your old sheet. Not case sensitive.</div></div>
+      <div><label class="lab">AiSensy campaign name (exactly as in AiSensy)</label><input class="fld mono" data-f="awc" value="${esc(c.awc)}" placeholder="e.g. prepcall_1"><div class="hint">AiSensy → Campaigns → API campaign. It must be <b>Live</b>, and capital letters count. The first test message proves the name works (AiSensy has no list we can read).</div></div>
+      <div><label class="lab">WhatsApp template it uses (for your reference)</label><input class="fld mono" data-f="tpl" value="${esc(c.tpl)}" placeholder="e.g. prepcall_1"></div>
+      <div><label class="lab">Category (decides the cost)</label><select class="fld" data-f="category">${Object.keys(CAT).map(k => `<option value="${k}" ${c.category === k ? 'selected' : ''}>${CAT[k]} · ${rate(SETTINGS.rates[k])} per delivered message</option>`).join('')}</select><div class="hint">Read it next to the template in AiSensy → Templates. If WhatsApp re-labels a template, change it here.</div></div>
+      <div><label class="lab">Sender name sent to AiSensy (userName)</label><input class="fld" data-f="userName" value="${esc(c.userName)}" placeholder="${esc(SETTINGS.userName)} (the default in Setup)"><div class="hint">The person still sees your approved business name; this is AiSensy's own label.</div></div>
+    </div>
+    <div class="mt-4"><div class="lab">AiSensy key</div>${keyBlock}</div>`);
+  const text = panel('2. The approved message text', `
+    <label class="lab">Body, pasted from AiSensy → Templates (keep {{1}}, {{2}}… as they are)</label>
+    <textarea class="fld" id="bodyTa" rows="9" data-f="body" placeholder="Hi {{1}}, …">${esc(c.body)}</textarea>
+    <div id="phFound" class="hint"></div>
+    <div class="grid3 mt-3">
+      <div><label class="lab">Header (optional)</label><input class="fld" data-f="header" value="${esc(c.header)}" placeholder="bold line on top"></div>
+      <div><label class="lab">Footer (optional)</label><input class="fld" data-f="footer" value="${esc(c.footer)}" placeholder="small grey line"></div>
+      <div><label class="lab">Button (optional)</label><input class="fld" data-f="button" value="${esc(c.button)}" placeholder="quick-reply button text"></div>
+    </div>
+    <div class="hint">Header, footer and button only change the preview. WhatsApp adds them itself when it delivers.</div>`);
+  const payload = panel('3. What fills each {{n}} (the payload)', `<div id="paramsArea"></div>`);
+  const extras = panel('4. Extras and safety rules', `
+    <div class="grid2">
+      <div><label class="lab">Source label sent to AiSensy (optional)</label><input class="fld" data-f="source" value="${esc(c.source)}" placeholder="e.g. new-landing-page form"><div class="hint">AiSensy shows it on the contact. Your old script used "new-landing-page form".</div></div>
+      <div><label class="lab">Same person got this campaign recently (different details)</label><select class="fld" data-f="repeatDays">${[[0, 'Do not warn (used daily)'], [3, 'Warn if within 3 days'], [7, 'Warn if within 7 days'], [14, 'Warn if within 14 days']].map(([v, l]) => `<option value="${v}" ${+c.repeatDays === v ? 'selected' : ''}>${l}</option>`).join('')}</select><div class="hint">A person who already got the <b>exact same message</b> is always skipped, whatever you choose.</div></div>
+    </div>
+    <label class="mt-3 flex items-start gap-2 text-sm text-foreground"><input type="checkbox" data-f="tagSend" ${c.tagSend ? 'checked' : ''} class="mt-1"><span>Also tag the person's contact in AiSensy with the send's name<span class="block text-xs text-faint">So you can find who got which send inside AiSensy too. Off by default because it adds a tag to every contact.</span></span></label>`);
+  const hist = (VERSIONS[c.id] || []).length ? panel('History', `<ul class="space-y-1.5 text-sm">${VERSIONS[c.id].map(v => `<li class="flex flex-wrap gap-x-3"><b class="text-foreground">${v[0]}</b><span class="text-muted-foreground">${v[1]} · ${v[2]}</span><span>${esc(v[3])}</span></li>`).join('')}</ul><div class="hint">Every save is kept. A send always remembers the version it used, so editing a campaign later never changes the past.</div>`) : '';
+  return head + `<div class="split"><div class="space-y-6" id="editLeft">${basics}${text}${payload}${extras}${hist}</div><div class="sticky-col space-y-6" id="editRight"></div></div>`;
+}
+function paramsTable(c) {
+  const rows = c.params.map((p, i) => `
+    <div class="rounded-lg border bg-card p-3">
+      <div class="mb-2 flex items-center gap-2"><span class="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">{{${p.n}}}</span><span class="text-xs text-faint">${p.col ? 'filled from the "' + esc(p.col) + '" column' : 'pick a column'}</span></div>
+      <div class="grid3">
+        <div><label class="lab">Column in your sheet</label><input class="fld" data-p="${i}" data-k="col" value="${esc(p.col)}" placeholder="e.g. Name"><input class="fld mt-1" style="font-size:.75rem" data-p="${i}" data-k="alias" value="${esc(p.alias)}" placeholder="also accept these names (optional)"></div>
+        <div><label class="lab">Shown as (in the check table)</label><input class="fld" data-p="${i}" data-k="label" value="${esc(p.label)}" placeholder="e.g. Name"></div>
+        <div><label class="lab">Format</label><select class="fld" data-p="${i}" data-k="fmt"><option value="asTyped" ${p.fmt === 'asTyped' ? 'selected' : ''}>As typed</option><option value="title" ${p.fmt === 'title' ? 'selected' : ''}>Title Case</option><option value="upper" ${p.fmt === 'upper' ? 'selected' : ''}>UPPER CASE</option><option value="url" ${p.fmt === 'url' ? 'selected' : ''}>Link (must start with http)</option></select></div>
+        <div><label class="lab">Text before the value</label><input class="fld" data-p="${i}" data-k="prefix" value="${esc(p.prefix)}" placeholder="e.g. New Opportunity from - "></div>
+        <div><label class="lab">If the cell is empty</label><select class="fld" data-p="${i}" data-k="onEmpty"><option value="block" ${p.onEmpty === 'block' ? 'selected' : ''}>Skip the person (recommended)</option><option value="text" ${p.onEmpty === 'text' ? 'selected' : ''}>Send this text instead</option></select><input class="fld mt-1" style="${p.onEmpty === 'text' ? '' : 'display:none'}" data-p="${i}" data-k="fallback" value="${esc(p.fallback)}" placeholder="e.g. open"></div>
+        <div><label class="lab">Example (for the preview)</label><input class="fld" data-p="${i}" data-k="example" value="${esc(p.example)}" placeholder="a sample value"></div>
+      </div>
+    </div>`).join('');
+  const todo = c.params.filter(p => !p.col).length;
+  return `<p class="mb-3 text-sm text-muted-foreground">One block per {{n}} found in the text. For each, say <b>which column of your sheet or CSV</b> fills it, and how. Phone is always read from a column called <b>Phone</b> (also Mobile, WhatsApp, Number).</p>
+    ${c.params.length ? '<div class="space-y-3">' + rows + '</div>' : '<div class="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">Paste the approved text above. A block appears here for every {{1}}, {{2}}… it contains.</div>'}
+    <div class="mt-2 text-xs ${todo ? 't-warn' : 'text-faint'}">${todo ? todo + ' slot' + (todo > 1 ? 's have' : ' has') + ' no column yet.' : c.params.length ? 'Every slot has a column.' : ''} Numbers must run 1, 2, 3 … with no gaps, like WhatsApp requires.</div>`;
+}
+function syncParams(c) {
+  const nums = [...String(c.body || '').matchAll(/\{\{(\d+)\}\}/g)].map(m => +m[1]); const max = nums.length ? Math.max(...nums) : 0;
+  const found = $('#phFound');
+  const uniq = [...new Set(nums)].sort((a, b) => a - b);
+  const gaps = uniq.some((n, i) => n !== i + 1);
+  if (found) found.innerHTML = uniq.length ? 'Found ' + uniq.map(n => '<code>{{' + n + '}}</code>').join(' ') + (gaps ? ' <span class="t-warn">· numbers skip a step, WhatsApp needs 1, 2, 3 …</span>' : '') : 'No {{1}} found yet.';
+  let changed = false;
+  for (let n = 1; n <= max; n++) if (!c.params.some(p => p.n === n)) { c.params.push(P(n, '', 'Value ' + n, '')); changed = true; }
+  const before = c.params.length; c.params = c.params.filter(p => p.n <= max).sort((a, b) => a.n - b.n);
+  return changed || before !== c.params.length;
+}
+function drawParams(c) { $('#paramsArea').innerHTML = paramsTable(c); bindParams(c); }
+function bindParams(c) {
+  $$('#paramsArea [data-p]').forEach(el => { const h = () => { const p = c.params[+el.dataset.p]; p[el.dataset.k] = el.value; if (el.dataset.k === 'onEmpty') { const fb = $(`#paramsArea [data-p="${el.dataset.p}"][data-k="fallback"]`); fb.style.display = el.value === 'text' ? '' : 'none'; } drawRight(c); }; el.oninput = h; el.onchange = h; });
+}
+function payloadText(c, row, b) {
+  const keyTxt = c.keyMode === 'own' ? '(the key saved for this campaign)' : '(your saved key, ends ...' + SETTINGS.last4 + ')';
+  const o = { apiKey: keyTxt, campaignName: c.awc || '(AiSensy campaign name)', destination: '+919000000001', userName: c.userName || SETTINGS.userName };
+  if (c.source) o.source = c.source;
+  o.templateParams = b.params;
+  if (c.tagSend) o.tags = ['<the send name>'];
+  return JSON.stringify(o, null, 2);
+}
+function drawRight(c) {
+  const row = exampleRow(c), b = build(c, row);
+  const cols = ['Phone', ...new Set(c.params.map(p => p.col).filter(Boolean))];
+  const problems = [];
+  if (!clean(c.name)) problems.push('Give the campaign a name.');
+  if (!clean(c.awc)) problems.push('Enter the AiSensy campaign name.');
+  if (!clean(c.body)) problems.push('Paste the approved text.');
+  if (c.params.some(p => !p.col)) problems.push('Pick a column for every {{n}}.');
+  $('#editRight').innerHTML =
+    panel('Preview', `<div class="wa">${bubbleHtml(c, b, true, '6:45 PM')}</div><div class="hint">With the example values from step 3. Yellow = filled from your sheet.</div>`) +
+    panel('What MailFlow sends to AiSensy', `<pre class="code rounded-lg border bg-muted p-3 text-foreground">${esc(payloadText(c, row, b))}</pre><div class="hint">One request per person, in order, one at a time. The key travels in the request body, as AiSensy requires, and is never shown or logged.</div>`) +
+    panel('Your sheet needs these columns', `<div class="flex flex-wrap gap-1.5">${cols.map(x => `<span class="chip static">${esc(x)}</span>`).join('')}</div><div class="mt-3"><button type="button" id="dlSample" class="btn-secondary btn-sm">${ic('download', 14)} Download a sample CSV</button></div>`) +
+    panel('Test it', `<label class="lab">Send one test message to a number you type</label><input class="fld" id="testNo" placeholder="e.g. 98xxx xxxxx or +971 50 123 4567"><div class="hint" id="testEcho"></div><button type="button" id="testGo" class="btn-primary mt-2 btn-sm" disabled>Send test (about ${rs(SETTINGS.rates[c.category] * (1 + SETTINGS.gst / 100))} with GST)</button><div class="hint">A test shows in WhatsApp Sends marked <i>Test</i>. ${c.tested ? 'Last test: ' + esc(c.tested) + '.' : 'Not tested yet: a new campaign can only send tests until one has gone through.'}</div>`) +
+    `<div class="rounded-lg border ${problems.length ? 'bd-warn' : 'bd-ok'} bg-card px-3 py-2 text-sm">${problems.length ? '<b class="t-warn">To do before saving:</b><ul class="ml-4 list-disc">' + problems.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '<b class="t-ok">Ready to save.</b>'}</div>`;
+  $('#dlSample').onclick = () => downloadSample(c);
+  $('#testNo').oninput = e => { const p = cleanPhone(e.target.value); $('#testEcho').innerHTML = e.target.value.trim() ? (p.err ? '<span class="t-bad">' + esc(p.err) + '</span>' : 'Will go to <b>' + fmtPhone(p.e164) + '</b>. Check it is right.') : ''; $('#testGo').disabled = !p.e164; };
+  $('#testGo').onclick = () => { toast('Demo: no test was sent.'); };
+}
+function bindCampaignEdit() {
+  const c = EDIT; if (!c) return;
+  syncParams(c); drawParams(c); drawRight(c);
+  $$('#editLeft [data-f]').forEach(el => { const h = () => { c[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; if (el.dataset.f === 'repeatDays') c.repeatDays = +el.value; if (el.dataset.f === 'body') { if (syncParams(c)) drawParams(c); } drawRight(c); }; el.oninput = h; el.onchange = h; });
+  $$('input[name=keymode]').forEach(r => r.onchange = () => { c.keyMode = r.value; $('#ownKey').style.display = c.keyMode === 'own' ? '' : 'none'; $$('.pick').forEach(p => p.classList.toggle('on', p.querySelector('input').checked)); drawRight(c); });
+  $('#saveBtn').onclick = () => { delete c._new; toast('Saved (demo: kept until you reload this page).'); setTimeout(() => location.hash = '#/campaigns', 600); };
+}
+const q = v => /[",\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v;
+function downloadSample(c) {
+  const cols = ['Phone', ...new Set(c.params.map(p => p.col).filter(Boolean))];
+  const first = exampleRow(c);
+  const rows = [0, 1, 2].map(k => { const r = { ...first }; if (k) { r.Phone = '90000000' + (10 + k); if (r.Name) r.Name = 'Sample Person ' + k; } return r; });
+  const csv = [cols.join(','), ...rows.map(r => cols.map(x => q(r[x] ?? '')).join(','))].join('\r\n') + '\r\n';
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'sample-' + slug(c.name || 'campaign') + '.csv'; a.click();
+  toast('Downloaded ' + a.download + ' (invented people)');
+}
+
+/* ------------------------------------------------------------------ view: new send (name it, pick the campaign, check, confirm) */
+const S = { name: 'Prep call 21 Dec, batch B', note: '', list: '', camp: 'mixed', sel: 0, filter: 'all', hl: true };
+function nameState() {
+  const n = clean(S.name);
+  if (!n) return { ok: false, msg: 'Give this send a name. You will search for it later.' };
+  if (n.length < 3) return { ok: false, msg: 'A little longer, please (at least 3 characters).' };
+  const dup = SENDS.find(s => s.name.toLowerCase() === n.toLowerCase());
+  if (dup) return { ok: false, msg: 'Already used on ' + dup.when + ' by ' + dup.by + '. Pick another name, or add ", batch B".' };
+  return { ok: true, msg: 'Name is free.' };
+}
+function checkRows() {
+  const seen = new Map();
+  return ROWS.map((r, i) => {
+    let c = S.camp === 'mixed' ? CAMPAIGNS.find(x => x.sheetName.toLowerCase() === clean(r.Template).toLowerCase() && x.status !== 'archived') : camp(S.camp);
+    const p = cleanPhone(r.Phone); let state = 'ok', msg = 'Will send', b = null;
+    if (!c) { return { i, r, c: null, p, b: null, state: 'bad', msg: 'No campaign called "' + clean(r.Template) + '". Add it under WhatsApp Campaigns, or fix the name.', sends: false }; }
+    b = build(c, r);
+    if (p.err) { state = 'bad'; msg = p.err; }
+    else if (b.missing.length) { state = 'bad'; msg = 'Missing ' + b.missing.join(', '); }
+    else if (seen.has(c.id + ':' + p.e164)) { state = 'bad'; msg = 'Duplicate of row ' + seen.get(c.id + ':' + p.e164); }
+    else if (OPTED.has(p.e164)) { state = 'bad'; msg = 'Opted out (replied STOP on 12 Dec)'; }
+    else if (RECENT[p.e164 + ':' + c.id] && RECENT[p.e164 + ':' + c.id].same) { const x = RECENT[p.e164 + ':' + c.id]; state = 'warn'; msg = 'Skipped: this exact message already went on ' + x.when + ' in "' + x.send + '"'; }
+    if (!p.err && !seen.has(c.id + ':' + p.e164)) seen.set(c.id + ':' + p.e164, i + 1);
+    let sends = state === 'ok';
+    if (state === 'ok') {
+      const notes = [];
+      if (p.notes && p.notes.length) notes.push('phone cleaned: ' + p.notes.join(', '));
+      if (b.dirty) notes.push('a new line or extra spaces in a value became one space');
+      const rec = RECENT[p.e164 + ':' + c.id];
+      if (rec && !rec.same && +c.repeatDays > 0) notes.push('also got ' + c.name + ' on ' + rec.when + ' ("' + rec.send + '") with different details');
+      if (notes.length) { state = 'warn'; msg = 'Will send (' + notes.join('; ') + ')'; }
+    }
+    return { i, r, c, p, b, state, msg, sends };
+  });
+}
+function viewSend(preC) {
+  if (preC && camp(preC)) S.camp = preC;
+  const cards = CAMPAIGNS.filter(c => c.status !== 'archived').map(c => `<label class="pick ${S.camp === c.id ? 'on' : ''}" data-camp="${c.id}"><div class="flex items-start gap-2"><input type="radio" name="camp" ${S.camp === c.id ? 'checked' : ''} class="mt-1"><div class="min-w-0"><div class="text-sm font-medium text-foreground">${esc(c.name)} ${c.example ? badge('info', 'example') : ''}</div><div class="text-xs text-muted-foreground">${esc(c.awc)} · ${CAT[c.category]} ${rate(SETTINGS.rates[c.category])}</div><div class="mt-1 text-xs text-faint">needs ${['Phone', ...c.params.map(p => p.col)].join(', ')}</div>${c.status === 'draft' ? '<div class="mt-1 text-xs t-warn">Not tested yet: tests only</div>' : ''}</div></div></label>`).join('') +
+    `<label class="pick ${S.camp === 'mixed' ? 'on' : ''}" data-camp="mixed"><div class="flex items-start gap-2"><input type="radio" name="camp" ${S.camp === 'mixed' ? 'checked' : ''} class="mt-1"><div><div class="text-sm font-medium text-foreground">Mixed sheet</div><div class="text-xs text-muted-foreground">My file has a <b>Template</b> column, like the old sheet: each row picks its own campaign.</div></div></div></label>`;
+  return pageHeader({ eyebrow: 'WhatsApp Sender', title: 'New WhatsApp send', description: 'Name the send, pick the campaign, add your people, check every message exactly as it will arrive, then send. Nothing goes out until you press Send.' }) +
+    panel('1. Name this send', `
+      <div class="grid2"><div><label class="lab">Send name (required, must be new)</label><input class="fld" id="sendName" value="${esc(S.name)}" maxlength="80"><div class="mt-1 text-xs" id="nameState"></div><div class="mt-2 flex flex-wrap gap-1.5" id="nameChips"></div></div>
+      <div class="space-y-3"><div><label class="lab">Note (optional)</label><input class="fld" id="sendNote" value="${esc(S.note)}" placeholder="e.g. Zoom of 21 Dec, shortlist of 120"></div><div><label class="lab">Who is on this list (optional)</label><input class="fld" id="sendList" value="${esc(S.list)}" placeholder="e.g. December shortlist"></div></div></div>
+      <div class="mt-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">${ic('info', 13, 'inline')} This name follows the send everywhere: the Sends list, each person's history, the exported file, the daily Slack report, and (if you switch it on in the campaign) a tag on the contact in AiSensy. You can rename it later; the change is logged.</div>`) +
+    panel('2. Pick the campaign', `<div class="cards" id="campCards">${cards}</div>`) +
+    panel('3. Add your people', `<div class="grid2"><div><textarea class="fld mono" rows="4" readonly>Template\tName\tPhone\tCompany\tDate\tTime\tLink\nPrep Call\tAsha Verma\t9000000001\tAcme Labs\t21-12-2026\t6:45 PM - 7:30 PM\thttps://example.com/zoom/001\n… 12 rows pasted from Sheets (Ctrl+V)</textarea><div class="mt-2 flex flex-wrap items-center gap-2"><button type="button" class="btn-secondary btn-sm" data-off>${ic('upload', 14)} Upload a CSV instead</button><span class="text-xs text-faint">No Google Sheet link needed: copy the cells, paste them, done.</span></div></div>
+      <div id="colMatch"></div></div>`) +
+    `<div class="split"><div id="checkArea" class="space-y-3"></div><div class="sticky-col space-y-6" id="sendRight"></div></div>`;
+}
+function drawCheck() {
+  const rows = checkRows(); window.__rows = rows;
+  const FIL = [['all', 'All'], ['sends', 'Will send'], ['attn', 'Needs attention']];
+  const show = rows.filter(c => S.filter === 'all' || (S.filter === 'sends' && c.sends) || (S.filter === 'attn' && (!c.sends || c.state === 'warn')));
+  $('#checkArea').innerHTML = panel('4. Check: every row as the final message', `
+    <div class="mb-3 flex flex-wrap gap-1.5">${FIL.map(([k, l]) => `<span class="chip ${S.filter === k ? 'on' : ''}" data-f="${k}">${l}</span>`).join('')}</div>
+    <div class="scrollbox rounded-lg border bg-card"><table class="w-full text-sm"><thead class="sticky top-0 bg-card text-left text-xs text-muted-foreground"><tr><th class="px-3 py-2 font-medium">#</th><th class="px-3 py-2"></th><th class="px-3 py-2 font-medium">Person</th><th class="px-3 py-2 font-medium">Campaign</th><th class="px-3 py-2 font-medium">Phone (cleaned)</th><th class="px-3 py-2 font-medium">What will happen</th></tr></thead><tbody>${show.map(c => {
+      const icon = c.state === 'ok' ? '<span class="t-ok font-bold">&#10003;</span>' : c.state === 'warn' ? '<span class="t-warn font-bold">&#9888;</span>' : '<span class="t-bad font-bold">&#10007;</span>';
+      const cls = c.state === 'ok' ? 't-ok' : c.state === 'warn' ? 't-warn' : 't-bad';
+      return `<tr class="row border-t border-border-subtle align-top ${c.i === S.sel ? 'sel' : ''}" data-i="${c.i}"><td class="px-3 py-2 text-faint">${c.i + 1}</td><td class="px-3 py-2">${icon}</td><td class="px-3 py-2">${esc(c.r.Name)}</td><td class="px-3 py-2">${c.c ? esc(c.c.name) : '<span class="text-faint">' + esc(c.r.Template) + '</span>'}</td><td class="whitespace-nowrap px-3 py-2">${c.p.e164 ? fmtPhone(c.p.e164) : '<span class="text-faint">' + esc(c.r.Phone) + '</span>'}</td><td class="px-3 py-2 ${cls}">${esc(c.msg)}</td></tr>`;
+    }).join('')}</tbody></table></div>
+    <p class="text-xs text-faint">Click a row to see its message on the right. In the real screen you can also click a cell to fix it, and the row re-checks at once.</p>`);
+  $$('#checkArea [data-f]').forEach(el => el.onclick = () => { S.filter = el.dataset.f; drawCheck(); });
+  $$('#checkArea tr.row').forEach(tr => tr.onclick = () => { S.sel = +tr.dataset.i; drawCheck(); });
+  drawSendRight(rows); drawColMatch();
+}
+function drawColMatch() {
+  const cs = S.camp === 'mixed' ? CAMPAIGNS.filter(c => c.status !== 'archived') : [camp(S.camp)];
+  const need = new Set(['Phone']); cs.forEach(c => c.params.forEach(p => p.col && need.add(p.col)));
+  const have = new Set(Object.keys(ROWS[0]).map(k => k.toLowerCase()));
+  const unused = Object.keys(ROWS[0]).filter(k => k !== 'Template' && !need.has(k));
+  $('#colMatch').innerHTML = `<div class="lab">Columns this campaign reads (from its setup)</div><div class="flex flex-wrap gap-1.5">${[...need].map(n => `<span class="chip static ${have.has(n.toLowerCase()) ? '' : 't-bad'}">${have.has(n.toLowerCase()) ? '&#10003;' : '&#10007;'} ${esc(n)}</span>`).join('')}</div>${unused.length ? `<div class="hint">Not used by ${S.camp === 'mixed' ? 'any of these campaigns' : 'this campaign'}: ${unused.map(esc).join(', ')}.</div>` : ''}<div class="mt-2 text-xs">Sample files: ${CAMPAIGNS.filter(c => c.status !== 'archived').slice(0, 3).map(c => `<a href="#" class="underline" data-sample="${c.id}">${esc(c.name)}</a>`).join(' · ')}</div>`;
+  $$('#colMatch [data-sample]').forEach(a => a.onclick = e => { e.preventDefault(); downloadSample(camp(a.dataset.sample)); });
+}
+function drawSendRight(rows) {
+  const sel = rows[S.sel]; const ok = rows.filter(x => x.sends);
+  const by = {}; ok.forEach(x => { by[x.c.category] = (by[x.c.category] || 0) + 1; });
+  const lines = Object.keys(by).map(k => ({ k, n: by[k], amt: by[k] * SETTINGS.rates[k] }));
+  const sub = lines.reduce((a, l) => a + l.amt, 0), gst = sub * SETTINGS.gst / 100, tot = sub + gst;
+  const ns = nameState(); const draftOnly = ok.some(x => x.c.status === 'draft');
+  const bubble = sel && sel.c ? `<div class="wa">${bubbleHtml(sel.c, sel.b, S.hl)}</div><div class="mt-2 text-xs"><span class="${sel.state === 'ok' ? 't-ok' : sel.state === 'warn' ? 't-warn' : 't-bad'} font-medium">${esc(sel.msg)}</span></div><div class="hint">${esc(sel.c.name)} · ${CAT[sel.c.category]} · phone sent as <code>${sel.p.e164 || 'none'}</code></div>` : `<div class="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">${sel ? esc(sel.msg) : ''}</div>`;
+  $('#sendRight').innerHTML =
+    panel('Message for row ' + (S.sel + 1), `<label class="mb-2 flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" id="hl" ${S.hl ? 'checked' : ''}> highlight what came from the sheet</label>${bubble}`) +
+    panel('Review and send', `
+      <div class="sum"><span>Send name</span><b class="truncate text-right" style="max-width:60%" title="${esc(S.name)}">${esc(clean(S.name)) || '-'}</b></div>
+      <div class="sum"><span>Ready to send</span><b>${ok.length}</b></div><div class="sum"><span>Skipped (see the table)</span><b>${rows.length - ok.length}</b></div>
+      <hr class="my-2 border-border-subtle">
+      ${lines.map(l => `<div class="sum"><span>${CAT[l.k]} × ${rate(SETTINGS.rates[l.k])}</span><b>${l.n} = ${rs(l.amt)}</b></div>`).join('') || '<div class="sum"><span>Nothing to send yet</span><b>0</b></div>'}
+      <div class="sum"><span>GST ${SETTINGS.gst}%</span><b>${rs(gst)}</b></div><div class="sum"><span class="font-semibold text-foreground">At most</span><b class="text-base text-foreground">${rs(tot)}</b></div>
+      <div class="hint">You pay only for delivered messages. In your past sends about 73% of "Opt in" and 95-96% of the others were delivered.</div>
+      <div class="mt-3 text-xs text-muted-foreground">Sends <b>when you press Send</b>, one by one, from your AiSensy number (Masai Placements).</div>
+      <div class="mt-3 flex flex-wrap gap-2"><button type="button" class="btn-secondary btn-sm" id="testBtn">${ic('flask-conical', 14)} Send a test to my number…</button><button type="button" class="btn-primary" id="sendBtn" ${ns.ok && ok.length && !draftOnly ? '' : 'disabled'}>Send ${ok.length} message${ok.length === 1 ? '' : 's'}</button></div>
+      ${!ns.ok ? `<div class="mt-2 text-xs t-bad">${esc(ns.msg)}</div>` : draftOnly ? '<div class="mt-2 text-xs t-warn">One of these campaigns has not been tested yet. Send a test first.</div>' : ''}
+      <div id="testBox" class="mt-3" style="display:none"><label class="lab">Type the number that should get the test (uses row ${S.sel + 1} as the sample)</label><input class="fld" id="testNo2" placeholder="e.g. 98xxx xxxxx or +971 50 123 4567"><div class="hint" id="testEcho2"></div><button type="button" class="btn-primary mt-2 btn-sm" id="testGo2" disabled>Send test</button></div>`);
+  $('#hl').onchange = e => { S.hl = e.target.checked; drawSendRight(rows); };
+  $('#testBtn').onclick = () => { const b = $('#testBox'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; };
+  $('#testNo2').oninput = e => { const p = cleanPhone(e.target.value); $('#testEcho2').innerHTML = e.target.value.trim() ? (p.err ? '<span class="t-bad">' + esc(p.err) + '</span>' : 'Will go to <b>' + fmtPhone(p.e164) + '</b>. Check it is right.') : ''; $('#testGo2').disabled = !p.e164; };
+  $('#testGo2').onclick = () => { const cc = sel && sel.c || CAMPAIGNS[0]; SENDS.unshift({ id: 'test-' + Date.now(), name: 'Test: ' + cc.name, camp: cc.id, test: true, status: 'COMPLETED', people: 1, waiting: 0, handed: 1, delivered: 1, read: 0, tapped: 0, failed: 0, skipped: 0, uncertain: 0, replied: 0, cost: 0.17, by: 'Owner (demo)', when: 'just now', note: '', file: 'typed number' }); toast('Demo: no real test sent. A "Test: ' + cc.name + '" line was added to Sends.'); };
+  $('#sendBtn').onclick = () => confirmSend(rows, tot, lines);
+}
+function confirmSend(rows, tot, lines) {
+  const ok = rows.filter(x => x.sends);
+  $('#modal').innerHTML = `<div class="modal-back" id="mb"><div class="panel w-full max-w-md p-5 shadow-lift"><h2 class="font-heading text-lg font-bold text-foreground">Send ${ok.length} WhatsApp messages?</h2>
+    <div class="mt-3 space-y-1 text-sm"><div class="sum"><span>Send name</span><b class="text-right">${esc(clean(S.name))}</b></div><div class="sum"><span>Campaign</span><b class="text-right">${S.camp === 'mixed' ? 'Mixed sheet' : esc(camp(S.camp).name)}</b></div><div class="sum"><span>Skipped</span><b>${rows.length - ok.length}</b></div><div class="sum"><span>Cost, at most</span><b>${rs(tot)} with GST</b></div></div>
+    <p class="mt-3 text-xs text-muted-foreground">Messages go out one by one. You can pause at any time. A message that was already handed to WhatsApp cannot be taken back.</p>
+    <div class="mt-4 flex justify-end gap-2"><button type="button" class="btn-secondary" id="mNo">Not yet</button><button type="button" class="btn-primary" id="mYes">Send ${ok.length} messages</button></div></div></div>`;
+  $('#mNo').onclick = () => $('#modal').innerHTML = '';
+  $('#mYes').onclick = () => { $('#modal').innerHTML = ''; const id = slug(S.name) || 'new-send'; SENDS.unshift({ id, name: clean(S.name), camp: S.camp === 'mixed' ? 'prep' : S.camp, status: 'SENDING', people: ok.length, waiting: ok.length, handed: 0, delivered: 0, read: 0, tapped: 0, failed: 0, skipped: rows.length - ok.length, uncertain: 0, replied: 0, cost: 0, by: 'Owner (demo)', when: 'just now', note: S.note, file: 'pasted rows' }); toast('Demo: nothing was really sent. The send is now in WhatsApp Sends.'); location.hash = '#/sends/' + id; };
+}
+function bindSend() {
+  const chipsFor = () => { const c = S.camp === 'mixed' ? null : camp(S.camp); const base = (c ? c.name : 'WhatsApp send') + ' 21 Dec'; return [base, base + ', batch A', base + ', batch B', base + (S.list ? ' · ' + S.list : ' · morning')]; };
+  const drawName = () => { const ns = nameState(); $('#nameState').innerHTML = `<span class="${ns.ok ? 't-ok' : 't-bad'}">${ns.ok ? '&#10003; ' : '&#10007; '}${esc(ns.msg)}</span>`; $('#nameChips').innerHTML = '<span class="text-xs text-faint">Ideas:</span>' + chipsFor().map(x => `<span class="chip" data-n="${esc(x)}">${esc(x)}</span>`).join(''); $$('#nameChips [data-n]').forEach(ch => ch.onclick = () => { S.name = ch.dataset.n; $('#sendName').value = S.name; drawName(); drawSendRight(window.__rows); }); };
+  $('#sendName').oninput = e => { S.name = e.target.value; drawName(); drawSendRight(window.__rows); };
+  $('#sendNote').oninput = e => S.note = e.target.value; $('#sendList').oninput = e => { S.list = e.target.value; drawName(); };
+  $$('#campCards [data-camp]').forEach(l => l.onclick = e => { e.preventDefault(); S.camp = l.dataset.camp; S.sel = 0; $$('#campCards .pick').forEach(p => { p.classList.toggle('on', p === l); p.querySelector('input').checked = p === l; }); drawName(); drawCheck(); });
+  drawName(); drawCheck();
+}
+
+/* ------------------------------------------------------------------ view: sends list (everything, by name) */
+let SF = { q: '', camp: '', status: '' };
+function sendsTable() {
+  const list = SENDS.filter(s => (!SF.q || (s.name + ' ' + s.note + ' ' + s.file).toLowerCase().includes(SF.q.toLowerCase())) && (!SF.camp || s.camp === SF.camp) && (!SF.status || s.status === SF.status || (SF.status === 'TEST' && s.test)));
+  if (!list.length) return '<div class="rounded-lg border bg-card p-6 text-sm text-muted-foreground">No send matches. Try a shorter name.</div>';
+  return `<div class="overflow-x-auto rounded-lg border bg-card"><table class="w-full text-sm"><thead class="text-left text-xs text-muted-foreground"><tr><th class="px-3 py-2 font-medium">Send</th><th class="px-3 py-2 font-medium">Status</th><th class="px-3 py-2 font-medium">People</th><th class="px-3 py-2 font-medium">Delivered / read</th><th class="px-3 py-2 font-medium">Cost</th><th class="px-3 py-2 font-medium">By, when</th></tr></thead><tbody>${list.map(s => `
+    <tr class="border-t border-border-subtle align-top"><td class="px-3 py-3"><a href="#/sends/${s.id}" class="font-medium text-foreground hover:underline">${esc(s.name)}</a>${s.test ? ' ' + badge('neutral', 'Test') : ''}<div class="text-xs text-muted-foreground">${esc(camp(s.camp).name)} · ${esc(s.file)}</div>${s.note ? `<div class="mt-0.5 text-xs text-faint">${esc(s.note)}</div>` : ''}</td>
+    <td class="px-3 py-3">${statusBadge(s.status)}</td><td class="whitespace-nowrap px-3 py-3">${s.people.toLocaleString()}${s.failed ? `<div class="text-xs text-muted-foreground">${s.failed} failed</div>` : ''}</td>
+    <td class="px-3 py-3" style="min-width:150px"><div class="text-xs">${pct(s.delivered, s.people)}% delivered · ${pct(s.read, s.people)}% read</div><div class="bar-track mt-1"><div class="bar-fill" style="width:${pct(s.delivered, s.people)}%;background:hsl(var(--success))"></div></div></td>
+    <td class="whitespace-nowrap px-3 py-3">${rs(s.cost)}</td><td class="whitespace-nowrap px-3 py-3 text-muted-foreground">${esc(s.by)}<div class="text-xs">${esc(s.when)}</div></td></tr>`).join('')}</tbody></table></div>`;
+}
+function viewSends() {
+  return pageHeader({ eyebrow: 'WhatsApp Sender', title: 'WhatsApp Sends', description: 'Every send, under the name you gave it. Find one by name, by campaign, or look up a person to see everything they were sent.', actions: `<a href="#/send" class="btn-primary">${ic('plus', 16)} New send</a>` }) +
+    `<div class="flex flex-wrap items-center gap-2"><input id="sq" type="search" value="${esc(SF.q)}" placeholder="Search name, note or file" aria-label="Search" class="w-full rounded border bg-background px-2 py-1.5 text-sm sm:w-72"><select id="sc" class="rounded border bg-background px-2 py-1.5 text-sm" aria-label="Campaign"><option value="">All campaigns</option>${CAMPAIGNS.map(c => `<option value="${c.id}" ${SF.camp === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><select id="ss" class="rounded border bg-background px-2 py-1.5 text-sm" aria-label="Status"><option value="">Any status</option>${['COMPLETED', 'SENDING', 'PAUSED', 'TEST'].map(s => `<option value="${s}" ${SF.status === s ? 'selected' : ''}>${s[0] + s.slice(1).toLowerCase()}</option>`).join('')}</select></div>
+    <div id="sendsT">${sendsTable()}</div>` +
+    panel('Look up a person', `<p class="mb-2 text-sm text-muted-foreground">Type a phone number to see every WhatsApp message MailFlow sent to it, from which send, and what happened. Try <code>9000000001</code>.</p><input id="lk" class="fld w72" placeholder="e.g. 98xxx xxxxx"><div id="lkOut" class="mt-3"></div>`);
+}
+function bindSends() {
+  const redraw = () => $('#sendsT').innerHTML = sendsTable();
+  $('#sq').oninput = e => { SF.q = e.target.value; redraw(); }; $('#sc').onchange = e => { SF.camp = e.target.value; redraw(); }; $('#ss').onchange = e => { SF.status = e.target.value; redraw(); };
+  $('#lk').oninput = e => { const p = cleanPhone(e.target.value); const out = $('#lkOut'); if (!e.target.value.trim()) { out.innerHTML = ''; return; } if (p.err) { out.innerHTML = '<span class="text-sm t-bad">' + esc(p.err) + '</span>'; return; }
+    const hits = LOOKUP[p.e164]; out.innerHTML = hits ? `<div class="mb-1 text-sm font-medium text-foreground">${fmtPhone(p.e164)}: ${hits.length} message${hits.length > 1 ? 's' : ''}</div><div class="overflow-x-auto rounded-lg border bg-card"><table class="w-full text-sm"><tbody>${hits.map(h => `<tr class="border-t border-border-subtle"><td class="px-3 py-2">${esc(h[0])}<div class="text-xs text-muted-foreground">${esc(h[1])}</div></td><td class="px-3 py-2"><span class="badge ${h[3]}">${esc(h[2])}</span></td><td class="px-3 py-2 text-muted-foreground">${esc(h[4])}</td></tr>`).join('')}</tbody></table></div>` : `<span class="text-sm text-muted-foreground">${fmtPhone(p.e164)}: no WhatsApp message has been sent to this number yet.</span>`; };
+}
+
+/* ------------------------------------------------------------------ view: one send */
+function viewSendDetail(id) {
+  const s = SENDS.find(x => x.id === id); if (!s) return notice('warn', 'No such send.');
+  const c = camp(s.camp); const bar = (label, n, color) => `<div class="my-2 grid items-center gap-3" style="grid-template-columns:150px minmax(0,1fr) 110px"><span class="text-sm">${label}</span><div class="bar-track"><div class="bar-fill" style="width:${pct(n, s.people)}%;background:${color}"></div></div><b class="text-right text-sm text-foreground">${n.toLocaleString()} (${pct(n, s.people)}%)</b></div>`;
+  const paused = s.status === 'PAUSED', sending = s.status === 'SENDING';
+  const actions = `${paused ? '<button type="button" class="btn-primary" data-t="Demo: sending would resume.">Resume</button>' : ''}${sending ? '<button type="button" class="btn-secondary" data-t="Demo: sending would pause.">Pause</button>' : ''}<button type="button" class="btn-secondary" data-t="Demo: the results CSV would download, named after the send.">${ic('download', 14)} Export results (CSV)</button><button type="button" class="btn-secondary" data-t="Demo: opens New send with the same list and campaign, and a name like “${esc(s.name)} (2)”.">Same list, new send</button>`;
+  return pageHeader({ eyebrow: '<a href="#/sends" class="hover:underline">WhatsApp Sends</a> / ' + (s.test ? 'Test' : 'Send'), title: `${esc(s.name)} <button type="button" class="ml-1 align-middle text-faint hover:text-foreground" title="Rename" data-t="Demo: rename, logged in the audit trail.">${ic('pencil', 16)}</button>`, description: `${esc(c.name)} · ${CAT[c.category]} · started ${esc(s.when)} by ${esc(s.by)} · ${s.people.toLocaleString()} ${s.people === 1 ? 'person' : 'people'} · from ${esc(s.file)}${s.note ? ' · “' + esc(s.note) + '”' : ''}`, actions: statusBadge(s.status) + actions }) +
+    (paused ? notice('warn', '<b>Sending is paused.</b> AiSensy says: “Insufficient WhatsApp Conversation Credits”. Top up the AiSensy wallet, then press Resume. ' + s.waiting + ' messages are waiting; nothing was lost. You also got this as a private Slack message.') : '') +
+    notice('info', '<b>Delivery tracking is on.</b> (Until AiSensy sends its first status message this line says “Delivery tracking is off”, and the bars after “Handed to WhatsApp” stay empty, so nothing is shown that is not known.)') +
+    `<div class="gridw">` +
+    panel('What happened to the messages', `${bar('Waiting', s.waiting, 'hsl(var(--faint))')}${bar('Handed to WhatsApp', s.handed, 'hsl(var(--ink))')}${bar('Delivered', s.delivered, 'hsl(var(--success))')}${bar('Read', s.read, 'hsl(var(--success))')}${c.button ? bar('Tapped “' + esc(c.button.replace(/!/g, '').trim()) + '”', s.tapped, 'hsl(var(--info))') : ''}
+      <div class="mt-3 flex flex-wrap gap-1.5">${badge('danger', 'Failed ' + s.failed)}${badge('neutral', 'Skipped ' + s.skipped)}${s.uncertain ? badge('warning', 'Check needed ' + s.uncertain) : ''}${badge('info', 'Replied ' + s.replied)}</div>
+      <div class="hint">“Handed to WhatsApp” means AiSensy accepted it. Only a status message from WhatsApp turns it into Delivered or Read.</div>`) +
+    panel('Cost', `<div class="kv"><div>Estimated at confirm</div><div>${rs(s.cost * 1.1)} with GST</div><div>So far (delivered)</div><div>${rs(s.cost)} with GST</div><div>Rate used</div><div>${rate(SETTINGS.rates[c.category])} per delivered message</div></div><div class="hint">Worked out from deliveries; the AiSensy invoice is the truth.</div>
+      <h3 class="mb-1 mt-4 text-sm font-semibold text-foreground">Why some did not arrive</h3><div class="kv"><div>Not on WhatsApp</div><div>${Math.round(s.failed * .6)} · not charged, not retried</div><div>Held back by WhatsApp</div><div>${Math.round(s.failed * .2)} · “many marketing messages”, try after a day</div><div>Wrong number</div><div>${s.failed - Math.round(s.failed * .6) - Math.round(s.failed * .2)} · rejected before sending</div></div>`) + `</div>` +
+    panel('People', `<div class="mb-3 flex flex-wrap justify-end gap-2"><button type="button" class="btn-secondary btn-sm" data-t="Demo: failed rows would be sent again (only the ones that can be retried).">Retry failed</button><button type="button" class="btn-secondary btn-sm" data-t="Demo: sends again only to the “Check needed” rows, after you looked in the AiSensy report.">Send again to “Check needed”…</button></div>
+      <div class="overflow-x-auto rounded-lg border bg-card"><table class="w-full text-sm"><thead class="text-left text-xs text-muted-foreground"><tr><th class="px-3 py-2 font-medium">Person</th><th class="px-3 py-2 font-medium">Phone</th><th class="px-3 py-2 font-medium">Status</th><th class="px-3 py-2 font-medium">When</th><th class="px-3 py-2 font-medium">Reason</th></tr></thead><tbody>
+      ${[['Asha Verma', '+91 90000 00001', 'badge-success', 'Read', '6:03 PM, read 6:20 PM', ''], ['Rohan Iyer', '+91 90000 00002', 'badge-success', 'Delivered', '6:03 PM', ''], ['Meera Nair', '+91 90000 00003', 'badge-danger', 'Failed', '6:03 PM', 'Not on WhatsApp'], ['Dev Malhotra', '+91 90000 00006', 'badge-warning', 'Check needed', '6:04 PM', 'Interrupted while sending (a server switch). Look in the AiSensy report before sending again.'], ['Sana Khan', '+91 90000 00007', 'badge-neutral', 'Waiting', '', 'Paused: wallet']].map(r => `<tr class="border-t border-border-subtle align-top"><td class="px-3 py-2">${r[0]}</td><td class="whitespace-nowrap px-3 py-2">${r[1]}</td><td class="px-3 py-2"><span class="badge ${r[2]}">${r[3]}</span></td><td class="px-3 py-2 text-muted-foreground">${r[4]}</td><td class="px-3 py-2 text-muted-foreground">${r[5]}</td></tr>`).join('')}</tbody></table></div><div class="hint">The first rows are shown here; the exported file has everyone.</div>`);
+}
+
+/* ------------------------------------------------------------------ view: settings and users */
+function viewSettings() {
+  return pageHeader({ eyebrow: 'WhatsApp Sender', title: 'WhatsApp Setup', description: 'The one AiSensy connection for the whole company, the rates used for cost estimates, and the numbers that must never be messaged. Super Admin only.' }) +
+    `<div class="grid2">` +
+    panel('AiSensy connection', `<div class="kv"><div>Provider</div><div>AiSensy</div><div>Status</div><div>${badge('success', 'Connected')} key ends in <code>${SETTINGS.last4}</code> (demo)</div><div>Last good send</div><div>21 Dec 6:03 PM</div><div>Endpoint</div><div class="break-all"><code>${SETTINGS.endpoint}</code></div><div>Sender name</div><div>${esc(SETTINGS.userName)} <span class="text-xs text-faint">(campaigns can override it)</span></div></div>
+      <label class="lab mt-4">Replace the key</label><input class="fld mono" type="password" placeholder="Paste the new AiSensy key. It is never shown again." autocomplete="off"><div class="hint">Stored encrypted on the server. No page and no log ever shows it. After MailFlow is live, regenerate the key in AiSensy so the old script stops working.</div>
+      <div class="mt-3 flex gap-2"><button type="button" class="btn-primary btn-sm" data-t="Demo: nothing saved.">Save key</button><button type="button" class="btn-secondary btn-sm" data-t="Demo: a safe check that sends nothing.">Check key (sends nothing)</button></div>`) +
+    panel('Rates and defaults', `<div class="kv"><div>Marketing</div><div>${rate(SETTINGS.rates.MARKETING)} per delivered message</div><div>Utility</div><div>${rate(SETTINGS.rates.UTILITY)}</div><div>Authentication</div><div>${rate(SETTINGS.rates.AUTHENTICATION)}</div><div>GST</div><div>${SETTINGS.gst}%</div><div>Messaging limit</div><div>Not set: MailFlow does not check it (WhatsApp's own limit still applies)</div><div>Sending hours</div><div>None: whenever someone clicks Send</div><div>Default country</div><div>India (+91)</div></div><div class="hint">Change the rates when AiSensy changes them. They only drive the estimates; the AiSensy invoice is the truth.</div>`) +
+    panel('Delivery status (webhook)', `<div class="kv"><div>Status</div><div>${badge('warning', 'Not connected yet')}</div><div>Address for AiSensy</div><div class="break-all"><code>https://&lt;your MailFlow address&gt;/api/webhooks/whatsapp?token=••••••••</code></div></div><div class="hint">Paste this once in AiSensy's webhook settings when MailFlow tells you to. Until then sends show “handed to WhatsApp” and nothing more.</div>`) +
+    panel('Opted-out numbers (whole company)', `<div class="kv">${OPTOUT.map(o => `<div>${o[0]}</div><div>${o[1]}, ${o[2]}</div>`).join('')}</div><div class="mt-3 flex gap-2"><input class="fld w52" placeholder="Add a number by hand"><button type="button" class="btn-secondary btn-sm" data-t="Demo: number added to the list.">Add</button></div><div class="hint">Anyone who replies STOP, or whom AiSensy reports as opted out, lands here. They are skipped in every send.</div>`) + `</div>`;
+}
+function viewUsers() {
+  const U = [['Owner (demo)', 'owner@example.com', 'SUPER_ADMIN', 'Always on'], ['Asha Verma (demo)', 'asha@example.com', 'ADMIN', 'on'], ['Rohan Iyer (demo)', 'rohan@example.com', 'OPERATOR', 'off'], ['Meera Nair (demo)', 'meera@example.com', 'VIEWER', 'Never']];
+  return pageHeader({ eyebrow: 'Super Admin', title: 'Users', description: 'Roles and status, as today, plus one new column: who may use WhatsApp.' }) +
+    `<div class="overflow-x-auto rounded-lg border bg-card"><table class="w-full text-sm"><thead class="text-left text-xs text-muted-foreground"><tr><th class="px-3 py-2 font-medium">User</th><th class="px-3 py-2 font-medium">Role</th><th class="px-3 py-2 font-medium">Status</th><th class="px-3 py-2 font-medium">WhatsApp</th></tr></thead><tbody>${U.map(u => `<tr class="border-t border-border-subtle"><td class="px-3 py-2"><div class="font-medium text-foreground">${u[0]}</div><div class="text-xs text-muted-foreground">${u[1]}</div></td><td class="px-3 py-2">${u[2]}</td><td class="px-3 py-2">${badge('success', 'Active')}</td><td class="px-3 py-2">${u[3] === 'Always on' ? badge('success', 'Always on') : u[3] === 'Never' ? badge('neutral', 'Never (Viewer)') : `<label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" ${u[3] === 'on' ? 'checked' : ''}> ${u[3] === 'on' ? 'On' : 'Off'}</label>`}</td></tr>`).join('')}</tbody></table></div>
+    <p class="text-xs text-faint">Only a Super Admin can switch this. People without it do not see the WhatsApp menu, and the server refuses their requests too. Off by default.</p>`;
+}
+
+/* ------------------------------------------------------------------ router */
+function route() {
+  const raw = (location.hash || '#/campaigns').slice(2); const [path, query] = raw.split('?'); const seg = path.split('/');
+  const qs = new URLSearchParams(query || ''); const v = $('#view'); let active = seg[0]; let html = '', after = null;
+  if (seg[0] === 'campaigns' && seg[1]) { html = viewCampaignEdit(seg[1]); after = bindCampaignEdit; }
+  else if (seg[0] === 'campaigns') { html = viewCampaigns(); after = bindCampaigns; }
+  else if (seg[0] === 'send') { html = viewSend(qs.get('c')); after = bindSend; }
+  else if (seg[0] === 'sends' && seg[1]) { html = viewSendDetail(seg[1]); active = 'sends'; }
+  else if (seg[0] === 'sends') { html = viewSends(); after = bindSends; }
+  else if (seg[0] === 'setup' || seg[0] === 'settings') { html = viewSettings(); active = 'setup'; }
+  else if (seg[0] === 'users') html = viewUsers();
+  else { location.replace('#/campaigns'); return; }
+  if (html === '' && seg[1] === 'new') return;
+  v.innerHTML = html; drawAside(active); $('#app-scroll').scrollTop = 0;
+  if (after) after();
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-t]'); if (t) { toast(t.dataset.t); return; }
+  const off = e.target.closest('[data-off]'); if (off) { e.preventDefault(); toast('Not part of this demo.'); }
+});
+$('#themeBtn').onclick = () => { const d = document.documentElement.classList.toggle('dark'); $('#themeIc').innerHTML = ic(d ? 'sun' : 'moon', 16); };
+$('#searchBtn').onclick = () => toast('In MailFlow this opens the page finder (Ctrl K).');
+$$('[data-ic]').forEach(el => el.innerHTML = ic(el.dataset.ic, +el.dataset.s || 16));
+window.addEventListener('hashchange', route);
+route();
+</script>
+</body>
+</html>

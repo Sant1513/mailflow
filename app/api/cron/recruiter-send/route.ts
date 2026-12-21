@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cronAuthorised } from '@/lib/cron/auth';
 import { laptopStaggerMs, onLaptopServer, runRecruiterWorker } from '@/lib/recruiterSend/worker';
+import { kickWhatsAppIfWork } from '@/lib/whatsapp/worker';
 
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
@@ -23,5 +24,7 @@ const LAPTOP_RUN = { budgetMs: 120_000, reserveMs: 25_000, maxParallel: 50, stag
 export async function GET(req: Request) {
   if (!authorised(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const result = await runRecruiterWorker(onLaptopServer() ? LAPTOP_RUN : { budgetMs: 45_000 });
+  // WhatsApp Sender backstop (no timer of its own): after the recruiter run, so it can never delay it. One cheap count when idle; never throws.
+  await kickWhatsAppIfWork();
   return NextResponse.json({ ok: true, ...result });
 }

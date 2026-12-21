@@ -1,8 +1,11 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { PRODUCTS, type Product } from '@/lib/products';
+import { OPEN_PRODUCTS, PRODUCTS, type Product } from '@/lib/products';
 import { lastPathFor, markCurrentProduct } from '@/lib/products-client';
+
+/** The tab label: "WhatsApp Sender" is long for three tabs side by side. */
+const shortName = (p: Product) => (p === 'whatsapp' ? 'WhatsApp' : PRODUCTS[p].name);
 
 export function ProductIcon({ product, className = 'h-4 w-4' }: { product: Product; className?: string }) {
   if (product === 'mail') {
@@ -10,6 +13,14 @@ export function ProductIcon({ product, className = 'h-4 w-4' }: { product: Produ
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
         <rect x="3" y="5" width="18" height="14" rx="2" />
         <path d="m3.5 6.5 8.5 6.5 8.5-6.5" />
+      </svg>
+    );
+  }
+  if (product === 'whatsapp') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M20 11.5a8 8 0 0 1-11.9 7L4 20l1.5-4A8 8 0 1 1 20 11.5Z" />
+        <path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.2-1.8-1-.8.7a4 4 0 0 1-1.6-1.6l.7-.8-1-1.8L9 9.5Z" />
       </svg>
     );
   }
@@ -22,10 +33,10 @@ export function ProductIcon({ product, className = 'h-4 w-4' }: { product: Produ
 }
 
 /**
- * One-click switch between Mail and Sign. Switching takes you back to the
- * last page you used in the other product, or its home page.
+ * One-click switch between the products you may open (Mail and Sign; WhatsApp Sender too when it is switched on for you).
+ * Switching takes you back to the last page you used in the other product, or its home page.
  */
-export function ProductSwitcher({ current, compact = false }: { current: Product; compact?: boolean }) {
+export function ProductSwitcher({ current, compact = false, available = OPEN_PRODUCTS }: { current: Product; compact?: boolean; available?: Product[] }) {
   const router = useRouter();
 
   function go(product: Product) {
@@ -37,13 +48,14 @@ export function ProductSwitcher({ current, compact = false }: { current: Product
     router.push(lastPathFor(product));
   }
 
+  const three = available.length >= 3;
   return (
     <div
       role="tablist"
       aria-label="Product"
-      className={`grid grid-cols-2 gap-1 rounded-lg border border-border bg-background p-1 ${compact ? 'text-xs' : 'text-sm'}`}
+      className={`grid gap-1 rounded-lg border border-border bg-background p-1 ${three ? 'grid-cols-3' : 'grid-cols-2'} ${compact ? 'text-xs' : 'text-sm'}`}
     >
-      {(Object.keys(PRODUCTS) as Product[]).map((product) => {
+      {available.map((product) => {
         const active = product === current;
         return (
           <button
@@ -53,12 +65,13 @@ export function ProductSwitcher({ current, compact = false }: { current: Product
             aria-selected={active}
             onClick={() => go(product)}
             title={active ? `${PRODUCTS[product].name} home` : `Switch to ${PRODUCTS[product].name}`}
-            className={`flex items-center justify-center gap-1.5 rounded-md font-medium transition ${compact ? 'px-2 py-1' : 'px-2 py-1.5'} ${
+            className={`flex items-center justify-center rounded-md font-medium transition ${three && !compact ? 'flex-col gap-0.5 px-1 py-1.5 text-[11px] leading-tight' : 'gap-1.5'} ${compact ? 'px-2 py-1' : three ? '' : 'px-2 py-1.5'} ${
               active ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:bg-elevated hover:text-foreground'
             }`}
           >
             <ProductIcon product={product} className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-            {PRODUCTS[product].name}
+            {/* On the phone bar, three tabs show the icon only (the name is the tooltip and the screen-reader label). */}
+            {three && compact ? <span className="sr-only">{PRODUCTS[product].name}</span> : <span className="text-center">{three ? shortName(product) : PRODUCTS[product].name}</span>}
           </button>
         );
       })}

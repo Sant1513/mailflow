@@ -16,6 +16,7 @@ interface AdminUser {
   status: string;
   lastLoginAt: string | null;
   slackUserId: string | null;
+  whatsapp: 'always' | 'never' | 'on' | 'off';
   workspace: { id: string; name: string; contacts: number; campaigns: number } | null;
 }
 
@@ -121,6 +122,24 @@ export default function AdminUsersPage() {
     load();
   }
 
+  async function setWhatsApp(id: string, enabled: boolean) {
+    setBusyId(id);
+    const res = await fetch(`/api/whatsapp/access/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    }).catch(() => null);
+    setBusyId(null);
+    if (!res?.ok) {
+      const json = await res?.json().catch(() => ({}));
+      toast.error(json?.error ?? 'Could not change WhatsApp Sender access');
+      load();
+      return;
+    }
+    toast.success(enabled ? 'WhatsApp Sender switched on' : 'WhatsApp Sender switched off');
+    load();
+  }
+
   async function toggleStatus(id: string, current: string) {
     const status = current === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
     const who = users.find((u) => u.id === id);
@@ -162,6 +181,7 @@ export default function AdminUsersPage() {
                   <th className="px-4 py-2">Role</th>
                   <th className="px-4 py-2">Workspace</th>
                   <th className="px-4 py-2">Status</th>
+                  <th className="px-4 py-2" title="WhatsApp Sender: a separate product, off unless a Super Admin switches it on">WhatsApp Sender</th>
                   <th className="px-4 py-2">Slack</th>
                   <th className="px-4 py-2">Last Login</th>
                   <th className="px-4 py-2" />
@@ -188,6 +208,25 @@ export default function AdminUsersPage() {
                       {u.workspace ? `${u.workspace.contacts} contacts · ${u.workspace.campaigns} campaigns` : '—'}
                     </td>
                     <td className="px-4 py-2">{u.status}</td>
+                    <td className="px-4 py-2">
+                      {u.whatsapp === 'always' ? (
+                        <span className="text-xs text-muted-foreground" title="A Super Admin always has WhatsApp Sender">Always</span>
+                      ) : u.whatsapp === 'never' ? (
+                        <span className="text-xs text-faint" title="A Viewer cannot use WhatsApp Sender">—</span>
+                      ) : (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={u.whatsapp === 'on'}
+                          aria-label={`WhatsApp Sender for ${u.name || u.email}`}
+                          disabled={busyId === u.id}
+                          onClick={() => setWhatsApp(u.id, u.whatsapp !== 'on')}
+                          className={`relative h-5 w-9 rounded-full border transition disabled:opacity-50 ${u.whatsapp === 'on' ? 'border-primary bg-primary' : 'border-border bg-muted'}`}
+                        >
+                          <span className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-all ${u.whatsapp === 'on' ? 'left-[18px]' : 'left-0.5'}`} />
+                        </button>
+                      )}
+                    </td>
                     <td className="px-4 py-2">
                       <button onClick={() => setSlackId(u.id, u.slackUserId)} className="font-mono text-xs text-muted-foreground hover:text-primary" title="Set Slack member ID">
                         {u.slackUserId ?? '— set'}

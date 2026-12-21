@@ -1840,3 +1840,221 @@ model ProfilePhoto {
   @@unique([organizationId, email])
   @@index([accountId])
 }
+
+// ------------------------------------------------------------------
+// WhatsApp Sender (docs/whatsapp-sender/DESIGN.md, section 8.1). Additive only.
+// ------------------------------------------------------------------
+
+/// One per organisation: how this company talks to its WhatsApp provider. The key is encrypted (lib/crypto/secretBox.ts).
+model WhatsAppProvider {
+  id               String   @id @default(cuid())
+  organizationId   String   @unique
+  provider         String   @default("AISENSY")          // the adapter in lib/whatsapp/
+  endpoint         String                                 // project-specific URL, editable
+  apiKeyEnc        String?                                // AES-256-GCM, never returned by any API
+  apiKeyLast4      String?                                // the only part ever shown
+  webhookTokenHash String?                                // sha-256 of the URL token (shown once)
+  /// India rates in rupees, ex GST: { MARKETING: 1.09, UTILITY: 0.145, AUTHENTICATION: 0.145 }, and the GST percentage.
+  ratesInr         Json     @default("{}")
+  gstPercent       Decimal  @default(18) @db.Decimal(5, 2)
+  defaultCountry   String   @default("IN")
+  defaultUserName   String   @default("Hire From Us")        // sent as userName when a campaign has no sender name of its own
+  defaultSource     String?                                // sent as source when a campaign has none
+  messagingTier    Int?                                   // unique people per 24 h (250, 2000, 10000, 100000)
+  dailyCap         Int?                                   // our own cap, <= tier
+  sendWindow       Json     @default("{}")                // { MARKETING: ["09:00","20:00"], UTILITY: null } IST
+  testNumbers      String[] @default([])                  // E.164 numbers used for tests before, offered as suggestions (not a restriction)
+  repeatDays       Int      @default(7)                   // "sent this template recently" warning window
+  connectedAt      DateTime?
+  lastOkAt         DateTime?
+  lastError        String?
+  updatedById      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+/// A saved WhatsApp Campaign (the owner's word): the reusable setup of one message. There will be 5 to 6, edited on WhatsApp Campaigns.
+/// Seeded with the three approved ones (Opt in, Prep call, Interview scheduled); the text comes from the owner's AiSensy screens, never guessed.
+model WhatsAppCampaign {
+  id                   String   @id @default(cuid())
+  organizationId       String
+  name                 String                               // "Prep call": what the team sees
+  sheetName            String?                              // the Template-column value that picks this campaign ("Prep Call"), case-insensitive
+  providerCampaignName String                               // AiSensy campaign name, exactly: "prepcall_1", "Opt in"
+  providerTemplate     String?                              // WhatsApp template name, for reference only
+  category             String                               // MARKETING | UTILITY | AUTHENTICATION: decides the rate
+  /// DEFAULT = the organisation key in WhatsAppProvider; OWN = a key kept only for this campaign (another AiSensy project or number)
+  keyMode              String   @default("DEFAULT")
+  apiKeyEnc            String?                              // only with keyMode OWN, encrypted like the provider key (secretBox)
+  apiKeyLast4          String?
+  endpoint             String?                              // only with an own key; null = the provider's endpoint
+  userName             String?                              // sender label sent to AiSensy; null = the provider default
+  source               String?                              // optional `source` sent to AiSensy
+  tagSend              Boolean  @default(false)             // also tag the contact in AiSensy with the send's name
+  repeatDays           Int      @default(0)                 // notice if the same person got this campaign within N days with different details; 0 = off
+  language             String   @default("en")
+  bodyText             String   @db.Text                    // the approved text with {{1}}..{{n}}
+  header               String?
+  footer               String?
+  buttonText           String?
+  /// One entry per {{n}}: { n, col, alias, label, fmt: "asTyped"|"title"|"upper"|"url", prefix, onEmpty: "block"|"text", fallback, example }
+  /// Opt in's {{2}} is { col:"Company", prefix:"New Opportunity from - ", onEmpty:"block" }.
+  params               Json
+  /// DRAFT (not tested yet: tests only) | READY | ARCHIVED. Changing the AiSensy name, the key or the mapping sets it back to DRAFT.
+  status               String   @default("DRAFT")
+  testedAt             DateTime?
+  version              Int      @default(1)
+  createdById          String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  versions WhatsAppCampaignVersion[]
+  sends    WhatsAppSend[]
+
+  @@index([organizationId, status])
+}
+
+/// Every save of a campaign, as it was (the History panel). A send points at the version it used, so editing a campaign later never rewrites the past.
+model WhatsAppCampaignVersion {
+  id         String   @id @default(cuid())
+  campaignId String
+  version    Int
+  snapshot   Json                                           // the campaign row at that save, never any key
+  summary    String?                                        // one line: "Time now sent exactly as typed"
+  savedById  String?
+  createdAt  DateTime @default(now())
+
+  campaign WhatsAppCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, version])
+}
+
+/// A Send: one named run. One paste or upload, one campaign (or a mixed sheet), sent as a unit.
+model WhatsAppSend {
+  id              String    @id @default(cuid())
+  organizationId  String
+  workspaceId     String
+  createdById     String
+  name            String                                    // required, typed by the person: "Prep call 21 Dec, batch A"
+  nameKey         String                                    // trimmed and lower case: no two sends of a company share a name
+  note            String?                                   // free text, shown under the name
+  listLabel       String?                                   // who is on the list: "December shortlist"
+  fileName        String?                                   // the uploaded file's name; null for a paste
+  /// null for a mixed sheet (every row carries its own campaign)
+  campaignId      String?
+  isTest          Boolean   @default(false)                 // tests are named "Test: <campaign>" and never count for "sent recently"
+  /// DRAFT | SCHEDULED | SENDING | PAUSED | COMPLETED | CANCELLED
+  status          String    @default("DRAFT")
+  scheduledAt     DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  /// Why it is waiting, shown as a banner: wallet, key, campaign, outside hours, daily limit...
+  banner          String?
+  bannerKind      String?                                   // WALLET | KEY | CAMPAIGN | ACCOUNT | HOURS | CAP
+  columns         String[]  @default([])                    // the pasted header, in order
+  total           Int       @default(0)
+  readyCount      Int       @default(0)
+  skippedCount    Int       @default(0)
+  estimatedCostInr Decimal? @db.Decimal(12, 4)              // ex GST, at confirm time
+  actualCostInr   Decimal?  @db.Decimal(12, 4)              // delivered + read x the rate used; refreshed as events arrive
+  deliveryTracking String   @default("OFF")                 // OFF until the first real webhook event for this send: ON
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  campaign   WhatsAppCampaign? @relation(fields: [campaignId], references: [id])
+  recipients WhatsAppRecipient[]
+
+  @@unique([organizationId, nameKey])
+  @@index([organizationId, createdAt])
+  @@index([status])
+}
+
+/// One person in one send. `data` keeps the pasted row exactly as typed.
+model WhatsAppRecipient {
+  id              String    @id @default(cuid())
+  sendId          String
+  organizationId  String                                    // copied so duplicate and opt-out checks need no join
+  rowNo           Int                                       // the row's place in the paste (for "duplicate of row 4")
+  campaignId      String                                    // the campaign this row used (a mixed sheet has one per row)
+  campaignVersion Int       @default(1)                     // the version of that campaign it used
+  phoneRaw        String?
+  phoneE164       String?                                   // normalised; null when rejected
+  name            String?
+  data            Json                                      // original row values
+  params          Json?                                     // the ordered strings that were/will be sent
+  renderedText    String?   @db.Text                        // the final message, as it was previewed
+  textHash        String?                                   // hash of phoneE164 + renderedText: "this exact message already went"
+  consentSource   String?
+  /// QUEUED | SENDING | ACCEPTED | DELIVERED | READ | FAILED | SKIPPED | UNCERTAIN
+  status          String    @default("QUEUED")
+  /// Why SKIPPED/FAILED, as a code (BAD_PHONE, MISSING_FIELD, DUPLICATE, OPTED_OUT, RECENT, NOT_ON_WHATSAPP, HELD_BACK, PROVIDER, ...) and in words.
+  reasonCode      String?
+  reason          String?
+  /// Set only for rows that will be sent: (campaignId:phoneE164). Null for skipped rows. Unique per send = the duplicate guard.
+  sendKey         String?
+  sendAgain       Boolean   @default(false)                 // the admin accepted the "sent recently" warning
+  attempts        Int       @default(0)
+  claimedAt       DateTime?
+  providerMessageId String?                                 // AiSensy submitted_message_id
+  rateInr         Decimal?  @db.Decimal(8, 4)               // the rate that applied when it was handed over (ex GST)
+  acceptedAt      DateTime?
+  deliveredAt     DateTime?
+  readAt          DateTime?
+  failedAt        DateTime?
+  repliedAt       DateTime?
+  lastReplyText   String?   @db.Text
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  send WhatsAppSend @relation(fields: [sendId], references: [id], onDelete: Cascade)
+
+  @@unique([sendId, sendKey])
+  @@index([sendId, status])
+  @@index([organizationId, phoneE164, textHash])               // "this exact message already went"
+  @@index([organizationId, phoneE164, campaignId, acceptedAt])  // the "also got this campaign on 12 Dec" notice and the person look-up
+  @@index([providerMessageId])
+}
+
+/// Append-only log of everything the provider tells us (status changes, replies). Never edited, never deleted by the app.
+model WhatsAppEvent {
+  id              String   @id @default(cuid())
+  organizationId  String
+  recipientId     String?                                   // null = unmatched
+  providerMessageId String?
+  kind            String                                    // STATUS | REPLY | UNKNOWN
+  status          String?                                   // delivered | read | failed | ...
+  errorCode       String?
+  occurredAt      DateTime?
+  receivedAt      DateTime @default(now())
+  dedupeKey       String   @unique                          // so a retried webhook is stored once
+  raw             Json                                      // the body exactly as received (size-limited)
+
+  @@index([recipientId, receivedAt])
+  @@index([organizationId, receivedAt])
+  @@index([providerMessageId])
+}
+
+/// One opt-out list for the whole company (not per workspace: no copies, see lib/suppressions/scope.ts).
+model WhatsAppOptOut {
+  id             String   @id @default(cuid())
+  organizationId String
+  phoneE164      String
+  reason         String                                     // STOP_REPLY | PROVIDER | BLOCKED | MANUAL | IMPORTED
+  detail         String?
+  addedById      String?
+  createdAt      DateTime @default(now())
+
+  @@unique([organizationId, phoneE164])
+}
+
+/// Who may use WhatsApp sending. Switched on per person on the Users page by a Super Admin (a Super Admin always has access).
+/// A separate table, not a new column on User: the busy User table stays untouched and replication is not affected by a column the standby lacks.
+model WhatsAppAccess {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String   @unique
+  grantedById    String?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId])
+}

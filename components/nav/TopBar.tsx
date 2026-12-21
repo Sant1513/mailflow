@@ -12,13 +12,13 @@ import { ADMIN_ITEMS, REVIEWER_ITEMS, SETTINGS_ITEM, initials } from '@/componen
 import { FALLBACK_ICON, NAV_ICON } from '@/components/nav/navMeta';
 import { applyTheme, readTheme, THEME_KEY, type ThemePreference } from '@/components/theme/ThemeToggle';
 import { SeasonSwitch } from '@/components/season/SeasonSwitch'; // season
-import { PRODUCT_NAV, PRODUCTS, type NavItem, type Product } from '@/lib/products';
+import { PRODUCT_NAV, PRODUCTS, WHATSAPP_SUPER_ADMIN_ONLY, productsFor, type NavItem } from '@/lib/products';
 
 /**
  * Desktop top bar: search (⌘K / Ctrl+K opens a page finder), the light/dark switch, the
  * notification bell and the profile menu. Phones use the compact bar in AppNav instead.
  */
-export function TopBar({ user }: { user: { name?: string | null; email?: string | null; role: string } }) {
+export function TopBar({ user, whatsapp = false }: { user: { name?: string | null; email?: string | null; role: string }; whatsapp?: boolean }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   useEffect(() => {
@@ -51,7 +51,7 @@ export function TopBar({ user }: { user: { name?: string | null; email?: string 
           <ProfileMenu user={user} />
         </div>
       </div>
-      <AnimatePresence>{paletteOpen && <CommandPalette role={user.role} onClose={() => setPaletteOpen(false)} />}</AnimatePresence>
+      <AnimatePresence>{paletteOpen && <CommandPalette role={user.role} whatsapp={whatsapp} onClose={() => setPaletteOpen(false)} />}</AnimatePresence>
     </div>
   );
 }
@@ -161,7 +161,7 @@ function ProfileMenu({ user }: { user: { name?: string | null; email?: string | 
 }
 
 /** Find any page: type to filter, ↑/↓ to move, Enter to open. */
-function CommandPalette({ role, onClose }: { role: string; onClose: () => void }) {
+function CommandPalette({ role, whatsapp, onClose }: { role: string; whatsapp: boolean; onClose: () => void }) {
   const router = useRouter();
   const pathname = usePathname();
   const [q, setQ] = useState('');
@@ -170,7 +170,9 @@ function CommandPalette({ role, onClose }: { role: string; onClose: () => void }
   const reviewer = role === 'ADMIN' || role === 'SUPER_ADMIN';
   const all = useMemo(() => {
     const out: (NavItem & { group: string })[] = [];
-    (Object.keys(PRODUCT_NAV) as Product[]).forEach((p) => PRODUCT_NAV[p].forEach((i) => out.push({ ...i, group: PRODUCTS[p].name })));
+    productsFor(whatsapp).forEach((p) =>
+      PRODUCT_NAV[p].filter((i) => role === 'SUPER_ADMIN' || !WHATSAPP_SUPER_ADMIN_ONLY.has(i.href)).forEach((i) => out.push({ ...i, group: PRODUCTS[p].name })),
+    );
     if (reviewer) REVIEWER_ITEMS.forEach((i) => out.push({ ...i, group: 'Admin' }));
     out.push({ ...SETTINGS_ITEM, group: 'Account' });
     // Pages reached from inside other pages, so they can be found here too.
@@ -180,7 +182,7 @@ function CommandPalette({ role, onClose }: { role: string; onClose: () => void }
     if (role === 'SUPER_ADMIN') out.push({ href: '/settings/server', label: 'Server (cloud / laptop)', group: 'Super Admin' });
     if (role === 'SUPER_ADMIN') ADMIN_ITEMS.forEach((i) => out.push({ ...i, group: 'Super Admin' }));
     return out;
-  }, [reviewer, role]);
+  }, [reviewer, role, whatsapp]);
   const results = all.filter((i) => `${i.label} ${i.group}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 12);
 
   useEffect(() => input.current?.focus(), []);

@@ -15,6 +15,7 @@ import { NavProgress } from '@/components/nav/NavProgress';
 import { MotionProvider, PageTransition } from '@/components/motion/Motion';
 import { Role } from '@prisma/client';
 import { reviewScope } from '@/lib/permissions/reviewer';
+import { hasWhatsAppAccess } from '@/lib/whatsapp/access';
 import { orgAccessFor, platformContacts } from '@/lib/orgs/status';
 import { OrgGate, type OrgGateInfo } from '@/components/org/OrgGate';
 import '../print.css';
@@ -48,7 +49,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     pendingApprovals = await prisma.campaign.count({ where: { status: 'PENDING_APPROVAL', ...(await reviewScope(session)) } });
   }
 
-  const lastProduct = cookies().get(CURRENT_PRODUCT_COOKIE)?.value;
+  // WhatsApp Sender is a third product only for people a Super Admin switched it on for (the pages and API check again).
+  const whatsapp = await hasWhatsAppAccess(session);
+  const savedProduct = cookies().get(CURRENT_PRODUCT_COOKIE)?.value;
+  const lastProduct = savedProduct === 'whatsapp' && !whatsapp ? 'mail' : savedProduct;
   const user = { name: session.name, email: session.email, image: null, role: session.role };
 
   return (
@@ -62,11 +66,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </a>
         <RouteTitle />
         <NavProgress />
-        <KeyboardShortcuts />
-        <AppNav user={user} pendingApprovals={pendingApprovals} initialProduct={isProduct(lastProduct) ? lastProduct : 'mail'} />
+        <KeyboardShortcuts whatsapp={whatsapp} />
+        <AppNav user={user} pendingApprovals={pendingApprovals} initialProduct={isProduct(lastProduct) ? lastProduct : 'mail'} whatsapp={whatsapp} />
         {/* The page column scrolls on its own (lg) so the floating sidebar and top bar stay put. */}
         <div className="flex min-w-0 flex-1 flex-col lg:h-dvh lg:overflow-y-auto" id="app-scroll">
-          <TopBar user={user} />
+          <TopBar user={user} whatsapp={whatsapp} />
           {session.viewingAs && (
             <div className="lg:px-3 lg:pt-3">
               <ViewAsBanner viewingAs={session.viewingAs} />

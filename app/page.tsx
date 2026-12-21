@@ -4,6 +4,8 @@ import { cookies } from 'next/headers';
 import { getServerSession } from 'next-auth';
 import { authOptions, allowedDomainsLabel } from '@/lib/auth/options';
 import { DEFAULT_PRODUCT_COOKIE, PRODUCTS, isProduct } from '@/lib/products';
+import { getOptionalSession } from '@/lib/auth/session';
+import { hasWhatsAppAccess } from '@/lib/whatsapp/access';
 import { appBaseUrl } from '@/lib/app-url';
 import { getPublicStats } from '@/lib/marketing/stats';
 import { LandingPage } from '@/components/marketing/LandingPage';
@@ -80,6 +82,11 @@ export default async function RootPage() {
   const session = await getServerSession(authOptions);
   if (session?.user) {
     const preferred = cookies().get(DEFAULT_PRODUCT_COOKIE)?.value;
+    // A saved "start in WhatsApp Sender" only counts while it is still switched on for this person.
+    if (preferred === 'whatsapp') {
+      const app = await getOptionalSession();
+      redirect(app && (await hasWhatsAppAccess(app)) ? PRODUCTS.whatsapp.home : '/choose');
+    }
     redirect(isProduct(preferred) ? PRODUCTS[preferred].home : '/choose');
   }
   const stats = await getPublicStats();

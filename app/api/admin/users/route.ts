@@ -4,6 +4,7 @@ import { requireRole } from '@/lib/auth/session';
 import { withErrorHandling } from '@/lib/api/respond';
 import { audit } from '@/lib/audit/log';
 import { Role } from '@prisma/client';
+import { whatsAppAccessIds } from '@/lib/whatsapp/access';
 
 export const GET = withErrorHandling(async () => {
   const session = await requireRole([Role.SUPER_ADMIN]);
@@ -19,6 +20,8 @@ export const GET = withErrorHandling(async () => {
     },
   });
 
+  const withWhatsApp = await whatsAppAccessIds(session.organizationId);
+
   await audit(session, 'ADMIN_VIEW', { targetType: 'UserList' });
 
   return NextResponse.json({
@@ -30,6 +33,8 @@ export const GET = withErrorHandling(async () => {
       status: u.status,
       lastLoginAt: u.lastLoginAt,
       slackUserId: u.slackUserId,
+      /** WhatsApp Sender: 'always' (Super Admin), 'never' (Viewer), else on/off as switched here. */
+      whatsapp: u.role === Role.SUPER_ADMIN ? 'always' : u.role === Role.VIEWER ? 'never' : withWhatsApp.has(u.id) ? 'on' : 'off',
       orgUnit: u.orgUnit,
       workspace: u.ownedWorkspaces[0]
         ? {

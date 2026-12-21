@@ -11,7 +11,7 @@ import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { NotificationBell } from '@/components/nav/NotificationBell';
 import { ProductSwitcher } from '@/components/nav/ProductSwitcher';
 import { FALLBACK_ICON, MAIL_GROUPS, NAV_ICON } from '@/components/nav/navMeta';
-import { PRODUCT_NAV, PRODUCTS, activeNavHref, productForPath, type NavItem, type Product } from '@/lib/products';
+import { PRODUCT_NAV, PRODUCTS, WHATSAPP_SUPER_ADMIN_ONLY, activeNavHref, productForPath, productsFor, type NavItem, type Product } from '@/lib/products';
 import { rememberVisit } from '@/lib/products-client';
 import { carryQuery, withFilterQuery } from '@/lib/home/filters';
 
@@ -54,7 +54,7 @@ interface Group {
 
 /** The product's pages in groups (Mail has named groups; anything unlisted goes in "More"). */
 function productGroups(product: Product, items: NavItem[]): Group[] {
-  if (product !== 'mail') return [{ label: PRODUCTS[product].name, items }];
+  if (product !== 'mail') return items.length ? [{ label: PRODUCTS[product].name, items }] : [];
   const used = new Set<string>();
   const groups = MAIL_GROUPS.map((g) => ({
     label: g.label,
@@ -73,9 +73,12 @@ export function AppNav({
   user,
   pendingApprovals = 0,
   initialProduct = 'mail',
+  whatsapp = false,
 }: {
   user: { name?: string | null; email?: string | null; image?: string | null; role: string };
   pendingApprovals?: number;
+  /** WhatsApp Sender is switched on for this person (decided on the server): the third tab and its pages show. */
+  whatsapp?: boolean;
   /** The product last used (from a cookie), for shared pages like Settings. */
   initialProduct?: Product;
 }) {
@@ -91,7 +94,11 @@ export function AppNav({
   // Product pages decide the product; shared pages keep the one you came from.
   const [lastProduct, setLastProduct] = useState<Product>(initialProduct);
   const product = productForPath(pathname) ?? lastProduct;
-  const productItems = PRODUCT_NAV[product];
+  const available = productsFor(whatsapp);
+  // Someone without WhatsApp access who opens a /whatsapp link sees the "not switched on" page, not its menu.
+  const productItems = PRODUCT_NAV[product].filter(
+    (i) => (product !== 'whatsapp' || whatsapp) && (isSuperAdmin || !WHATSAPP_SUPER_ADMIN_ONLY.has(i.href)),
+  );
   const groups: Group[] = [
     ...productGroups(product, productItems),
     // Only Approvals carries the pending count (it used to show on every admin item).
@@ -180,7 +187,7 @@ export function AppNav({
         </div>
         {!collapsed && (
           <div className="px-3 pb-2">
-            <ProductSwitcher current={product} />
+            <ProductSwitcher current={product} available={available} />
           </div>
         )}
         {links(collapsed, 'nav-pill-desktop')}
@@ -201,8 +208,8 @@ export function AppNav({
       <header className="glass-nav sticky top-0 z-30 flex h-14 items-center justify-between gap-2 px-4 lg:hidden">
         <div className="flex min-w-0 items-center gap-3">
           {logo(true)}
-          <div className="w-36 shrink-0">
-            <ProductSwitcher current={product} compact />
+          <div className={whatsapp ? 'w-44 shrink-0' : 'w-36 shrink-0'}>
+            <ProductSwitcher current={product} compact available={available} />
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -237,7 +244,7 @@ export function AppNav({
                 </button>
               </div>
               <div className="px-3 pb-2">
-                <ProductSwitcher current={product} />
+                <ProductSwitcher current={product} available={available} />
               </div>
               {links(false, 'nav-pill-mobile')}
               <div className="space-y-2 border-t border-border-subtle px-4 py-3">

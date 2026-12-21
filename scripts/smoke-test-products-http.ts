@@ -1,5 +1,5 @@
 /**
- * Mail / Sign product split — HTTP smoke test. A throwaway user + session is
+ * Mail / Sign / WhatsApp Sender product split — HTTP smoke test. A throwaway user + session is
  * created, the entry redirects, the chooser and each product's sidebar are
  * checked over HTTP, then everything is deleted.
  *
@@ -32,7 +32,7 @@ async function get(path: string, cookie: string | null) {
   return { status: res.status, location: res.headers.get('location') ?? '', text: await res.text() };
 }
 
-const sidebarOf = (html: string) => (/aria-label="(Mail|Sign) navigation"/.exec(html)?.[1] ?? null);
+const sidebarOf = (html: string) => (/aria-label="(Mail|Sign|WhatsApp Sender) navigation"/.exec(html)?.[1] ?? null);
 
 /** Removes fixture users left behind by earlier KEEP_SESSION runs. */
 async function removeLeftoverFixtures() {
@@ -109,11 +109,48 @@ async function main() {
 
     const sign = await get('/documents', auth);
     check('Sign sidebar lists Sign items only', sign.text.includes('href="/documents/bulk"') && !sign.text.includes('href="/campaigns"'));
-    check('Sign pages are branded MailFlow Sign', sign.text.includes('MailFlow <!-- -->Sign') || sign.text.includes('MailFlow Sign'));
+    check('Sign pages are branded MailFlow Sign', /MailFlow\s*(<!-- -->)?\s*·?\s*(<!-- -->)?\s*Sign/.test(sign.text));
     const mail = await get('/dashboard', auth);
     check('Mail sidebar lists Mail items only', mail.text.includes('href="/campaigns"') && !mail.text.includes('href="/documents/bulk"'));
     check('switcher is on every page', sign.text.includes('aria-label="Product"') && mail.text.includes('aria-label="Product"'));
+
+    console.log('\nWhatsApp Sender (third product, only for people it is switched on for)');
+    check('without the switch the chooser offers only Mail and Sign', !chooser.text.includes('Open WhatsApp Sender'));
+    check('without the switch the switcher has no WhatsApp tab', !mail.text.includes('Switch to WhatsApp Sender'));
+    const closed = await get('/whatsapp', auth);
+    check('without the switch /whatsapp says it is not switched on', closed.status === 200 && closed.text.includes('Not switched on for you') && !closed.text.includes('href="/whatsapp/send"'), { status: closed.status });
+    const closedApi = await get('/api/whatsapp/campaigns', auth);
+    check('without the switch the WhatsApp API answers 403', closedApi.status === 403, closedApi.status);
+    const closedPref = await get('/', `${auth}; mf_default_product=whatsapp`);
+    check('a saved "start in WhatsApp" without the switch falls back to the chooser', closedPref.location.endsWith('/choose'), closedPref.location);
+    const closedShared = await get('/settings', `${auth}; mf_product=whatsapp`);
+    check('a shared page after WhatsApp without the switch shows the Mail sidebar', sidebarOf(closedShared.text) === 'Mail', sidebarOf(closedShared.text));
+
+    await prisma.whatsAppAccess.create({ data: { organizationId: org.id, userId: user.id } });
+    const open = await get('/choose', auth);
+    check('with the switch the chooser offers WhatsApp Sender', open.text.includes('Open WhatsApp Sender'));
+    const wa = await get('/whatsapp', auth);
+    check('with the switch /whatsapp shows the WhatsApp Sender sidebar', wa.status === 200 && sidebarOf(wa.text) === 'WhatsApp Sender', { status: wa.status, sidebar: sidebarOf(wa.text) });
+    check('the sidebar lists New send, Sends and Campaigns', wa.text.includes('href="/whatsapp/send"') && wa.text.includes('href="/whatsapp/campaigns"'));
+    check('an Operator does not see Setup (Super Admin only)', !wa.text.includes('href="/whatsapp/setup"'));
+    const mailAfter = await get('/dashboard', auth);
+    check('the Mail switcher now has a WhatsApp Sender tab', mailAfter.text.includes('Switch to WhatsApp Sender'));
+    const waCampaigns = await get('/whatsapp/campaigns', auth);
+    check('Campaigns page opens', waCampaigns.status === 200 && sidebarOf(waCampaigns.text) === 'WhatsApp Sender', waCampaigns.status);
+    const waSend = await get('/whatsapp/send', auth);
+    check('New send page opens', waSend.status === 200 && sidebarOf(waSend.text) === 'WhatsApp Sender', waSend.status);
+    const setup = await get('/whatsapp/setup', auth);
+    check('Setup tells an Operator it is for Super Admins', setup.status === 200 && setup.text.includes('Super Admin'), setup.status);
+    const setupApi = await get('/api/whatsapp/setup', auth);
+    check('the Setup API is 403 for an Operator even with the switch', setupApi.status === 403, setupApi.status);
+    const prefWa = await get('/', `${auth}; mf_default_product=whatsapp`);
+    check('saved choice "whatsapp" opens WhatsApp Sender', prefWa.location.endsWith('/whatsapp'), prefWa.location);
+    const sharedWa = await get('/settings', `${auth}; mf_product=whatsapp`);
+    check('a shared page after WhatsApp keeps the WhatsApp sidebar', sidebarOf(sharedWa.text) === 'WhatsApp Sender', sidebarOf(sharedWa.text));
+    const hook = await fetch(`${BASE_URL}/api/webhooks/whatsapp?token=whk_not_a_real_token_0123456789`, { method: 'POST', body: '{}' });
+    check('the delivery webhook refuses a wrong token', hook.status === 401, hook.status);
   } finally {
+    await prisma.whatsAppAccess.deleteMany({ where: { userId: user.id } });
     if (process.env.KEEP_SESSION === '1') {
       console.log(`\nKEEP_SESSION: fixture user ${user.email} left in place. Cookie: ${SESSION_COOKIE}=${sessionToken}`);
     } else {

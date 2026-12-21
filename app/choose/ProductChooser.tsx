@@ -9,9 +9,10 @@ import { ProductIcon } from '@/components/nav/ProductSwitcher';
 const FEATURES: Record<Product, string[]> = {
   mail: ['Campaigns with approvals', 'Inbox and replies', 'Contacts and data', 'Automations and reports'],
   sign: ['Send a document for signature', 'Bulk send from a CSV', 'Multiple signers and signature placement', 'Templates and tracking'],
+  whatsapp: ['Saved campaigns with their AiSensy template', 'Paste or upload a sheet, check every message first', 'Every send named, with results and cost', 'Test to your own number, retry, export'],
 };
 
-export function ProductChooser({ savedDefault }: { savedDefault: Product | null }) {
+export function ProductChooser({ savedDefault, products }: { savedDefault: Product | null; products: Product[] }) {
   const router = useRouter();
   const [remember, setRemember] = useState(savedDefault !== null);
   const [going, setGoing] = useState<Product | null>(null);
@@ -25,8 +26,8 @@ export function ProductChooser({ savedDefault }: { savedDefault: Product | null 
 
   return (
     <>
-      <div className="mt-8 grid gap-4 sm:grid-cols-2">
-        {(Object.keys(PRODUCTS) as Product[]).map((product) => {
+      <div className={`mt-8 grid gap-4 sm:grid-cols-2 ${products.length > 2 ? 'lg:grid-cols-3' : ''}`}>
+        {products.map((product) => {
           const p = PRODUCTS[product];
           return (
             <button

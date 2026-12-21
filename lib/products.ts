@@ -1,11 +1,12 @@
 /**
- * MailFlow ships two products behind one sign-in: Mail (campaigns, inbox,
- * contacts…) and Sign (e-signature). This module is the single source of
+ * MailFlow ships three products behind one sign-in: Mail (campaigns, inbox,
+ * contacts…), Sign (e-signature) and WhatsApp Sender (named WhatsApp sends from
+ * saved campaigns; only for people a Super Admin switched it on for). This module is the single source of
  * truth for which routes belong to which product. Shared pages (settings,
  * approvals, admin) belong to neither and keep whichever product you came from.
  */
 
-export type Product = 'mail' | 'sign';
+export type Product = 'mail' | 'sign' | 'whatsapp';
 
 export const PRODUCTS: Record<Product, { name: string; home: string; tagline: string }> = {
   mail: {
@@ -18,7 +19,20 @@ export const PRODUCTS: Record<Product, { name: string; home: string; tagline: st
     home: '/documents',
     tagline: 'Send documents for e-signature, one-off or in bulk',
   },
+  whatsapp: {
+    name: 'WhatsApp Sender',
+    home: '/whatsapp',
+    tagline: 'Named WhatsApp sends from saved campaigns, with checks and results',
+  },
 };
+
+/** The products everybody has. WhatsApp Sender is added only for people it is switched on for (lib/whatsapp/access.ts). */
+export const OPEN_PRODUCTS: Product[] = ['mail', 'sign'];
+
+/** The products one person may open. Pages and API routes check the same rule on the server: a hidden tab is not protection. */
+export function productsFor(hasWhatsApp: boolean): Product[] {
+  return hasWhatsApp ? [...OPEN_PRODUCTS, 'whatsapp'] : [...OPEN_PRODUCTS];
+}
 
 export interface NavItem {
   href: string;
@@ -54,7 +68,17 @@ export const SIGN_NAV: NavItem[] = [
   { href: '/documents/analytics', label: 'Analytics' },
 ];
 
-export const PRODUCT_NAV: Record<Product, NavItem[]> = { mail: MAIL_NAV, sign: SIGN_NAV };
+export const WHATSAPP_NAV: NavItem[] = [
+  { href: '/whatsapp/send', label: 'New send' },
+  { href: '/whatsapp', label: 'Sends' },
+  { href: '/whatsapp/campaigns', label: 'Campaigns' },
+  { href: '/whatsapp/setup', label: 'Setup' },
+];
+
+/** Setup holds the key and the rates: only a Super Admin sees it in the menu (the page and its API check again). */
+export const WHATSAPP_SUPER_ADMIN_ONLY = new Set(['/whatsapp/setup']);
+
+export const PRODUCT_NAV: Record<Product, NavItem[]> = { mail: MAIL_NAV, sign: SIGN_NAV, whatsapp: WHATSAPP_NAV };
 
 const MAIL_PREFIXES = [
   '/quick-send', '/quick-send-follow-up', '/home', '/dashboard', '/inbox', '/data', '/contacts', '/campaigns', '/templates',
@@ -71,6 +95,7 @@ function underPrefix(pathname: string, prefix: string): boolean {
 export function productForPath(pathname: string | null | undefined): Product | null {
   if (!pathname) return null;
   const path = pathname.split(/[?#]/)[0]!.replace(/\/+$/, '') || '/';
+  if (underPrefix(path, '/whatsapp')) return 'whatsapp';
   if (path === '/documents') return 'sign';
   if (path.startsWith('/documents/')) {
     // /documents/library and /documents/<pdf id> are the campaign PDF tools (Mail);
@@ -82,7 +107,7 @@ export function productForPath(pathname: string | null | undefined): Product | n
 }
 
 export function isProduct(value: unknown): value is Product {
-  return value === 'mail' || value === 'sign';
+  return value === 'mail' || value === 'sign' || value === 'whatsapp';
 }
 
 /** The nav item for the current page: the longest href that contains it. */

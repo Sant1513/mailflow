@@ -13,9 +13,10 @@ const SHORTCUTS = [
   { keys: 'g m', description: 'Switch to Mail' },
   { keys: 'g e', description: 'Switch to Sign (e-signature)' },
 ];
+const WHATSAPP_SHORTCUT = { keys: 'g w', description: 'Switch to WhatsApp Sender' };
 
 /** Keyboard shortcuts for the app shell. Chords like "g i" have a 1.5 s window. */
-export function KeyboardShortcuts() {
+export function KeyboardShortcuts({ whatsapp = false }: { whatsapp?: boolean }) {
   const router = useRouter();
   const [showHelp, setShowHelp] = useState(false);
   const pendingG = useRef(false);
@@ -54,6 +55,11 @@ export function KeyboardShortcuts() {
           case 's': router.push('/settings'); return;
           case 'm': markCurrentProduct('mail'); router.push(lastPathFor('mail')); return;
           case 'e': markCurrentProduct('sign'); router.push(lastPathFor('sign')); return;
+          case 'w':
+            if (!whatsapp) break; // not switched on for this person: the key does nothing
+            markCurrentProduct('whatsapp');
+            router.push(lastPathFor('whatsapp'));
+            return;
         }
         // Unknown second key — fall through to normal handling.
       }
@@ -77,7 +83,7 @@ export function KeyboardShortcuts() {
       document.removeEventListener('keydown', onKeyDown);
       clearChord();
     };
-  }, [router]);
+  }, [router, whatsapp]);
 
   // Close help modal on outside click.
   useEffect(() => {
@@ -119,7 +125,7 @@ export function KeyboardShortcuts() {
             </tr>
           </thead>
           <tbody>
-            {SHORTCUTS.map(({ keys, description }) => (
+            {(whatsapp ? [...SHORTCUTS, WHATSAPP_SHORTCUT] : SHORTCUTS).map(({ keys, description }) => (
               <tr key={keys} className="border-b border-border-subtle last:border-0">
                 <td className="py-2 pr-4">
                   <span className="inline-flex gap-1">

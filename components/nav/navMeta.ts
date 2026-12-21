@@ -32,6 +32,9 @@ import {
   Network,
   Workflow,
   Zap,
+  MessageCircle,
+  ListChecks,
+  Plug,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -63,6 +66,10 @@ export const NAV_ICON: Record<string, LucideIcon> = {
   '/documents/bulk': FileStack,
   '/documents/templates': PenLine,
   '/documents/analytics': BarChart3,
+  '/whatsapp/send': Send,
+  '/whatsapp': MessageCircle,
+  '/whatsapp/campaigns': ListChecks,
+  '/whatsapp/setup': Plug,
   '/approvals': CheckCircle2,
   '/recruiter-send': Send,
   '/recruiter-follow-up': Reply,
