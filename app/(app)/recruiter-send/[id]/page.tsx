@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import Link from '@/components/ui/AppLink';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { STATUS_STYLE, stripRe } from '@/lib/recruiterSend/ui';
+import { STATUS_STYLE, roundLabel, stripRe } from '@/lib/recruiterSend/ui';
 import { OPENS_EXPLAINED } from '@/lib/recruiterSend/opens';
 import { MessageEditor, type MessageEditorHandle } from '@/components/editor/MessageEditor';
 import { FollowUpAudience, FollowUpTypeChoice, MailboxDownChoice, OriginalEmail, type FollowUpContext } from '@/components/recruiter-send/FollowUpPanel';
@@ -491,7 +491,7 @@ export default function RecruiterSendPage({ params }: { params: { id: string } }
           )}
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span className={`rounded px-1.5 py-0.5 ${STATUS_STYLE[b.status] ?? ''}`}>{b.status.toLowerCase()}</span>
-            {isFollowUp && <span className="rounded bg-sky-100 px-1.5 py-0.5 text-sky-900 dark:bg-sky-950 dark:text-sky-100">Follow-up · round {b.round}</span>}
+            {isFollowUp && <span className="rounded bg-sky-100 px-1.5 py-0.5 text-sky-900 dark:bg-sky-950 dark:text-sky-100">{roundLabel(b.round ?? 2)}</span>}
             <span>{b.mode === 'BCC' ? 'BCC groups' : 'Individual copies'}</span>
             {['SENDING', 'SCHEDULED', 'PAUSED'].includes(b.status) && (
               <span className={b.runOn === 'laptop' ? 'rounded bg-sky-100 px-1.5 py-0.5 text-sky-900 dark:bg-sky-950 dark:text-sky-100' : undefined}>

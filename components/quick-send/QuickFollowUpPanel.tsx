@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import Link from '@/components/ui/AppLink';
 import { NO_REPLY, SEGMENTS, type Segment } from '@/components/recruiter-send/FollowUpPanel';
 import { fmtDate } from '@/lib/format';
+import { roundLabel } from '@/lib/recruiterSend/ui';
 
 /** Pieces of the Quick Send screen in follow-up mode: the earlier email and who gets the follow-up. */
 
@@ -38,7 +39,7 @@ export function OriginalQuickEmail({ detail }: { detail: FollowUpDetail }) {
     <details className="rounded-lg border bg-card" open>
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-4 py-3 text-sm">
         <span className="font-semibold">The email you are following up</span>
-        <span className="rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-900 dark:bg-sky-950 dark:text-sky-100">Round {p.round}</span>
+        <span className="rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-900 dark:bg-sky-950 dark:text-sky-100">{roundLabel(p.round)}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">“{p.subject}” · sent {fmtDate(p.finishedAt)}</span>
       </summary>
       <div className="space-y-2 border-t px-4 pb-4 pt-3 text-sm">
@@ -51,10 +52,10 @@ export function OriginalQuickEmail({ detail }: { detail: FollowUpDetail }) {
         <iframe title="The earlier email" sandbox="" srcDoc={p.html} className="h-64 w-full rounded border bg-white" />
         {detail.chain.length > 1 && (
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-muted-foreground">All rounds:</span>
+            <span className="text-muted-foreground">The emails so far:</span>
             {detail.chain.map((c) => (
               <Link key={c.id} href={`/campaigns/${c.id}`} className={`rounded px-1.5 py-0.5 ring-1 ring-border hover:bg-elevated ${c.current ? 'bg-primary text-primary-foreground ring-primary' : ''}`}>
-                Round {c.round} <span className="opacity-70">{c.status.toLowerCase().replace(/_/g, ' ')}</span>
+                {roundLabel(c.round)} <span className="opacity-70">{c.status.toLowerCase().replace(/_/g, ' ')}</span>
               </Link>
             ))}
           </div>

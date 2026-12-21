@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from '@/components/ui/AppLink';
 import { toast } from 'sonner';
-import { STATUS_STYLE } from '@/lib/recruiterSend/ui';
+import { STATUS_STYLE, plainSendName, roundLabel } from '@/lib/recruiterSend/ui';
 import { fmtDate } from '@/lib/format';
 
 /** Pieces of a follow-up's page: the earlier email, who gets it, and what to do if its mailbox is down. */
@@ -25,7 +25,7 @@ export function OriginalEmail({ context }: { context: FollowUpContext }) {
     <details className="rounded-lg border bg-card" open>
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2.5 text-sm">
         <span className="font-semibold">The email you are following up</span>
-        <span className="rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-900 dark:bg-sky-950 dark:text-sky-100">Round {p.round}</span>
+        <span className="rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-900 dark:bg-sky-950 dark:text-sky-100">{roundLabel(p.round)}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">“{p.subject}”{sentOn ? ` · sent ${fmtDate(sentOn)}` : ''}</span>
       </summary>
       <div className="space-y-2 border-t px-3 pb-3 pt-2 text-sm">
@@ -39,10 +39,10 @@ export function OriginalEmail({ context }: { context: FollowUpContext }) {
         <iframe title="The earlier email" sandbox="" srcDoc={p.html} className="h-72 w-full rounded border bg-white" />
         {context.chain.length > 1 && (
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-muted-foreground">All rounds:</span>
+            <span className="text-muted-foreground">The emails so far:</span>
             {context.chain.map((c) => (
-              <Link key={c.id} href={c.round > 1 ? `/recruiter-follow-up/${c.id}` : `/recruiter-send/${c.id}`} className={`rounded px-1.5 py-0.5 ring-1 ring-border hover:bg-elevated ${c.current ? 'bg-primary text-primary-foreground ring-primary' : ''}`}>
-                Round {c.round} <span className={`ml-1 rounded px-1 ${STATUS_STYLE[c.status] ?? ''}`}>{c.status.toLowerCase()}</span>
+              <Link key={c.id} href={c.round > 1 ? `/recruiter-follow-up/${c.id}` : `/recruiter-send/${c.id}`} title={plainSendName(c.name)} className={`rounded px-1.5 py-0.5 ring-1 ring-border hover:bg-elevated ${c.current ? 'bg-primary text-primary-foreground ring-primary' : ''}`}>
+                {roundLabel(c.round)} <span className={`ml-1 rounded px-1 ${STATUS_STYLE[c.status] ?? ''}`}>{c.status.toLowerCase()}</span>
               </Link>
             ))}
           </div>
@@ -60,7 +60,7 @@ interface AudienceData { segments: Segment[]; counts: Counts; selected: number; 
 export const SEGMENTS: { key: Segment; label: string; hint: string }[] = [
   { key: 'NO_REPLY_OPENED', label: 'No reply, opened it', hint: 'Opened the last email (individual copies only)' },
   { key: 'NO_REPLY_UNOPENED', label: 'No reply, did not open it', hint: 'Did not open the last email (individual copies only)' },
-  { key: 'NO_REPLY_UNKNOWN', label: 'No reply, opens unknown', hint: 'The last email went out in BCC, so opens are not tracked per person' },
+  { key: 'NO_REPLY_UNKNOWN', label: 'No reply (open not tracked)', hint: 'The last email went out in BCC, so we cannot tell who opened it' },
   { key: 'REPLIED', label: 'Already replied', hint: 'Answered this or an earlier email' },
 ];
 export const NO_REPLY: Segment[] = ['NO_REPLY_OPENED', 'NO_REPLY_UNOPENED', 'NO_REPLY_UNKNOWN'];
@@ -273,11 +273,11 @@ export function FollowUpTypeChoice({ value, onChange, disabled }: { value: 'THRE
       <p className="text-xs font-medium">How do you want to send this follow-up?</p>
       <label className="flex items-start gap-2 text-sm">
         <input type="radio" name={group} className="mt-1" checked={value === 'THREAD'} onChange={() => onChange('THREAD')} />
-        <span>On the same thread <span className="text-xs text-muted-foreground">— a reply under the original email in the same Gmail conversation, from the mailbox that sent it, with the same subject (the subject is kept as it was)</span></span>
+        <span>As a reply in the same conversation <span className="text-xs text-muted-foreground">— shows under your earlier email in Gmail, sent from the same mailbox, same subject (recommended)</span></span>
       </label>
       <label className="flex items-start gap-2 text-sm">
         <input type="radio" name={group} className="mt-1" checked={value === 'NEW'} onChange={() => onChange('NEW')} />
-        <span>Individual new email <span className="text-xs text-muted-foreground">— a separate email, its own conversation, with a subject you can change; goes out from any mailbox you tick</span></span>
+        <span>As a new email <span className="text-xs text-muted-foreground">— its own conversation, you can change the subject, goes out from any mailbox you tick</span></span>
       </label>
     </fieldset>
   );

@@ -5,6 +5,7 @@ import Link from '@/components/ui/AppLink';
 import { LoadingScreen } from '@/components/loading/LoadingScreen';
 import { fmtDate, fmtDateTime } from '@/lib/format';
 import { TruncationNote } from '@/components/ui/TruncationNote';
+import { roundLabel } from '@/lib/recruiterSend/ui';
 
 interface Source {
   id: string; name: string; subject: string; round: number; status: string; finishedAt: string;
@@ -80,8 +81,8 @@ export default function QuickSendFollowUpList() {
                       <tr key={s.id} className="border-t border-border-subtle align-top">
                         <td className="px-3 py-2">
                           <Link href={`/campaigns/${s.id}`} className="font-medium hover:text-primary">{s.name}</Link>
-                          {s.round > 1 && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-900 dark:bg-sky-950 dark:text-sky-100">Round {s.round}</span>}
-                          {s.followUps > 0 && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{s.followUps} follow-up{s.followUps === 1 ? '' : 's'} made</span>}
+                          <span className={`ml-2 rounded px-1.5 py-0.5 text-xs ${s.round > 1 ? 'bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-100' : 'bg-muted text-muted-foreground'}`}>{roundLabel(s.round)}</span>
+                          {s.followUps > 0 && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground" title="A follow-up to this send has been started or sent">Followed up{s.followUps > 1 ? ` ${s.followUps}×` : ''}</span>}
                           <div className="text-xs text-muted-foreground">{s.subject || '(no subject)'}</div>
                         </td>
                         <td className="whitespace-nowrap px-3 py-2">{fmtDate(s.finishedAt)}</td>
@@ -121,7 +122,7 @@ export default function QuickSendFollowUpList() {
                       <tr key={f.id} className="border-t border-border-subtle align-top">
                         <td className="px-3 py-2">
                           <Link href={`/campaigns/${f.id}`} className="font-medium hover:text-primary">{f.name}</Link>
-                          <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-900 dark:bg-sky-950 dark:text-sky-100">Round {f.round}</span>
+                          <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-900 dark:bg-sky-950 dark:text-sky-100">{roundLabel(f.round)}</span>
                           <div className="text-xs text-muted-foreground">{f.subject}{f.parentName ? ` · follows “${f.parentName}”` : ''} · {fmtDate(f.createdAt)}</div>
                         </td>
                         <td className="px-3 py-2 text-xs">
