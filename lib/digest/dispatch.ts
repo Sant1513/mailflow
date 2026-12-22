@@ -24,7 +24,7 @@ async function postReport(organizationId: string, kind: 'daily' | 'weekly', a: D
     const fromYmd = new Date(a.from.getTime() + 330 * 60_000).toISOString().slice(0, 10);
     const link = `${appBaseUrl()}/admin/organization?lfrom=${fromYmd}&lto=${a.ymd}`;
     const text = `*${test ? '[Test] ' : ''}${kind === 'weekly' ? 'Weekly' : 'Daily'} report · ${dailyLabel(a)}*
-${t.emails.toLocaleString('en-IN')} emails · ${t.failed.toLocaleString('en-IN')} failed · ${a.inboxTotal.received.toLocaleString('en-IN')} replies · <${link}|Open dashboard>`;
+${t.emails.toLocaleString('en-IN')} emails · ${t.failed.toLocaleString('en-IN')} failed · ${a.inboxTotal.received.toLocaleString('en-IN')} replies${a.whatsapp ? ` · ${a.whatsapp.messages.toLocaleString('en-IN')} WhatsApp` : ''} · <${link}|Open dashboard>`;
     return await postReportImage(organizationId, { channel, text, filename: `mailflow-${kind}-report-${a.ymd}.png`, bytes: img.bytes, fallback });
   } catch (err) {
     // The picture could not be drawn: say why (it used to be silent, so a picture that never came went unnoticed), and send the text report.

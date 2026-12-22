@@ -11,7 +11,7 @@ import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { NotificationBell } from '@/components/nav/NotificationBell';
 import { ProductSwitcher } from '@/components/nav/ProductSwitcher';
 import { FALLBACK_ICON, MAIL_GROUPS, NAV_ICON } from '@/components/nav/navMeta';
-import { PRODUCT_NAV, PRODUCTS, WHATSAPP_SUPER_ADMIN_ONLY, activeNavHref, productForPath, productsFor, type NavItem, type Product } from '@/lib/products';
+import { PRODUCT_NAV, PRODUCTS, WHATSAPP_SUPER_ADMIN_ONLY, activeNavHref, productForPath, productsFor, showsReviewerItems, superAdminItemsFor, type NavItem, type Product } from '@/lib/products';
 import { rememberVisit } from '@/lib/products-client';
 import { carryQuery, withFilterQuery } from '@/lib/home/filters';
 
@@ -102,9 +102,10 @@ export function AppNav({
   const groups: Group[] = [
     ...productGroups(product, productItems),
     // Only Approvals carries the pending count (it used to show on every admin item).
-    ...(isReviewer ? [{ label: 'Admin', items: REVIEWER_ITEMS.map((i) => (i.href === '/approvals' ? { ...i, badge: pendingApprovals } : i)) }] : []),
+    // Mail's reviewer pages mean nothing inside WhatsApp Sender, and only the Super Admin pages that run it are kept there.
+    ...(isReviewer && showsReviewerItems(product) ? [{ label: 'Admin', items: REVIEWER_ITEMS.map((i) => (i.href === '/approvals' ? { ...i, badge: pendingApprovals } : i)) }] : []),
     { label: 'Account', items: [SETTINGS_ITEM] },
-    ...(isSuperAdmin ? [{ label: 'Super Admin', items: ADMIN_ITEMS }] : []),
+    ...(isSuperAdmin ? [{ label: 'Super Admin', items: superAdminItemsFor(product, ADMIN_ITEMS) }] : []),
   ];
   const activeHref = activeNavHref(pathname, groups.flatMap((g) => g.items));
 
@@ -213,7 +214,8 @@ export function AppNav({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <NotificationBell compact />
+          {/* The bell lists Mail's replies and alerts: not shown inside WhatsApp Sender. */}
+          {product !== 'whatsapp' && <NotificationBell compact />}
           <button
             onClick={() => setOpen(true)}
             aria-label="Open menu"

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { utcTimestamp } from '@/lib/db/utcTimestamp';
 import { ledgerReport, type LedgerReport, type LedgerSource } from '@/lib/analytics/sendLedger';
+import { collectWhatsAppActivity, type WhatsAppActivity } from '@/lib/digest/whatsappActivity';
 
 /**
  * The daily report (8 PM IST, Monday to Friday): everything sent since the last report, by
@@ -139,10 +140,12 @@ export interface DailyActivity {
   pairs: LedgerReport['borrowedPairs'];
   inbox: InboxRow[];
   inboxTotal: Omit<InboxRow, 'userId' | 'name' | 'email' | 'image'>;
+  /** WhatsApp Sender messages of the window, kept apart from the email numbers; absent when there were none (or they could not be read). */
+  whatsapp?: WhatsAppActivity | null;
 }
 
 export function hasActivity(a: DailyActivity): boolean {
-  return a.totals.emails > 0 || a.inboxTotal.received > 0 || a.inboxTotal.closed > 0;
+  return a.totals.emails > 0 || a.inboxTotal.received > 0 || a.inboxTotal.closed > 0 || (a.whatsapp?.messages ?? 0) > 0;
 }
 
 interface Msg { cid: string; uid: string | null; created: Date; dir: string; at: Date }
@@ -202,7 +205,7 @@ export async function collectDailyActivity(organizationId: string, window: Repor
   const from30 = new Date(to.getTime() - 30 * DAY_MS);
   const noise = Prisma.sql`m."classification"::text <> ALL(${NOISE}::text[])`;
 
-  const [ledger, msgs, pendingRows, closedRows] = await Promise.all([
+  const [ledger, msgs, pendingRows, closedRows, whatsapp] = await Promise.all([
     ledgerReport({ organizationId, from, to }),
     // Every conversation message of the last 30 days (oldest first), for received counts and response times.
     prisma.$queryRaw<Msg[]>`
@@ -224,6 +227,8 @@ export async function collectDailyActivity(organizationId: string, window: Repor
     // Closed (resolved/closed) during the day, credited to the person the conversation is assigned to. INS-16: from Conversation.resolvedAt
     // (set the moment it is resolved); a conversation resolved before that column existed (resolvedAt NULL) still counts from its audit row.
     closedConversations(organizationId, from, to),
+    // WhatsApp Sender (never throws: a problem there must not cost the report).
+    collectWhatsAppActivity(organizationId, from, to),
   ]);
 
   // Per person: received (incoming on the day), response times (day and 30 days).
@@ -331,6 +336,7 @@ export async function collectDailyActivity(organizationId: string, window: Repor
     pairs: ledger.borrowedPairs,
     inbox,
     inboxTotal,
+    whatsapp,
   };
 }
 

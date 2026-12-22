@@ -62,6 +62,7 @@ function jsonLd(base: string) {
           'Shared inbox with AI triage',
           'Automations and two-way Google Sheets sync',
           'Bulk e-signature with signing order',
+          'WhatsApp template sends from a checked sheet, with a cost estimate',
           'Daily and weekly reports in email and Slack',
         ],
         author: { '@type': 'Person', name: CREATOR, affiliation: { '@id': org['@id'] } },

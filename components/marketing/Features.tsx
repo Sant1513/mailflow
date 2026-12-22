@@ -10,8 +10,12 @@ import {
   FileUp,
   Inbox,
   BellRing,
+  ListChecks,
+  MessageCircle,
+  Receipt,
   Rocket,
   Sheet,
+  ShieldCheck,
   Users,
   Workflow,
   Zap,
@@ -20,7 +24,9 @@ import {
 import { EASE_OUT, Reveal } from './Reveal';
 import { LIFT } from './scroll';
 
-type Product = 'mail' | 'sign';
+type Product = 'mail' | 'sign' | 'whatsapp';
+const PRODUCT_ORDER: Product[] = ['mail', 'sign', 'whatsapp'];
+const PRODUCT_LABEL: Record<Product, string> = { mail: 'MailFlow Mail', sign: 'MailFlow Sign', whatsapp: 'WhatsApp Sender' };
 type Tile = { icon: LucideIcon; title: string; body: string; span?: string; art?: React.ReactNode };
 
 /* ---------- Tiny illustrations (play once when first seen; static with reduced motion) ---------- */
@@ -228,6 +234,17 @@ const SIGN: Tile[] = [
   },
 ];
 
+const WHATSAPP: Tile[] = [
+  { icon: MessageCircle, title: 'Fixed, approved templates', body: 'Opt in, Prep call and Interview scheduled go out exactly as approved in WhatsApp: only the details change for each person.' },
+  { icon: ListChecks, title: 'Paste a sheet, check every row', body: 'Paste cells or upload a CSV. Each row is cleaned and checked, and shows its final message before anything is sent.' },
+  { icon: ShieldCheck, title: 'Test first, no double sends', body: 'A campaign sends only a test until one test has gone through, and the same message never goes to the same number twice by accident.' },
+  { icon: Receipt, title: 'The cost before you confirm', body: 'See an at-most cost, with GST, before a send starts. Opted-out numbers are skipped and remembered.' },
+  { icon: BarChart3, title: 'Every send named and kept', body: 'Each send has a name and a result for every person: sent, failed and, with the delivery address set up, delivered and read. Retry, export and look up a number.' },
+  { icon: BellRing, title: 'In the daily report', body: 'WhatsApp sends show in the 8 PM daily report and the weekly report, by campaign and by person, next to email. Problems with the key or the balance reach the owner privately.' },
+];
+
+const TILES: Record<Product, Tile[]> = { mail: MAIL, sign: SIGN, whatsapp: WHATSAPP };
+
 function TileCard({ tile, index }: { tile: Tile; index: number }) {
   const Icon = tile.icon;
   return (
@@ -244,17 +261,17 @@ function TileCard({ tile, index }: { tile: Tile; index: number }) {
   );
 }
 
-/** Mail | Sign switcher (the sidebar's sliding pill) and the feature bento under it. */
+/** Mail | Sign | WhatsApp Sender switcher (the sidebar's sliding pill) and the feature bento under it. */
 export function Features() {
   const [product, setProduct] = useState<Product>('mail');
   const reduce = useReducedMotion();
-  const tiles = product === 'mail' ? MAIL : SIGN;
+  const tiles = TILES[product];
 
   return (
     <div>
       <div className="flex justify-center">
         <div role="tablist" aria-label="Product" className="segmented">
-          {(['mail', 'sign'] as const).map((p) => {
+          {PRODUCT_ORDER.map((p) => {
             const on = product === p;
             return (
               <button
@@ -268,7 +285,8 @@ export function Features() {
                 onClick={() => setProduct(p)}
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-                    const next = p === 'mail' ? 'sign' : 'mail';
+                    const at = PRODUCT_ORDER.indexOf(p);
+                    const next = PRODUCT_ORDER[(at + (e.key === 'ArrowRight' ? 1 : PRODUCT_ORDER.length - 1)) % PRODUCT_ORDER.length]!;
                     setProduct(next);
                     document.getElementById(`tab-${next}`)?.focus();
                   }
@@ -282,7 +300,7 @@ export function Features() {
                     transition={reduce ? { duration: 0 } : { type: 'spring', stiffness: 420, damping: 36 }}
                   />
                 )}
-                <span className="relative">{p === 'mail' ? 'MailFlow Mail' : 'MailFlow Sign'}</span>
+                <span className="relative">{PRODUCT_LABEL[p]}</span>
               </button>
             );
           })}

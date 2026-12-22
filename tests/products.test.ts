@@ -11,6 +11,8 @@ import {
   productForPath,
   productsFor,
   safeProductPath,
+  showsReviewerItems,
+  superAdminItemsFor,
 } from '@/lib/products';
 
 describe('which product a page belongs to', () => {
@@ -77,6 +79,25 @@ describe('the third product', () => {
     expect(activeNavHref('/whatsapp/send', WHATSAPP_NAV)).toBe('/whatsapp/send');
     expect(activeNavHref('/whatsapp/campaigns/xyz', WHATSAPP_NAV)).toBe('/whatsapp/campaigns');
     expect(activeNavHref('/whatsapp', WHATSAPP_NAV)).toBe('/whatsapp');
+  });
+});
+
+describe('what the WhatsApp Sender menu leaves out', () => {
+  const superAdmin = [
+    { href: '/admin/organization' }, { href: '/admin/organisations' }, { href: '/admin/users' }, { href: '/admin/workspaces' }, { href: '/admin/all-data' },
+    { href: '/admin/conversations' }, { href: '/admin/audit-logs' }, { href: '/admin/system-settings' }, { href: '/admin/scheduled-reports' },
+  ];
+
+  it("Mail's reviewer pages (Approvals, Recruiter Bulk Send, Recruiter Follow-up, Mailbox usage) show in Mail and Sign but not in WhatsApp Sender", () => {
+    expect(showsReviewerItems('mail')).toBe(true);
+    expect(showsReviewerItems('sign')).toBe(true);
+    expect(showsReviewerItems('whatsapp')).toBe(false);
+  });
+
+  it('keeps only the Super Admin pages that run WhatsApp Sender there: Users and Audit Logs; Mail and Sign keep all of them', () => {
+    expect(superAdminItemsFor('whatsapp', superAdmin).map((i) => i.href)).toEqual(['/admin/users', '/admin/audit-logs']);
+    expect(superAdminItemsFor('mail', superAdmin)).toEqual(superAdmin);
+    expect(superAdminItemsFor('sign', superAdmin)).toEqual(superAdmin);
   });
 });
 

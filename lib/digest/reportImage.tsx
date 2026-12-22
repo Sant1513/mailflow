@@ -4,6 +4,7 @@ import type { DailyActivity } from '@/lib/digest/dailyActivity';
 import type { NeedsAttention } from '@/lib/digest/needsAttention';
 import { OVERMAILED_FOOTER, coolOffLine, overmailedLine, overmailedVisible, type Overmailed } from '@/lib/digest/overmailed';
 import { dailyLabel, duration, windowLabel } from '@/lib/digest/dailyEmail';
+import { whatsappHeadline } from '@/lib/digest/whatsappActivity';
 
 /**
  * The daily / weekly report as one clean picture (for Slack): every number of the email, none
@@ -79,6 +80,15 @@ export async function renderReportImage(a: DailyActivity, d: NeedsAttention, opt
   const open = attention.filter(([, n]) => n > 0);
   const segments = a.segments;
 
+  // WhatsApp Sender: one table by campaign (with a total) and, when more than one person or campaign is in it, one by person.
+  const wa = a.whatsapp ?? null;
+  const waCampaigns = wa ? wa.byCampaign.slice(0, 6) : [];
+  const waPeople = wa && (wa.byUser.length > 1 || wa.byCampaign.length > 1) ? wa.byUser.slice(0, 8) : [];
+  const waTrack = (n: number) => (wa?.tracked ? num(n) : '—');
+  const waFailed = (n: number) => (n ? { text: num(n), color: RED } : '0');
+  const waNote = wa ? (wa.costInr !== null ? `Cost so far Rs ${wa.costInr.toLocaleString('en-IN', { maximumFractionDigits: 2 })} (delivered messages, without GST)` : 'Delivery is not tracked yet, so delivered and read show a dash.') : '';
+  const wW = [380, 130, 130, 150, 150, 140];
+
   const uW = [370, 130, 130, 220, 110, 110];
   const lW = [560, 200, 200];
   const iW = [420, 120, 120, 120, 150, 150];
@@ -93,6 +103,9 @@ export async function renderReportImage(a: DailyActivity, d: NeedsAttention, opt
   if (users.length) height += panel(users.length);
   if (launchers.length) height += panel(launchers.length);
   if (inbox.length) height += panel(inbox.length + 1);
+  // WhatsApp: header row + campaigns + total row + a note line, then the people table.
+  if (wa) height += panel(waCampaigns.length + 1) + 30 + (wa.uncertain ? 30 : 0);
+  if (waPeople.length) height += panel(waPeople.length);
   height += 18 * 2 + 15 + 8 + Math.max(1, open.length) * 30 + 16 + 6;
   const over = overmailedVisible(opts.overmailed) ? opts.overmailed : null;
   const overRows = over ? over.people.length + (over.total > over.people.length ? 1 : 0) : 0;
@@ -168,6 +181,29 @@ export async function renderReportImage(a: DailyActivity, d: NeedsAttention, opt
               <Row key={r.name} widths={iW} cells={[r.name, num(r.received), r.pending ? { text: num(r.pending), color: RED } : '0', num(r.closed), duration(r.frtDay), duration(r.artDay)]} />
             ))}
             <Row widths={iW} bold cells={['Total', num(a.inboxTotal.received), num(a.inboxTotal.pending), num(a.inboxTotal.closed), duration(a.inboxTotal.frtDay), duration(a.inboxTotal.artDay)]} />
+          </Panel>
+        ) : null}
+
+        {wa ? (
+          <Panel title={whatsappHeadline(wa)}>
+            <Row widths={wW} bold cells={[{ text: 'Campaign', color: MUTED }, { text: 'Messages', color: MUTED }, { text: 'People', color: MUTED }, { text: 'Delivered', color: MUTED }, { text: 'Read', color: MUTED }, { text: 'Failed', color: MUTED }]} />
+            {waCampaigns.map((c) => (
+              <Row key={c.name} widths={wW} cells={[c.name, num(c.messages), num(c.people), waTrack(c.delivered), waTrack(c.read), waFailed(c.failed)]} />
+            ))}
+            <Row widths={wW} bold cells={['Total', num(wa.messages), num(wa.people), waTrack(wa.delivered), waTrack(wa.read), waFailed(wa.failed)]} />
+            {wa.uncertain ? (
+              <div style={{ display: 'flex', fontSize: 16, height: 30, alignItems: 'center', color: RED, fontWeight: 600 }}>{`${num(wa.uncertain)} with a lost answer: check them in WhatsApp Sender`}</div>
+            ) : null}
+            <div style={{ display: 'flex', fontSize: 16, height: 30, alignItems: 'center', color: MUTED }}>{waNote}</div>
+          </Panel>
+        ) : null}
+
+        {waPeople.length ? (
+          <Panel title="WhatsApp by person">
+            <Row widths={wW} bold cells={[{ text: 'Name', color: MUTED }, { text: 'Messages', color: MUTED }, { text: 'People', color: MUTED }, { text: 'Delivered', color: MUTED }, { text: 'Read', color: MUTED }, { text: 'Failed', color: MUTED }]} />
+            {waPeople.map((p) => (
+              <Row key={p.name} widths={wW} cells={[p.name, num(p.messages), num(p.people), waTrack(p.delivered), waTrack(p.read), waFailed(p.failed)]} />
+            ))}
           </Panel>
         ) : null}
 

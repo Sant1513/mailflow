@@ -80,6 +80,21 @@ export const WHATSAPP_SUPER_ADMIN_ONLY = new Set(['/whatsapp/setup']);
 
 export const PRODUCT_NAV: Record<Product, NavItem[]> = { mail: MAIL_NAV, sign: SIGN_NAV, whatsapp: WHATSAPP_NAV };
 
+/**
+ * Inside WhatsApp Sender the menu holds only what belongs to it. Mail's admin pages (approvals, recruiter sends, mailbox usage) and most
+ * Super Admin pages (company overview, workspaces, all data, all conversations, system settings...) are about email and stay in Mail.
+ * Two Super Admin pages are kept because they run WhatsApp Sender too: Users (who has it switched on) and Audit Logs (who did what).
+ */
+export const WHATSAPP_ADMIN_HREFS = new Set(['/admin/users', '/admin/audit-logs']);
+
+/** Whether Mail's reviewer pages (Approvals, Recruiter Bulk Send, Recruiter Follow-up, Mailbox usage) show in this product's menu. */
+export const showsReviewerItems = (product: Product): boolean => product !== 'whatsapp';
+
+/** The Super Admin pages this product's menu shows. */
+export function superAdminItemsFor<T extends { href: string }>(product: Product, items: T[]): T[] {
+  return product === 'whatsapp' ? items.filter((i) => WHATSAPP_ADMIN_HREFS.has(i.href)) : items;
+}
+
 const MAIL_PREFIXES = [
   '/quick-send', '/quick-send-follow-up', '/home', '/dashboard', '/inbox', '/data', '/contacts', '/campaigns', '/templates',
   '/automations', '/batches', '/suppressions', '/deliverability', '/deliverability-health', '/recruiter-send', '/recruiter-follow-up', '/mailbox-usage', '/performance', '/reports', '/history',

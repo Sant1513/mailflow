@@ -12,7 +12,7 @@ import { ADMIN_ITEMS, REVIEWER_ITEMS, SETTINGS_ITEM, initials } from '@/componen
 import { FALLBACK_ICON, NAV_ICON } from '@/components/nav/navMeta';
 import { applyTheme, readTheme, THEME_KEY, type ThemePreference } from '@/components/theme/ThemeToggle';
 import { SeasonSwitch } from '@/components/season/SeasonSwitch'; // season
-import { PRODUCT_NAV, PRODUCTS, WHATSAPP_SUPER_ADMIN_ONLY, productsFor, type NavItem } from '@/lib/products';
+import { PRODUCT_NAV, PRODUCTS, WHATSAPP_SUPER_ADMIN_ONLY, productForPath, productsFor, superAdminItemsFor, type NavItem } from '@/lib/products';
 
 /**
  * Desktop top bar: search (⌘K / Ctrl+K opens a page finder), the light/dark switch, the
@@ -20,6 +20,8 @@ import { PRODUCT_NAV, PRODUCTS, WHATSAPP_SUPER_ADMIN_ONLY, productsFor, type Nav
  */
 export function TopBar({ user, whatsapp = false }: { user: { name?: string | null; email?: string | null; role: string }; whatsapp?: boolean }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // On a WhatsApp Sender page the bar is WhatsApp's: the bell lists Mail's replies and alerts, so it is left out there.
+  const inWhatsApp = productForPath(usePathname()) === 'whatsapp';
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -47,7 +49,7 @@ export function TopBar({ user, whatsapp = false }: { user: { name?: string | nul
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <ServerBadge />
           <ThemeSwitch />
-          <NotificationBell compact />
+          {!inWhatsApp && <NotificationBell compact />}
           <ProfileMenu user={user} />
         </div>
       </div>
@@ -168,21 +170,25 @@ function CommandPalette({ role, whatsapp, onClose }: { role: string; whatsapp: b
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement | null>(null);
   const reviewer = role === 'ADMIN' || role === 'SUPER_ADMIN';
+  // Opened from a WhatsApp Sender page the finder offers WhatsApp's pages only (plus Settings and the Super Admin pages that run it).
+  const inWhatsApp = productForPath(pathname) === 'whatsapp';
   const all = useMemo(() => {
     const out: (NavItem & { group: string })[] = [];
-    productsFor(whatsapp).forEach((p) =>
-      PRODUCT_NAV[p].filter((i) => role === 'SUPER_ADMIN' || !WHATSAPP_SUPER_ADMIN_ONLY.has(i.href)).forEach((i) => out.push({ ...i, group: PRODUCTS[p].name })),
-    );
-    if (reviewer) REVIEWER_ITEMS.forEach((i) => out.push({ ...i, group: 'Admin' }));
+    productsFor(whatsapp)
+      .filter((p) => !inWhatsApp || p === 'whatsapp')
+      .forEach((p) => PRODUCT_NAV[p].filter((i) => role === 'SUPER_ADMIN' || !WHATSAPP_SUPER_ADMIN_ONLY.has(i.href)).forEach((i) => out.push({ ...i, group: PRODUCTS[p].name })));
+    if (reviewer && !inWhatsApp) REVIEWER_ITEMS.forEach((i) => out.push({ ...i, group: 'Admin' }));
     out.push({ ...SETTINGS_ITEM, group: 'Account' });
-    // Pages reached from inside other pages, so they can be found here too.
-    out.push({ href: '/contacts/segments', label: 'Segments', group: PRODUCTS.mail.name });
-    out.push({ href: '/settings/sla', label: 'SLA rules', group: 'Account' });
-    out.push({ href: '/settings/webhooks', label: 'Webhooks', group: 'Account' });
-    if (role === 'SUPER_ADMIN') out.push({ href: '/settings/server', label: 'Server (cloud / laptop)', group: 'Super Admin' });
-    if (role === 'SUPER_ADMIN') ADMIN_ITEMS.forEach((i) => out.push({ ...i, group: 'Super Admin' }));
+    if (!inWhatsApp) {
+      // Pages reached from inside other pages, so they can be found here too.
+      out.push({ href: '/contacts/segments', label: 'Segments', group: PRODUCTS.mail.name });
+      out.push({ href: '/settings/sla', label: 'SLA rules', group: 'Account' });
+      out.push({ href: '/settings/webhooks', label: 'Webhooks', group: 'Account' });
+      if (role === 'SUPER_ADMIN') out.push({ href: '/settings/server', label: 'Server (cloud / laptop)', group: 'Super Admin' });
+    }
+    if (role === 'SUPER_ADMIN') superAdminItemsFor(inWhatsApp ? 'whatsapp' : 'mail', ADMIN_ITEMS).forEach((i) => out.push({ ...i, group: 'Super Admin' }));
     return out;
-  }, [reviewer, role, whatsapp]);
+  }, [reviewer, role, whatsapp, inWhatsApp]);
   const results = all.filter((i) => `${i.label} ${i.group}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 12);
 
   useEffect(() => input.current?.focus(), []);

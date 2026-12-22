@@ -5,6 +5,7 @@ import type { LedgerSource } from '@/lib/analytics/sendLedger';
 import { digestTotal, type DigestItem, type NeedsAttention } from '@/lib/digest/needsAttention';
 import { OVERMAILED_FOOTER, coolOffLine, overmailedLine, overmailedVisible, type Overmailed } from '@/lib/digest/overmailed';
 import { SOURCE_COLOR, SOURCE_LABEL, type DailyActivity } from '@/lib/digest/dailyActivity';
+import { WHATSAPP_UNTRACKED_NOTE, whatsappHeadline, type WhatsAppLine } from '@/lib/digest/whatsappActivity';
 
 /**
  * The daily email, laid out like the portal's Organization page (white cards on a light grey
@@ -138,6 +139,48 @@ ${shown.map((c) => `<td align="right" class="${c.hideSm ? 'mf-hide-sm' : ''}" st
 ${rows}</table>`,
     { pad: 14, delay: 120 },
   );
+}
+
+/**
+ * WhatsApp Sender: what was handed to WhatsApp in the window, by campaign and by person. Its own section with its own numbers (a
+ * WhatsApp message is not an email); left out when there was nothing.
+ */
+function whatsappSection(a: DailyActivity): string {
+  const w = a.whatsapp;
+  if (!w) return '';
+  const dash = `<span style="color:${FAINT}">—</span>`;
+  const track = (n: number) => (w.tracked ? zeroDim(n) : dash);
+  const of = (n: number) => (w.tracked && w.messages ? `${Math.round((n / w.messages) * 100)}% of messages` : 'not tracked yet');
+  const kpis = tiles([
+    { value: num(w.messages), label: 'WhatsApp messages', sub: `${num(w.people)} ${w.people === 1 ? 'person' : 'people'} · ${num(w.sends)} send${w.sends === 1 ? '' : 's'}` },
+    { value: w.tracked ? num(w.delivered) : '—', label: 'Delivered', sub: of(w.delivered) },
+    { value: w.tracked ? num(w.read) : '—', label: 'Read', sub: of(w.read) },
+    { value: num(w.failed), label: 'Failed', accent: w.failed ? RED : INK },
+    w.uncertain
+      ? { value: num(w.uncertain), label: 'Answer lost', sub: 'check in WhatsApp Sender', accent: RED }
+      : { value: num(w.replied), label: 'Replied', sub: 'on WhatsApp' },
+    { value: w.costInr === null ? '—' : `₹${w.costInr.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`, label: 'Cost so far', sub: w.costInr === null ? 'needs delivery tracking' : 'delivered messages, without GST' },
+  ]);
+  const table = (first: string, lines: WhatsAppLine[], total: boolean) => {
+    const rows = lines
+      .slice(0, 15)
+      .map((l) => `<tr><td style="${TD}">${e(l.name)}</td><td align="right" style="${TD}">${zeroDim(l.messages, true)}</td><td align="right" style="${TD}">${zeroDim(l.people)}</td><td align="right" style="${TD}">${track(l.delivered)}</td><td align="right" style="${TD}">${track(l.read)}</td><td align="right" style="${TD}">${l.failed ? `<span style="font-weight:600;color:${RED}">${num(l.failed)}</span>` : zeroDim(0)}</td></tr>`)
+      .join('');
+    const sum = total
+      ? `<tr><td style="${TD};font-weight:600">Total</td><td align="right" style="${TD}">${zeroDim(w.messages, true)}</td><td align="right" style="${TD}">${zeroDim(w.people)}</td><td align="right" style="${TD}">${track(w.delivered)}</td><td align="right" style="${TD}">${track(w.read)}</td><td align="right" style="${TD}">${w.failed ? `<span style="font-weight:600;color:${RED}">${num(w.failed)}</span>` : zeroDim(0)}</td></tr>`
+      : '';
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="mf-t" style="border-collapse:collapse;margin:0 0 6px">
+<tr><th align="left" style="${TH}">${e(first)}</th><th align="right" style="${TH}">Messages</th><th align="right" style="${TH}">People</th><th align="right" style="${TH}">Delivered</th><th align="right" style="${TH}">Read</th><th align="right" style="${TH}">Failed</th></tr>${rows}${sum}</table>`;
+  };
+  return `<div style="font:600 11px/1.2 ${FONT};letter-spacing:1.4px;text-transform:uppercase;color:${RED};margin:22px 0 10px">WhatsApp</div>
+${kpis}
+${card(
+    `${cardTitle('💬', 'WhatsApp sends', 'Messages handed to WhatsApp in this report, by campaign and by person. Test sends are not counted.')}
+${table('Campaign', w.byCampaign, true)}
+${w.byUser.length > 1 || w.byCampaign.length > 1 ? table('Person', w.byUser, false) : ''}
+${w.tracked ? '' : `<div style="font:400 11px/1.5 ${FONT};color:${MUTED};margin-top:6px">${e(WHATSAPP_UNTRACKED_NOTE)}</div>`}`,
+    { pad: 14, delay: 140 },
+  )}`;
 }
 
 /** In brief: one line per person who borrowed mailboxes, with each mailbox's numbers. */
@@ -323,6 +366,7 @@ ${typeCards(a)}
 ${byUser(a)}
 ${whoUsedWhose(a)}
 ${inbox(a)}
+${whatsappSection(a)}
 <div style="font:600 11px/1.2 ${FONT};letter-spacing:1.4px;text-transform:uppercase;color:${RED};margin:22px 0 10px">Needs attention today</div>
 ${attention(d)}
 ${overmailedCard(overmailed)}`;
@@ -341,7 +385,7 @@ ${overmailedCard(overmailed)}`;
 <td style="padding:22px 24px">
 <img src="${masaiLogoUrl(true)}" alt="Masai" width="90" height="24" style="display:block;height:24px;width:auto;border:0;margin:0 0 12px" />
 <div style="font:600 11px/1.2 ${FONT};letter-spacing:1.6px;text-transform:uppercase;color:#fda4af">MailFlow · ${weekly ? 'Weekly report' : 'Daily report · 8 PM'}</div>
-<div style="font:700 24px/1.25 ${FONT};color:#ffffff;margin-top:6px">${num(t.emails)} emails · ${num(t.people)} people · ${num(a.inboxTotal.received)} replies</div>
+<div style="font:700 24px/1.25 ${FONT};color:#ffffff;margin-top:6px">${num(t.emails)} emails · ${num(t.people)} people · ${num(a.inboxTotal.received)} replies${a.whatsapp ? ` · ${num(a.whatsapp.messages)} WhatsApp` : ''}</div>
 <div style="font:400 13px/1.4 ${FONT};color:#d4d4d8;margin-top:4px">${e(day)} · ${e(span)}${items ? ` · ${items} thing${items === 1 ? '' : 's'} need attention today` : ' · nothing needs attention'}</div>
 <div style="margin-top:14px"><a href="${e(dashboard)}" style="display:inline-block;padding:10px 16px;border-radius:999px;background:${RED};color:#ffffff;font:600 13px/1 ${FONT};text-decoration:none">Open live dashboard →</a></div>
 </td>
@@ -352,13 +396,13 @@ ${body}
 </td></tr></table>
 </body></html>`;
 
-  const subject = `[MailFlow] ${weekly ? 'Weekly' : 'Daily'} report · ${day}: ${num(t.emails)} emails, ${num(a.inboxTotal.received)} replies${items ? ` · ${items} need attention` : ''}`;
+  const subject = `[MailFlow] ${weekly ? 'Weekly' : 'Daily'} report · ${day}: ${num(t.emails)} emails, ${num(a.inboxTotal.received)} replies${a.whatsapp ? `, ${num(a.whatsapp.messages)} WhatsApp` : ''}${items ? ` · ${items} need attention` : ''}`;
   return { subject, html };
 }
 
 export function renderDailySlackLine(a: DailyActivity): string {
   const t = a.totals;
-  return `:bar_chart: *Daily report · ${dailyLabel(a)} (${windowLabel(a)})*: ${num(t.emails)} emails to ${num(t.people)} people${t.failed ? `, ${t.failed} failed` : ''}; ${num(a.inboxTotal.received)} replies received, ${num(a.inboxTotal.pending)} waiting, ${num(a.inboxTotal.closed)} closed · FRT ${duration(a.inboxTotal.frtDay)}, ART ${duration(a.inboxTotal.artDay)}`;
+  return `:bar_chart: *Daily report · ${dailyLabel(a)} (${windowLabel(a)})*: ${num(t.emails)} emails to ${num(t.people)} people${t.failed ? `, ${t.failed} failed` : ''}; ${num(a.inboxTotal.received)} replies received, ${num(a.inboxTotal.pending)} waiting, ${num(a.inboxTotal.closed)} closed · FRT ${duration(a.inboxTotal.frtDay)}, ART ${duration(a.inboxTotal.artDay)}${a.whatsapp ? ` · ${whatsappHeadline(a.whatsapp)}` : ''}`;
 }
 
 type Block = Record<string, unknown>;
@@ -424,6 +468,17 @@ export function renderReportSlack(a: DailyActivity, d: NeedsAttention, opts: { t
     const it = a.inboxTotal;
     blocks.push(section(`*📥 Inbox by person* (received · pending · closed · FRT · ART)\n${a.inbox.slice(0, 12).map((r) => `• *${slackEscape(r.name)}*: ${num(r.received)} · ${r.pending ? `🔴 ${num(r.pending)}` : '0'} · ${num(r.closed)} · ${duration(r.frtDay)} · ${duration(r.artDay)}`).join('\n')}\n*Total*: ${num(it.received)} · ${num(it.pending)} · ${num(it.closed)} · FRT ${duration(it.frtDay)} · ART ${duration(it.artDay)} (30 days: ${duration(it.frt30)} / ${duration(it.art30)})`));
   }
+  if (a.whatsapp) {
+    const w = a.whatsapp;
+    const track = (n: number) => (w.tracked ? num(n) : '—');
+    const lines = w.byCampaign.slice(0, 8).map((l) => `• *${slackEscape(l.name)}*: ${num(l.messages)} messages · ${num(l.people)} people · delivered ${track(l.delivered)} · read ${track(l.read)}${l.failed ? ` · 🔴 ${num(l.failed)} failed` : ''}`);
+    const who = w.byUser.length > 1 ? `\n_By person:_ ${w.byUser.slice(0, 8).map((l) => `${slackEscape(l.name)} ${num(l.messages)}`).join(' · ')}` : '';
+    const notes = [
+      w.uncertain ? `🔴 ${num(w.uncertain)} with a lost answer: check them in WhatsApp Sender` : '',
+      w.costInr !== null ? `Cost so far ₹${w.costInr.toLocaleString('en-IN', { maximumFractionDigits: 2 })} (delivered, without GST)` : WHATSAPP_UNTRACKED_NOTE,
+    ].filter(Boolean);
+    blocks.push(section(`*💬 WhatsApp* · ${whatsappHeadline(w)} · ${num(w.sends)} send${w.sends === 1 ? '' : 's'}${w.failed ? ` · 🔴 ${num(w.failed)} failed` : ''}\n${lines.join('\n')}${who}\n_${notes.join(' · ')}_`));
+  }
   const attention: [string, number, string][] = [
     ['replies waiting for an answer', d.unansweredReplies.length, `${base}/inbox`],
     ['conversations past their SLA', d.slaBreaches.length, `${base}/inbox`],
@@ -440,6 +495,6 @@ export function renderReportSlack(a: DailyActivity, d: NeedsAttention, opts: { t
     if (overmailed.people.length) lines.push(`_${OVERMAILED_FOOTER}_`);
     blocks.push(section(`*Over-mailed recruiters*\n${lines.join('\n')}`));
   }
-  const text = `${title}: ${num(t.emails)} emails to ${num(t.people)} people${t.failed ? `, ${t.failed} failed` : ''}; ${num(a.inboxTotal.received)} replies, ${num(a.inboxTotal.pending)} waiting`;
+  const text = `${title}: ${num(t.emails)} emails to ${num(t.people)} people${t.failed ? `, ${t.failed} failed` : ''}; ${num(a.inboxTotal.received)} replies, ${num(a.inboxTotal.pending)} waiting${a.whatsapp ? `; ${whatsappHeadline(a.whatsapp)}` : ''}`;
   return { text, blocks };
 }

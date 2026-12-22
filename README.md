@@ -1,23 +1,25 @@
 # MailFlow
 
-Masai School's internal platform for talking to students and getting paperwork signed. One sign-in, two products:
+Masai School's internal platform for talking to students and getting paperwork signed. One sign-in, three products:
 
 | Product | What it's for |
 | --- | --- |
 | **MailFlow Mail** | Personalised email campaigns from your own Gmail, a shared inbox for replies, contacts and data, automations, dashboards |
 | **MailFlow Sign** | Send agreements for e-signature: one at a time or in bulk from a CSV, with multiple signers, placed signatures and tracked reminders |
+| **WhatsApp Sender** | Send the approved WhatsApp templates (Opt in, Prep call, Interview scheduled) through AiSensy from a pasted sheet or CSV, with every row checked, a cost estimate and a stored result per person. Switched on per person |
 
 - **Live:** https://mailflowbymasai.vercel.app
 - **Repo:** https://github.com/Sant1513/mailflow
-- **Status (10 Nov 2026):** Phases 1–7, Sign (S1–S6), the Mail/Sign split, Quick Send, Recruiter Bulk Send, the Supabase move with the laptop server switch, the 8 PM daily report and the new look are all shipped. 68 unit-test files (`tests/`). See [Phase status](#phase-status).
+- **Status (22 Dec 2026):** Phases 1–7, Sign (S1–S6), the Mail/Sign split, Quick Send, Recruiter Bulk Send, the 8 PM daily report and the new look (all shipped by 10 Nov), and since then the laptop server as the one live server with an Oracle standby that takes over by itself, the dashboard drill-downs and audit, the reply scan, **WhatsApp Sender** (21 Dec) and WhatsApp in the daily report (22 Dec). See [Phase status](#phase-status) and [Release history](#release-history).
 
 Deeper docs: [ARCHITECTURE.md](ARCHITECTURE.md) (system design) · [PHASE_STATUS.md](PHASE_STATUS.md) (phase log, what was replaced, open items) · [docs/USER_GUIDE.md](docs/USER_GUIDE.md) (user guide) · [docs/team-guide.html](docs/team-guide.html) (team guide, also as `.docx` / `.pdf` in `docs/`) · [laptop-server/README.md](laptop-server/README.md).
 
 ## Contents
 
-- [Two products, one sign-in](#two-products-one-sign-in)
+- [Three products, one sign-in](#three-products-one-sign-in)
 - [MailFlow Mail](#mailflow-mail)
 - [MailFlow Sign](#mailflow-sign)
+- [WhatsApp Sender](#whatsapp-sender)
 - [Shared platform](#shared-platform)
 - [Recruiter Bulk Send](#recruiter-bulk-send)
 - [Where MailFlow runs](#where-mailflow-runs)
@@ -32,11 +34,11 @@ Deeper docs: [ARCHITECTURE.md](ARCHITECTURE.md) (system design) · [PHASE_STATUS
 - [Deployment](#deployment)
 - [Scripts](#scripts)
 
-## Two products, one sign-in
+## Three products, one sign-in
 
-- **Choose after signing in.** Everyone lands on a chooser ("where do you want to go?") with a Mail card and a Sign card. **Remember my choice** skips it next time (saved per browser). Change it later via **Choose start product** at the bottom of the sidebar.
-- **Separate sidebars.** Each product shows only its own pages. Settings, Approvals and Super Admin are shared and keep the sidebar of the product you came from.
-- **Switch any time.** The **Mail | Sign** toggle at the top of the sidebar (and in the phone top bar) switches in one click and returns you to the last page you used in the other product. Keyboard: `g m` for Mail, `g e` for Sign.
+- **Choose after signing in.** Everyone lands on a chooser ("where do you want to go?") with a Mail card and a Sign card, and a WhatsApp Sender card for the people it is switched on for. **Remember my choice** skips it next time (saved per browser). Change it later via **Choose start product** at the bottom of the sidebar.
+- **Separate sidebars.** Each product shows only its own pages. Settings, Approvals and Super Admin are shared and keep the sidebar of the product you came from. Inside WhatsApp Sender the menu holds only WhatsApp pages plus Settings (and, for a Super Admin, Users and Audit Logs): Mail's Approvals, Recruiter Bulk Send, Recruiter Follow-up, Mailbox usage and the other Super Admin pages stay in Mail, and the notification bell and page finder there are WhatsApp's too.
+- **Switch any time.** The **Mail | Sign** (| **WhatsApp**) toggle at the top of the sidebar (and in the phone top bar) switches in one click and returns you to the last page you used in the other product. Keyboard: `g m` for Mail, `g e` for Sign, `g w` for WhatsApp Sender.
 - **Old links keep working.** Every existing URL opens in the right product. Route ownership lives in one place: [`lib/products.ts`](lib/products.ts).
 
 ## MailFlow Mail
@@ -157,6 +159,20 @@ Deeper docs: [ARCHITECTURE.md](ARCHITECTURE.md) (system design) · [PHASE_STATUS
 - **Automatic reminders** (up to 3, two days apart, with an urgency note near expiry), plus a **Sign analytics** dashboard, bulk batch pages and signed-PDF downloads.
 - **Status written back to the data row** for documents sent from Data: Signing status, Sent for signature, Signed at, Days waiting to sign, and a Signed document link. These update when a document is viewed, signed, voided or expires, and daily.
 
+## WhatsApp Sender
+
+Sends the fixed, approved WhatsApp templates through the AiSensy campaign API (it replaces the Google Apps Script that was bound to a sheet). Research, design decisions and costs: [docs/whatsapp-sender/DESIGN.md](docs/whatsapp-sender/DESIGN.md); release order and rollback: [docs/whatsapp-sender/RELEASE.md](docs/whatsapp-sender/RELEASE.md). Code: `lib/whatsapp/`, `app/(app)/whatsapp*`, `app/api/whatsapp*`.
+
+- **Campaigns** (`/whatsapp/campaigns`): the saved setup of one message: the AiSensy campaign name, the approved words, which sheet column fills each `{{n}}`, the cost category and the key to use. **Add the 3 approved campaigns** creates Opt in, Prep call and Interview scheduled. A campaign sends only a **test** until one test has been accepted; changing its mapping, name, key or address puts it back to untested, and every save is a version.
+- **New send** (`/whatsapp/send`): paste cells or upload a CSV (up to 5,000 rows). Every row is cleaned and checked and shows its **final message**; a send needs a unique name, shows an at-most cost including GST, can be scheduled, and asks for a confirmation.
+- **Sends** (`/whatsapp`, `/whatsapp/sends/[id]`): every send under the name given to it, live progress, pause / resume / cancel, retry failed, CSV export, and a **look-up of one phone number** across all sends. Each person has a stored result: queued, sent, delivered, read, failed, skipped or *check needed*.
+- **Setup** (Super Admin only): the AiSensy key (stored encrypted, only the last 4 characters are ever shown; `AISENSY_API_KEY` is only a fallback), rates and GST, the repeat-warning days, the company-wide opt-out list and a private **delivery address** (webhook) that AiSensy can call; until the format is confirmed it only stores what it receives, and delivered / read show a dash until it does.
+- **Access**: Super Admin always; Admin and Operator only when a Super Admin switches it on per person (Admin → Users, audited); Viewer never. Sends are scoped to the workspace, a Super Admin sees the whole company.
+- **Safety**: a row is claimed `QUEUED → SENDING` with a conditional update, so two runs never send the same row; the same exact message to the same number in an earlier non-test send is skipped unless "send again"; cancelled and paused sends stop before the next call; a lost answer (network error, 502 / 503 / 504) becomes *check needed* and is **never re-sent on its own**; a rejected key, an empty wallet or a blocked account (401 / 402 / 403 / 406) pauses the send and sends the owner a private Slack message; an opted-out number is skipped and remembered. The key is never logged, shown or committed.
+- **In the daily and weekly report**: WhatsApp has its own section in the 8 PM daily report and the weekly report (email, Slack message and Slack picture): messages, people, delivered, read, failed, replied, cost so far, by campaign and by person. It is kept apart from the email numbers, test sends are not counted, and a report for an organisation with no WhatsApp sends is unchanged (`lib/digest/whatsappActivity.ts`).
+- **Tests and the mock**: every automated test and the preview use a mock provider (`WHATSAPP_PROVIDER=mock`); the real AiSensy is never contacted by tests.
+- **Not yet confirmed against the real AiSensy**: the three campaign names, its real error answers, and the delivery / read webhook format (needs one real sample). The Opt in category (marketing or utility) decides the rate.
+
 ## Shared platform
 
 - **Accounts**: Google sign-in; new users are **pending until a super admin approves** them (the first user becomes super admin). Sign-up can be locked to one domain.
@@ -205,6 +221,11 @@ Most recent first. Full detail is in `git log`.
 
 | Date | Release |
 | --- | --- |
+| 22 Dec | **WhatsApp in the daily and weekly report** (email, Slack message and picture, by campaign and by person); the **WhatsApp Sender menu** shows only WhatsApp pages (no Mail admin items, notification bell or Mail pages in the page finder); WhatsApp Sender on the landing page and in this README |
+| 21 Dec | **WhatsApp Sender**, the third product (`493cd50`); the **reply scan** reads every mailbox again and a stalled scan is reported in the morning ("Replies may be missing", `fbd0bd5`, `871a017`, `29528ef`); **plain words on the Follow-up pages** (`567bec4`); a Follow-up draft with a 1 s pause saves again (`e69452e`) |
+| 20 Dec | **Festive look** until 4 Jan (`f0b83f6`); **faster clicks** (prefetch and ingress fixes, `3da5e12`, `2191c4e`); a Caddy front proxy on the Oracle standby (`5372135`) |
+| 14–17 Dec | **Dashboard audit** packages A–F (merge `63efe2a`); the **automatic take-over** by the Oracle standby and the connection pill; **Reply-To assignee**, Inbox filters (`d0bf07e`); Slack group gets only the report, everything else is a private message (`0ebf8c8`); **Recruiter Bulk Send** faster (`fe5fa81`); the public front door moves to another Vercel account |
+| 3–13 Dec | The **laptop becomes the only live server** (3 Dec); the **Oracle standby** is built (9 Dec) and follows the laptop by change-only sync (13 Dec); **drill-down** on every dashboard number; org switch |
 | 9 Nov | **Settings redesign** (`cc5cb9a`), **Masai logo** and favicon (`51f8c6e`), **Unsubscribe button on every bulk email** including BCC recruiter sends (`3b3933d`), product-wide **paging and error audit** (`fbdb742`), **weekly report** in the new design with its own Slack channel and preview (`71f09d8`), **8 PM daily report** Monday to Friday with org-wide bounces (`f957766`) |
 | 6 Nov | **Stay inside Vercel Hobby**: small `@googleapis/*` packages, `ignoreCommand`, one 15-minute dispatch call (`2683e8c`, `a6b55a3`); Node pinned to 26.x (`8d54d8f`); recruiter sends from all mailboxes together (`0f29a7f`), list columns and `{{Column}}` personalisation (`db387b3`), watchdog (`4000117`); **Everything sent** ledger (`28d03eb`) |
 | 5 Nov | **New look** with light and glass dark themes (`8a057cc`); profile photos (`b4c8c81`, `b27cef5`) and contact names (`6f37847`); org-wide hard-bounce suppression (`44863b3`); recruiter send CC, live preview and batches (`5bcf57d`, `166e4ba`) |
@@ -246,13 +267,13 @@ Being explicit about what is *not* live yet:
 | --- | --- |
 | App | Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS |
 | Auth | NextAuth (Google OAuth, database sessions) |
-| Database | PostgreSQL on Supabase (free plan, Mumbai), Prisma ORM with versioned migrations. A full standby copy lives on the laptop server (see [Where MailFlow runs](#where-mailflow-runs)) |
+| Database | PostgreSQL 17 on the laptop server (live since 3 Dec 2026) with a follower copy on the Oracle standby, Prisma ORM with versioned migrations. Supabase (free plan, Mumbai) is paused and kept as a frozen snapshot (see [Where MailFlow runs](#where-mailflow-runs)) |
 | Email | Gmail API from each user's own mailbox (OAuth tokens AES-256-GCM encrypted at rest), via the small `@googleapis/gmail`, `@googleapis/people` and `@googleapis/sheets` packages plus `google-auth-library` (`googleapis-common` pinned to 9.0.0 in `overrides`) |
 | Queue | BullMQ + Redis when available, otherwise bounded drain endpoints and crons |
 | PDFs | Headless Chromium (`puppeteer-core` + `@sparticuz/chromium`) for signing PDFs, `pdf-lib` for overlays, certificates and personalised campaign PDFs, `pdfjs-dist` for page previews |
 | Files | Supabase Storage (signing attachments, signed PDFs, recruiter videos); final signing files archived to the laptop (`lib/storage/files.ts`) |
 | AI | Google Gemini via a provider abstraction |
-| Hosting | Vercel (Hobby, Node 26.x, functions in Mumbai `bom1`), GitHub Actions for 15/30/60-minute schedules; the laptop server as standby or active server |
+| Hosting | The laptop server is live and an Oracle Always Free server in Mumbai is the automatic standby; Vercel (Node 26.x) is the public front door only; the scheduled jobs run from the laptop supervisor (`laptop-server/schedule.mjs`) |
 
 ## Recruiter Bulk Send
 
@@ -276,12 +297,14 @@ Being explicit about what is *not* live yet:
 
 ## Where MailFlow runs
 
-MailFlow runs on **one server at a time**, chosen on **Settings → Server** (super admins):
+**Since December 2026** (this supersedes the cloud / laptop switch described below, which is no longer used): MailFlow runs on **one server at a time**, and the laptop is the normal one.
 
-- **Cloud** (normal): Vercel + Supabase. Fast and reachable from anywhere.
-- **Laptop**: the laptop server in `laptop-server/` (Postgres + the app + every scheduled job), published through Tailscale Funnel; Vercel forwards the public address to it (`middleware.ts`).
+- **Laptop** (live): the laptop server in `laptop-server/` (Postgres 17 + the app + every scheduled job), published through Tailscale Funnel; the Vercel project is only the public front door and forwards every request to it (`middleware.ts`). Supabase has been paused since 3 Dec 2026 and is a frozen snapshot.
+- **Oracle standby**: an Oracle Cloud Always Free server in Mumbai keeps a follower copy of the database (change-only sync over logical replication) and a built copy of the app. If the laptop stops proving it is reachable (it sleeps, loses power or the network) for about seven minutes, the standby **takes over by itself**; when the laptop is back and caught up it hands the site back. An epoch number rises with every change so two servers never serve at once, and a second live server is worse than a short outage. Look at `GET /api/ping` for which one is serving.
+- **Deploys without stopping the site**: `laptop-server/hot-deploy.mjs` builds aside and swaps the app in about 8 seconds; changes to the schema, packages or the supervisor need a full restart (a few minutes), and the standby is updated first and only while it is the standby.
+- Operation, recovery and the exact steps: [laptop-server/README.md](laptop-server/README.md).
 
-The other one is a standby copy. Switching shows everyone a short "switching servers" page while the laptop copies the active database across in one checked transaction (`laptop-server/copy-db.mjs`), then flips the switch — sessions are copied too, so nobody is signed out. Only one side ever writes. The switch itself is one row (`SystemState`) in the cloud database that copies never touch; the rules are in `lib/system/serverState.ts`. Safety moves: a switch the laptop doesn't finish within 5 minutes is cancelled; an active laptop that is silent for 10 minutes hands over to the cloud; the laptop hands back by itself if its public address is unreachable for 10 minutes. On standby the laptop pulls a full copy of the cloud every night; while active it pushes one every 30 minutes. Setup and operation: [laptop-server/README.md](laptop-server/README.md).
+The older cloud / laptop switch (kept for history): MailFlow ran on one server at a time, chosen on **Settings → Server** (super admins): **Cloud** (Vercel + Supabase) or **Laptop**. The other one was a standby copy. Switching shows everyone a short "switching servers" page while the laptop copies the active database across in one checked transaction (`laptop-server/copy-db.mjs`), then flips the switch — sessions are copied too, so nobody is signed out. Only one side ever writes. The switch itself is one row (`SystemState`) in the cloud database that copies never touch; the rules are in `lib/system/serverState.ts`. Safety moves: a switch the laptop doesn't finish within 5 minutes is cancelled; an active laptop that is silent for 10 minutes hands over to the cloud; the laptop hands back by itself if its public address is unreachable for 10 minutes. On standby the laptop pulls a full copy of the cloud every night; while active it pushes one every 30 minutes. Setup and operation: [laptop-server/README.md](laptop-server/README.md).
 
 Background: Neon's free plan ran out of compute in October 2026 (it was shared with two other apps), so MailFlow moved to Supabase, whose free plan has no compute-hour limit. Keep it within the free plan: 500 MB database, 1 GB file storage, 5 GB/month data transfer — count in SQL rather than loading rows, and don't poll from hidden tabs.
 

@@ -65,7 +65,7 @@ function faqGroups(domains: string | null): FaqGroup[] {
         },
         {
           q: 'How do I get started?',
-          a: 'Sign in with Google, wait for a Super Admin to approve you, then connect your Gmail once in Settings → Gmail. After that you pick Mail (campaigns, inbox, data) or Sign (documents for e-signature), and you can switch between them any time from the sidebar.',
+          a: 'Sign in with Google, wait for a Super Admin to approve you, then connect your Gmail once in Settings → Gmail. After that you pick Mail (campaigns, inbox, data) or Sign (documents for e-signature), and you can switch between them any time from the sidebar. WhatsApp Sender appears there too once a Super Admin has switched it on for you.',
         },
         {
           q: 'What do the roles mean?',
@@ -174,6 +174,24 @@ function faqGroups(domains: string | null): FaqGroup[] {
       ],
     },
     {
+      id: 'whatsapp',
+      label: 'WhatsApp',
+      items: [
+        {
+          q: 'What is WhatsApp Sender?',
+          a: 'A third MailFlow product for sending the approved WhatsApp templates (Opt in, Prep call, Interview scheduled) through AiSensy. You paste a sheet or upload a CSV, every row is checked and shows its final message, and each send is saved under a name with a result for every person.',
+        },
+        {
+          q: 'Who can use it, and is anything sent by accident?',
+          a: 'It is switched on per person by a Super Admin. A campaign can only send a test until one test has gone through, you see an at-most cost before you confirm, and the same message is never sent to the same number twice unless you choose to send it again. A message whose answer was lost is never re-sent on its own.',
+        },
+        {
+          q: 'Where do I see how a send went?',
+          a: 'Under Sends: progress while it runs, then a result for each person, with retry for failures, an export and a look-up by phone number. WhatsApp sends are also part of the 8 PM daily report and the weekly report.',
+        },
+      ],
+    },
+    {
       id: 'data',
       label: 'Data & privacy',
       items: [
@@ -234,12 +252,12 @@ export function LandingPage({ stats, domains }: { stats: PublicStat[]; domains: 
         <section aria-labelledby="hero-title" className="relative px-4 pb-16 pt-12 sm:px-6 sm:pt-16 lg:pb-24 lg:pt-20">
           <div className="mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[1.1fr_1fr] lg:gap-10">
             <div className="min-w-0">
-              <div className="eyebrow">MailFlow Mail &amp; MailFlow Sign</div>
+              <div className="eyebrow">MailFlow Mail, Sign &amp; WhatsApp Sender</div>
               <h1 id="hero-title" className="mt-5 font-heading text-[2.5rem] font-bold leading-[1.05] tracking-tight text-foreground sm:text-5xl lg:text-6xl">
                 Every email to every batch, <span className="accent">sent from your Gmail.</span>
               </h1>
               <p className="mt-5 max-w-xl text-base text-muted-foreground sm:text-lg">
-                Campaigns, a shared inbox and e-signatures for the Masai team, on your own data, with nothing going out until you have checked it.
+                Campaigns, a shared inbox, e-signatures and WhatsApp messages for the Masai team, on your own data, with nothing going out until you have checked it.
               </p>
               <div id="sign-in" className="mt-8 flex scroll-mt-28 flex-col gap-3 sm:flex-row sm:items-center">
                 <div className="sm:w-64">
