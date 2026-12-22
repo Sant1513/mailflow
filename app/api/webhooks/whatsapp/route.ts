@@ -6,9 +6,9 @@ import { allowRequest } from '@/lib/api/throttle';
 export const dynamic = 'force-dynamic';
 
 /**
- * Delivery status from AiSensy (docs/whatsapp-sender/DESIGN.md, 6.4). CAPTURE ONLY: the body is stored untouched in WhatsAppEvent and nothing
- * else happens, so the real payload can be read before any status logic is written. The address carries a long secret token; the route checks it
- * in constant time (hash lookup), limits the size, accepts JSON only, and answers 200 for a repeat. It never sends a message or changes a send.
+ * Delivery status from AiSensy (docs/whatsapp-sender/DESIGN.md, 6.4). The body is stored untouched in WhatsAppEvent and every "delivered / read /
+ * failed" in it moves the matching message forward (lib/whatsapp/webhook.ts). The address carries a long secret token; the route checks it
+ * in constant time (hash lookup), limits the size, accepts JSON only, and answers 200 for a repeat. It never sends a message.
  */
 export async function POST(req: Request) {
   const org = await organizationForWebhookToken(new URL(req.url).searchParams.get('token'));
@@ -25,8 +25,8 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: 'JSON only' }, { status: 400 });
   }
-  const { stored } = await captureWebhook(org, text, parsed);
-  return NextResponse.json({ ok: true, stored });
+  const { stored, matched } = await captureWebhook(org, text, parsed);
+  return NextResponse.json({ ok: true, stored, matched });
 }
 
 /** Some providers check the address with a GET before saving it: a valid token answers 200 and does nothing. */

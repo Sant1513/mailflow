@@ -593,4 +593,86 @@ describe.skipIf(!hasScratch)('WhatsApp send engine (scratch database)', () => {
       expect((await svc.checkSheet(sess(), { campaignId: prep.id, rows: [row(700)], sendAgain: [] })).rows[0]!.willSend).toBe(true);
     });
   });
+
+  describe('delivery reports from AiSensy (the webhook)', () => {
+    it('delivered, read and failed move real rows forward and never back, and only then switch the Delivered tiles on', async () => {
+      const { captureWebhook } = await import('@/lib/whatsapp/webhook');
+      const created = await makeSend([row(801), row(802), row(803)]);
+      await go(new MockProvider());
+      const start = await recipients(created.id);
+      const [a, b, c] = start;
+      expect(start.map((r) => r.status)).toEqual(['ACCEPTED', 'ACCEPTED', 'ACCEPTED']);
+      const call = (body: unknown, org = w.orgId) => captureWebhook(org, JSON.stringify(body), body);
+
+      // Before any report: the page must not pretend it tracks delivery.
+      expect((await svc.sendDetail(sess(), created.id))!.deliveryTracking).toBe(false);
+      expect((await sendRow(created.id)).deliveryTracking).toBe('OFF');
+
+      // A report of "sent" confirms nothing new and leaves the tiles off.
+      expect(await call({ topic: 'message.status.updated', data: { id: a!.providerMessageId, status: 'SENT' } })).toEqual({ stored: true, matched: 1 });
+      expect((await sendRow(created.id)).deliveryTracking).toBe('OFF');
+
+      // Delivered (found by its AiSensy id).
+      expect(await call({ topic: 'message.status.updated', data: { id: a!.providerMessageId, status: 'DELIVERED' } })).toEqual({ stored: true, matched: 1 });
+      let now = await recipients(created.id);
+      expect(now[0]).toMatchObject({ status: 'DELIVERED' });
+      expect(now[0]!.deliveredAt).toBeInstanceOf(Date);
+      expect(now[1]!.status).toBe('ACCEPTED');
+      const detail = await svc.sendDetail(sess(), created.id);
+      expect(detail!.deliveryTracking).toBe(true);
+      expect(detail!.counts.DELIVERED).toBe(1);
+      expect(detail!.cost.deliveredInr).toBe(Number(a!.rateInr));
+      expect((await sendRow(created.id)).deliveryTracking).toBe('ON');
+
+      // Read, then a late "delivered" for the same message must not move it back.
+      await call({ data: { messageId: a!.providerMessageId, status: 'read' } });
+      await call({ data: { messageId: a!.providerMessageId, status: 'delivered', timestamp: 1 } });
+      await call({ submitted_message_id: a!.providerMessageId, status: 'DELIVERED', phone: '9000000801' });
+      now = await recipients(created.id);
+      expect(now[0]).toMatchObject({ status: 'READ' });
+      expect(now[0]!.readAt).toBeInstanceOf(Date);
+
+      // Failed after being handed over: a delivery failure, in WhatsApp's words, not a retryable AiSensy fault; a failure never undoes a READ row.
+      await call({ entry: [{ changes: [{ value: { statuses: [{ id: b!.providerMessageId, status: 'failed', recipient_id: '919000000802', errors: [{ code: 131026, title: 'Message undeliverable' }] }, { id: a!.providerMessageId, status: 'failed' }] } }] }] });
+      now = await recipients(created.id);
+      expect(now[1]).toMatchObject({ status: 'FAILED', reasonCode: 'DELIVERY', reason: 'WhatsApp could not deliver it: Message undeliverable' });
+      expect(now[1]!.failedAt).toBeInstanceOf(Date);
+      expect(now[0]!.status).toBe('READ');
+      expect((await svc.sendDetail(sess(), created.id))!.reasons).toMatchObject({ DELIVERY: 1 });
+
+      // An id nobody knows, and the right id on the wrong company, change nothing but are kept.
+      expect(await call({ data: { id: 'not-ours', status: 'delivered' } })).toEqual({ stored: true, matched: 0 });
+      expect(await call({ data: { id: c!.providerMessageId, status: 'delivered' } }, 'another-company')).toEqual({ stored: true, matched: 0 });
+      expect((await recipients(created.id))[2]!.status).toBe('ACCEPTED');
+
+      // The same body twice is applied once.
+      const body = { data: { id: c!.providerMessageId, status: 'delivered' } };
+      expect(await call(body)).toEqual({ stored: true, matched: 1 });
+      expect(await call(body)).toEqual({ stored: false, matched: 0 });
+      expect((await recipients(created.id))[2]!.status).toBe('DELIVERED');
+
+      const events = await prisma.whatsAppEvent.findMany({ where: { organizationId: w.orgId, recipientId: { in: start.map((r) => r.id) } } });
+      expect(events.every((e) => e.kind === 'STATUS' && e.raw !== null)).toBe(true);
+    });
+
+    it('with no usable id the phone number ties a report to the one recent message, and never to two', async () => {
+      const { captureWebhook } = await import('@/lib/whatsapp/webhook');
+      const one = await makeSend([row(811)]);
+      await go(new MockProvider());
+      const body = { event: 'message.delivered', data: { id: 'their-own-id', phone_number: '919000000811' } };
+      expect(await captureWebhook(w.orgId, JSON.stringify(body), body)).toEqual({ stored: true, matched: 1 });
+      expect((await recipients(one.id))[0]!.status).toBe('DELIVERED');
+
+      // Two recent messages handed over to the same number: ambiguous, so nothing is guessed.
+      const two = await makeSend([row(812)]);
+      await go(new MockProvider());
+      await prisma.whatsAppRecipient.create({
+        data: { sendId: two.id, organizationId: w.orgId, rowNo: 99, campaignId: prep.id, phoneE164: '+919000000812', status: 'ACCEPTED', acceptedAt: new Date(), providerMessageId: 'mock-twin', data: {} },
+      });
+      const amb = { event: 'message.delivered', data: { id: 'their-own-id-2', phone_number: '919000000812' } };
+      expect(await captureWebhook(w.orgId, JSON.stringify(amb), amb)).toEqual({ stored: true, matched: 0 });
+      const after = await prisma.whatsAppRecipient.findMany({ where: { sendId: two.id } });
+      expect(after.map((r) => r.status)).toEqual(['ACCEPTED', 'ACCEPTED']);
+    });
+  });
 });

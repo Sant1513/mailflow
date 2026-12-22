@@ -24,6 +24,7 @@ export const REASON_WORDS: Record<string, string> = {
   CANCELLED: 'Send was cancelled',
   REFUSED: 'AiSensy refused the data',
   PROVIDER: 'AiSensy had a problem',
+  DELIVERY: 'WhatsApp could not deliver it',
   UNCERTAIN: 'Not sure if it went',
   OTHER: 'Another reason',
 };

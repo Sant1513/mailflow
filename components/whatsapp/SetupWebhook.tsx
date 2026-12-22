@@ -12,7 +12,7 @@ import type { ProviderSummary } from '@/lib/whatsapp/providerConfig';
  * Setup 3: delivery results (the webhook). The address carries a secret, so it is shown once, right after it is made, and the server keeps only
  * a fingerprint of it. `onChanged` reloads the page's numbers (the address now exists).
  */
-export function SetupWebhook({ provider, webhook, onChanged }: { provider: ProviderSummary; webhook: { count: number; lastAt: string | null }; onChanged: () => void }) {
+export function SetupWebhook({ provider, webhook, onChanged }: { provider: ProviderSummary; webhook: { count: number; lastAt: string | null; matched: number }; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
@@ -55,7 +55,8 @@ export function SetupWebhook({ provider, webhook, onChanged }: { provider: Provi
       <h2 className="font-heading text-base font-semibold text-foreground">3. Delivery results</h2>
       <p className="mt-2 text-sm text-muted-foreground">
         AiSensy can tell MailFlow when a message was delivered or read, by calling a private web address (a webhook) that only MailFlow and AiSensy know. Make that address here, then paste it into AiSensy&apos;s webhook settings.
-        For now MailFlow only stores what AiSensy sends; the numbers on the Sends pages do not use it yet.
+        When AiSensy reports a message as delivered, read or failed, MailFlow moves that message on and the Delivered and Read numbers, the cost so far and the daily report follow. AiSensy has no page where MailFlow can look a status up, so this address is the only way.
+        Until the first report arrives, a send shows only &quot;Handed to WhatsApp&quot;.
       </p>
 
       <dl className="mt-3 grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 text-sm">
@@ -65,6 +66,15 @@ export function SetupWebhook({ provider, webhook, onChanged }: { provider: Provi
         <dd className="text-foreground">
           {webhook.count > 0 ? `${plural(webhook.count, 'time')}, the last ${istShort(webhook.lastAt)}` : <span className="text-muted-foreground">Not yet{provider.webhookReady ? ': paste the address into AiSensy and send a test' : ''}</span>}
         </dd>
+        {webhook.count > 0 && (
+          <>
+            <dt className="text-muted-foreground">Tied to a message</dt>
+            <dd className="text-foreground">
+              {webhook.matched > 0 ? plural(webhook.matched, 'report') : <span className="text-muted-foreground">None yet</span>}
+              {webhook.matched < webhook.count && <span className="text-muted-foreground"> ({webhook.count - webhook.matched} could not be tied to a message sent from MailFlow; they are kept)</span>}
+            </dd>
+          </>
+        )}
       </dl>
 
       {url && (

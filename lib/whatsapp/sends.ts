@@ -430,7 +430,8 @@ export async function sendDetail(session: AppSession, id: string) {
     total: send.total,
     counts: counts.get(id)!,
     reasons: Object.fromEntries(reasons.map((r) => [r.reasonCode ?? 'OTHER', r._count._all])),
-    deliveryTracking: send.deliveryTracking,
+    /** The column holds the text 'OFF' or 'ON'; the page needs a true yes/no ('OFF' is truthy, which made the Delivered tiles show 0 for an untracked send). */
+    deliveryTracking: send.deliveryTracking === 'ON',
     by: by?.name ?? null,
     createdAt: send.createdAt.toISOString(),
     startedAt: send.startedAt?.toISOString() ?? null,

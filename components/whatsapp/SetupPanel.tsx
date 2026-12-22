@@ -12,7 +12,7 @@ import type { ProviderSummary } from '@/lib/whatsapp/providerConfig';
 
 interface SetupData {
   provider: ProviderSummary;
-  webhook: { count: number; lastAt: string | null };
+  webhook: { count: number; lastAt: string | null; matched: number };
   optOuts: OptOut[];
 }
 
