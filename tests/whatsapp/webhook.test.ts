@@ -154,6 +154,13 @@ describe('applying a status', () => {
     expect(db.whatsAppRecipient.updateMany).not.toHaveBeenCalled();
   });
 
+  it('an ordinary chat message (is_hsm false) is never tied to a send by phone, but a template record is', async () => {
+    db.whatsAppRecipient.findMany.mockResolvedValue([rec()]);
+    expect(await (await post(delivered({ id: 'chat-1', is_hsm: false }))).json()).toMatchObject({ matched: 0 });
+    expect(db.whatsAppRecipient.findMany).not.toHaveBeenCalled();
+    expect(await (await post(delivered({ id: 'chat-2', is_hsm: true }))).json()).toMatchObject({ matched: 1 });
+  });
+
   it('a status stamped before the message was even handed over is not tied to it by phone', async () => {
     db.whatsAppRecipient.findMany.mockResolvedValue([rec()]);
     const earlier = Math.floor(ACCEPTED_AT.getTime() / 1000) - 3600;
@@ -190,6 +197,24 @@ describe('parseStatusEvents', () => {
     expect(parseStatusEvents({ topic: 'message.status.updated', data: { message: { id: 'b1', status: 'read' } } })).toMatchObject([{ status: 'READ', messageIds: ['b1'] }]);
     expect(parseStatusEvents({ payload: { messageId: 'b2', messageStatus: 'Delivered', to: '9000099901' } })).toMatchObject([{ status: 'DELIVERED', messageIds: ['b2'], phone: '+919000099901' }]);
     expect(parseStatusEvents({ data: { id: 'b3', message_status: 'failed', failureReason: 'Not on WhatsApp' } })).toMatchObject([{ status: 'FAILED', errorText: 'Not on WhatsApp' }]);
+  });
+
+  it("reads Serri's own message record (the shape of its Get Message Details answer) and uses the time of the new status", () => {
+    const record = {
+      type: 'message', id: '666c242e672bf60eb436be13', project_id: 'p1', phone_number: '918116856153', contact_id: 'c1', campaign: { name: 'optin_1', campaign_id: 'k1' },
+      sender: 'API', status: 'READ', is_hsm: true, sent_at: 1767000000000, delivered_at: 1767000003000, read_at: 1767000090000, failureResponse: null,
+      submitted_message_id: '0b5e1c2a-7a55-4c0e-9d57-3f5d3d1c0a11', messageId: 'wamid.HBgM', message_price: 0,
+    };
+    const [s] = parseStatusEvents({ topic: 'message.status.updated', data: record });
+    expect(s).toMatchObject({ status: 'READ', phone: '+918116856153', viaTemplate: true });
+    expect(s!.messageIds).toEqual(['0b5e1c2a-7a55-4c0e-9d57-3f5d3d1c0a11', 'wamid.HBgM', '666c242e672bf60eb436be13']);
+    expect(s!.at!.getTime()).toBe(1767000090000);
+    expect(parseStatusEvents({ ...record, status: 'DELIVERED' })[0]!.at!.getTime()).toBe(1767000003000);
+    expect(parseStatusEvents({ ...record, status: 'FAILED', failureResponse: { code: 131049, message: 'Healthy ecosystem engagement' } })[0]).toMatchObject({ status: 'FAILED', errorCode: '131049', errorText: 'Healthy ecosystem engagement' });
+  });
+
+  it('ignores a message the contact wrote to us (sender USER), even when it carries a status', () => {
+    expect(parseStatusEvents({ topic: 'message.status.updated', data: { id: 'u1', sender: 'USER', status: 'READ', phone_number: '918116856153' } })).toEqual([]);
   });
 
   it('reads the WhatsApp Cloud API list of statuses (several in one call)', () => {

@@ -31,6 +31,8 @@ export interface ParsedStatus {
   at: Date | null;
   errorCode: string | null;
   errorText: string | null;
+  /** false when the record says it is an ordinary chat message and not a template (is_hsm), null when it does not say. */
+  viaTemplate: boolean | null;
 }
 
 const ID_KEYS = ['submitted_message_id', 'submittedMessageId', 'messageId', 'message_id', 'whatsappMessageId', 'whatsapp_message_id', 'wamid', 'id'];
@@ -38,6 +40,13 @@ const PHONE_KEYS = ['recipient_id', 'recipientId', 'phone_number', 'phoneNumber'
 const STATUS_KEYS = ['status', 'messageStatus', 'message_status', 'deliveryStatus', 'delivery_status'];
 const TOPIC_KEYS = ['topic', 'event', 'eventType', 'event_type', 'type'];
 const TIME_KEYS = ['timestamp', 'occurredAt', 'occurred_at', 'time', 'updatedAt', 'updated_at', 'createdAt', 'created_at', 'statusTimestamp'];
+/** Serri's message record carries all of its times; the one that matches the new status is the moment it happened (milliseconds). */
+const TIME_BY_STATUS: Record<StatusWord, string[]> = {
+  DELIVERED: ['delivered_at', 'deliveredAt'],
+  READ: ['read_at', 'readAt'],
+  FAILED: ['failed_at', 'failedAt'],
+  SENT: ['sent_at', 'sentAt'],
+};
 const INCOMING = new Set(['in', 'incoming', 'inbound', 'received']);
 
 /** "DELIVERED", "message.read", "Not delivered" -> a status word; anything else (a topic like "message.created") -> null. */
@@ -164,7 +173,9 @@ export function parseStatusEvents(body: unknown): ParsedStatus[] {
     }
     const o = node as Record<string, unknown>;
     const direction = typeof o.direction === 'string' ? o.direction.toLowerCase() : '';
-    if (!INCOMING.has(direction)) {
+    // Serri's `sender` says who wrote the message: USER = the contact wrote to us, which is never one of our sends.
+    const fromContact = typeof o.sender === 'string' && o.sender.trim().toUpperCase() === 'USER';
+    if (!INCOMING.has(direction) && !fromContact) {
       let word: StatusWord | null = null;
       for (const k of STATUS_KEYS) {
         word = statusWordOf(o[k]);
@@ -176,12 +187,13 @@ export function parseStatusEvents(body: unknown): ParsedStatus[] {
       if (!word && (ids.length || phone) && rootTopic && !STATUS_KEYS.some((k) => typeof o[k] === 'string')) word = rootTopic;
       if (word && (ids.length || phone)) {
         let at: Date | null = null;
-        for (const k of TIME_KEYS) {
+        for (const k of [...TIME_BY_STATUS[word], ...TIME_KEYS]) {
           at = parseTime(o[k]);
           if (at) break;
         }
         const err = word === 'FAILED' ? errorOf(o) : { code: null, text: null };
-        out.push({ status: word, messageIds: ids, phone, at, errorCode: err.code, errorText: err.text });
+        const hsm = [o.is_hsm, o.isHsm, o.is_HSM].find((v) => typeof v === 'boolean');
+        out.push({ status: word, messageIds: ids, phone, at, errorCode: err.code, errorText: err.text, viaTemplate: typeof hsm === 'boolean' ? hsm : null });
         return;
       }
     }
@@ -202,7 +214,8 @@ async function findRecipient(organizationId: string, st: ParsedStatus): Promise<
     const byId = await prisma.whatsAppRecipient.findFirst({ where: { organizationId, providerMessageId: { in: st.messageIds } }, select: MATCH_SELECT, orderBy: { acceptedAt: 'desc' } });
     if (byId) return byId;
   }
-  if (!st.phone) return null;
+  // An ordinary chat message (not a template) to the same number is somebody typing in the inbox, never one of our sends.
+  if (!st.phone || st.viaTemplate === false) return null;
   const since = new Date(Date.now() - PHONE_WINDOW_MS);
   const candidates = await prisma.whatsAppRecipient.findMany({
     where: { organizationId, phoneE164: st.phone, status: { in: ['ACCEPTED', 'DELIVERED', 'READ'] }, acceptedAt: { gte: since } },
