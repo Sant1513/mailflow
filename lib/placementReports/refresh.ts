@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { prisma } from '@/lib/db/client';
 import { explainSheetsError, sheetsClientFor } from '@/lib/sheets/sync';
 import { buildEtlRca, istDay, TabError, type DayRecord, type HistoryDay } from '@/lib/placementReports/etlRca/build';
@@ -99,7 +102,7 @@ export async function refreshAllReports(): Promise<{ report: string; organizatio
   const sources = await prisma.placementReportSource.findMany({ select: { organizationId: true, report: true } });
   const out: { report: string; organizationId: string; result: RefreshResult }[] = [];
   for (const s of sources) out.push({ report: s.report, organizationId: s.organizationId, result: await refreshReport(s.organizationId, s.report, { force: true }) });
-  if (metabaseConfig()) {
+  if (metabaseConfig() || (await outcomesFileInfo())) {
     const orgId = await outcomesOrganizationId();
     if (orgId) out.push({ report: OUTCOMES_SLUG, organizationId: orgId, result: await refreshOutcomes(orgId, { force: true }) });
   }
@@ -110,7 +113,25 @@ export async function refreshAllReports(): Promise<{ report: string; organizatio
 let outcomesBusyAt = 0;
 /** What the last failed Metabase read said, for the Data page (kept in memory: it is lost on a restart, the data itself is not). */
 let outcomesLastError: { at: number; message: string } | null = null;
-export const outcomesStatus = () => ({ configured: !!metabaseConfig(), lastError: outcomesLastError });
+/**
+ * Where a downloaded copy of the table is picked up from when no Metabase API key is set: MAILFLOW_DATA\inbox\etl-placement-user.json on the server
+ * (PLACEMENT_OUTCOMES_FILE overrides it). The file is the JSON download of the table (a list of rows keyed by column name).
+ */
+export const outcomesFilePath = () => process.env.PLACEMENT_OUTCOMES_FILE?.trim() || path.join(process.env.MAILFLOW_DATA || path.join(os.homedir(), 'mailflow-data'), 'inbox', 'etl-placement-user.json');
+const MAX_FILE_BYTES = 60 * 1024 * 1024;
+async function outcomesFileInfo(): Promise<{ mtime: Date; bytes: number } | null> {
+  try {
+    const st = await fs.stat(outcomesFilePath());
+    return st.isFile() ? { mtime: st.mtime, bytes: st.size } : null;
+  } catch {
+    return null;
+  }
+}
+/** What the Data page shows: how the report gets its data and what went wrong last. */
+export async function outcomesStatus() {
+  const file = await outcomesFileInfo();
+  return { configured: !!metabaseConfig(), file: file ? { savedAt: file.mtime.toISOString(), bytes: file.bytes } : null, filePath: outcomesFilePath(), lastError: outcomesLastError };
+}
 
 /** The one company the Metabase data belongs to: METABASE_ORGANIZATION_ID, or the only company in the system. Null when it cannot be told. */
 export async function outcomesOrganizationId(): Promise<string | null> {
@@ -126,15 +147,31 @@ export async function outcomesOrganizationId(): Promise<string | null> {
  */
 export async function refreshOutcomes(organizationId: string, opts: { force?: boolean; now?: Date } = {}): Promise<RefreshResult> {
   const cfg = metabaseConfig();
-  if (!cfg) return { ok: false, skipped: 'not-connected', error: 'Metabase is not set up on this server (METABASE_URL and METABASE_API_KEY).' };
   if ((await outcomesOrganizationId()) !== organizationId) return { ok: false, skipped: 'not-connected', error: 'The Metabase data belongs to another company.' };
+  const file = cfg ? null : await outcomesFileInfo();
+  if (!cfg && !file) return { ok: false, skipped: 'not-connected', error: 'Metabase is not set up on this server: there is no API key and no downloaded file to read.' };
   const now = opts.now ?? new Date();
   const latest = await prisma.placementReportSnapshot.findFirst({ where: { organizationId, report: OUTCOMES_SLUG }, orderBy: { createdAt: 'desc' }, select: { id: true, uploadedById: true, createdAt: true } });
-  if (!opts.force && latest?.uploadedById === null && now.getTime() - latest.createdAt.getTime() < REFRESH_THROTTLE_MS) return { ok: true, skipped: 'fresh', refreshedAt: latest.createdAt.toISOString() };
+  if (cfg && !opts.force && latest?.uploadedById === null && now.getTime() - latest.createdAt.getTime() < REFRESH_THROTTLE_MS) return { ok: true, skipped: 'fresh', refreshedAt: latest.createdAt.toISOString() };
+  // A downloaded file is read only when it is newer than what is stored (a file already read is never read again).
+  if (file && latest?.uploadedById === null && file.mtime.getTime() <= latest.createdAt.getTime()) return { ok: true, skipped: 'fresh', refreshedAt: latest.createdAt.toISOString() };
   if (outcomesBusyAt && now.getTime() - outcomesBusyAt < REFRESH_LOCK_MS) return { ok: true, skipped: 'busy' };
   outcomesBusyAt = now.getTime();
   try {
-    const data = buildOutcomes(await readEtlPlacementUser(cfg), now);
+    let data;
+    if (cfg) {
+      data = buildOutcomes(await readEtlPlacementUser(cfg), now);
+    } else {
+      if (file!.bytes > MAX_FILE_BYTES) throw new PlacementReportError('The downloaded file is larger than 60 MB.');
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(await fs.readFile(outcomesFilePath(), 'utf8'));
+      } catch {
+        throw new PlacementReportError('The downloaded file is not valid JSON. It must be the JSON download of the Etl Placement User table.');
+      }
+      if (!Array.isArray(parsed)) throw new PlacementReportError('The downloaded file is not a list of rows. Use "Download results" as JSON on the table.');
+      data = buildOutcomes(parsed as Record<string, unknown>[], now, file!.mtime);
+    }
     const text = JSON.stringify(data);
     const { rows } = checkSnapshot(JSON.parse(text));
     const sizeBytes = Buffer.byteLength(text, 'utf8');
@@ -159,7 +196,7 @@ export async function refreshOutcomes(organizationId: string, opts: { force?: bo
 /** Backstop for a missed schedule: refresh first when the last refresh is old. Quiet on any problem (the stored data is still shown). */
 export async function refreshIfStale(organizationId: string, slug: string, now: Date = new Date()): Promise<void> {
   if (slug === OUTCOMES_SLUG) {
-    if (!metabaseConfig()) return;
+    if (!metabaseConfig() && !(await outcomesFileInfo())) return;
     const latest = await prisma.placementReportSnapshot.findFirst({ where: { organizationId, report: slug }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
     if (!latest || now.getTime() - latest.createdAt.getTime() > STALE_MS) await refreshOutcomes(organizationId, { now });
     return;
