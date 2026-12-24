@@ -111,7 +111,7 @@
   const blockerOf = (g) => {
     const m = M(g, WK['30']), ol = optLife(g);
     if (m.lowP >= 30) return 'Thin supply';
-    if (m.recsMed >= 10 && ol < 17) return 'Role fit';
+    if (m.recsMed >= 10 && ol < 17) return 'Check role fit';
     if (m.naP >= 65) return 'Disengaged';
     if (m.appNoOppP >= 60) return 'Low shortlisting';
     return 'Interview conversion';
@@ -137,7 +137,7 @@
   // ---------- report panel ----------
   const SCOLS = [
     ['u', 'Username', 1], ['course', 'Course', 1], ['stack', 'Stack', 1], ['prog', 'Programme', 1], ['pap', 'PAP flag', 1], ['persona', 'Persona', 1],
-    ['days', 'Days since clearance'], ['recd', 'Recs, this month'], ['opt30', 'Opt-ins, 30d'], ['opp30', 'Opportunities, 30d'], ['int30', 'Interviews, 30d'],
+    ['days', 'Days since clearance'], ['recd', 'Recs sent, this month'], ['opt30', 'Opt-ins, 30d'], ['opp30', 'Opportunities, 30d'], ['int30', 'Interviews, 30d'],
     ['intt', 'Interviews, total'], ['dAny', 'Days since last opp or interview'], ['optp', 'Opt-in %, lifetime'], ['idle', 'Days since last active'], ['rs', 'Recruiter shortlist', 1], ['risk', 'Risk score'], ['tier', 'Risk tier', 1],
   ];
   const PCOLS = [['u', 'Username', 1], ['course', 'Course', 1], ['stack', 'Stack', 1], ['company', 'Company', 1], ['ctc', 'CTC (LPA)'], ['type', 'Type', 1], ['offer', 'Offer date', 1], ['ttp', 'Days from clearance to offer'], ['owner', 'BD owner', 1], ['status', 'Status', 1]];
@@ -435,7 +435,7 @@
     const assure = VIEW.filter((s) => s.pap === 'Assurance');
     const items = [
       [thin.flatMap((x) => x.m.low), 'students in ' + thin.map((x) => x.s + ' (' + x.m.lowP + '%)').join(', ') + ' got 3 or fewer recommendations this month. Add roles there.', 'BD', 'Low recommendations this month'],
-      [fitRows, 'students in ' + fit.map((x) => x.s).join(', ') + ' did not apply in the ' + wl() + ', although those stacks get 10 or more recommendations a month. The roles do not fit.', 'BD', 'Not applying despite supply'],
+      [fitRows, 'students in ' + fit.map((x) => x.s).join(', ') + ' did not apply in the ' + wl() + ', although the sheet counts 10 or more recommendations a month for those stacks. That count can include the same role sent again, so check whether the roles sent really fit.', 'BD', 'Not applying, many recommendations sent'],
       [m.appliedNoOpp, 'students applied in the ' + wl() + ' and got no opportunity (' + (m.appNoOppP ?? 0) + '% of those applying).', 'Placement ops', 'Applied, no opportunity · ' + W.label],
       [m.oppNoInt, 'students have an opportunity in the ' + wl() + ' and no interview yet. Chase the companies for dates.', 'BD', 'Opportunity, no interview · ' + W.label],
       [m.notApplied, 'students did not apply in the ' + wl() + '; ' + fmt(never.length) + ' of the pool have never applied.', 'Student experience', 'Did not apply · ' + W.label],
@@ -451,23 +451,24 @@
       tr.append(stackName(s), numCell(grp.length, o('Students', grp)), td(fmt(sm.recsPer)), td(sm.optRate === null ? null : sm.optRate + '%'), pctCell(sm.appliedP, o('Applied', sm.applied), true), pctCell(sm.oppP, o('Got an opportunity', sm.gotOpp), true), pctCell(sm.intP, o('Interviewed', sm.inter), true), numCell(sp.all.length, o('Placed', sp.all, 'p')), td(sp.rate === null ? null : sp.rate + '%'), td(lpa(sp.ctc)), tag(blockerOf(grp)));
       return tr;
     });
-    table('ov-stacks', [th('Stack', 1), th('Students'), th('Recs per student, ' + recWin(W).toLowerCase()), th('Opt-in rate'), th('Applied'), th('Got opportunity'), th('Interviewed'), th('Placed'), th('Placement rate'), th('Median CTC'), th('Main blocker', 1)], rows);
+    table('ov-stacks', [th('Stack', 1), th('Students'), th('Recs sent per student, ' + recWin(W).toLowerCase()), th('Opt-in rate'), th('Applied'), th('Got opportunity'), th('Interviewed'), th('Placed'), th('Placement rate'), th('Median CTC'), th('Main blocker', 1)], rows);
   };
 
   // ---------- BD ----------
   const drawBD = () => {
     const rows = stackRows().map(({k: s, g}) => {
       const m = M(g), mm = M(g, WK.d), ol = optLife(g), hist = (META.historyDays || 0) >= 7, r7 = hist ? sum(g, 'rec7') : null, r7p = hist ? sum(g, 'rec7p') : null, wow = hist && r7p ? Math.round(((r7 - r7p) / r7p) * 100) : null;
-      const verdict = mm.lowP >= 30 && ol >= 20 ? 'Add roles' : mm.recsMed >= 10 && ol < 17 ? 'Fix role fit' : wow !== null && wow <= -30 ? 'Supply falling' : 'Hold';
+      const verdict = mm.lowP >= 30 && ol >= 20 ? 'Add roles' : mm.recsMed >= 10 && ol < 17 ? 'Check role fit' : wow !== null && wow <= -30 ? 'Fewer sent' : 'Hold';
       const o = (label, list) => () => open(label + ' · ' + s, [label, s], list);
+      const optsW = sum(m.base, 'opt' + W.k), conv = optsW ? Math.round((sum(m.base, 'opp' + W.k) / optsW) * 100) : null;
       const tr = selRow(s);
-      tr.append(stackName(s), numCell(g.length, o('Students', g)), td(fmt(m.recs)), td(fmt(m.recsPer)), td(r7 === null ? null : fmt(r7)), td(r7p === null ? null : fmt(r7p)), td(signed(wow)), numCell(mm.low.length, o('3 or fewer recommendations this month', mm.low)), pctCell(mm.lowP), td(m.optRate === null ? null : m.optRate + '%'), td(ol === null ? null : ol + '%'), numCell(m.oppNoInt.length, o('Opportunity, no interview · ' + W.label, m.oppNoInt)), tag(verdict));
+      tr.append(stackName(s), numCell(g.length, o('Students', g)), td(fmt(m.recs)), td(fmt(m.recsPer)), td(r7 === null ? null : fmt(r7)), td(r7p === null ? null : fmt(r7p)), td(signed(wow)), numCell(mm.low.length, o('3 or fewer recommendations this month', mm.low)), pctCell(mm.lowP), td(m.optRate === null ? null : m.optRate + '%'), td(ol === null ? null : ol + '%'), td(conv), numCell(m.oppNoInt.length, o('Opportunity, no interview · ' + W.label, m.oppNoInt)), tag(verdict));
       return tr;
     });
-    table('bd-supply', [th('Stack', 1), th('Students'), th('Recs, ' + recWin(W).toLowerCase()), th('Per student'), th('Recs, last 7 days'), th('Prior 7 days'), th('Change'), th('At 3 or fewer this month'), th('Share'), th('Opt-in rate'), th('Opt-in rate, lifetime'), th('Opportunity, no interview'), th('Verdict', 1)], rows);
+    table('bd-supply', [th('Stack', 1), th('Students'), th('Recs sent, ' + recWin(W).toLowerCase()), th('Sent per student'), th('Sent, last 7 days'), th('Sent, prior 7 days'), th('Change'), th('At 3 or fewer this month'), th('Share'), th('Opt-in rate'), th('Opt-in rate, lifetime'), th('Opportunities per 100 opt-ins, ' + wl()), th('Opportunity, no interview'), th('Verdict', 1)], rows);
     const fitTable = (id, key, order, label) => {
       const g = by(VIEW, key), keys = order.filter((k) => g[k]).concat(Object.keys(g).filter((k) => !order.includes(k)));
-      table(id, [th(label, 1), th('Students'), th('Recs per student'), th('Opt-in rate'), th('Applied'), th('Interviewed')], keys.map((k) => {
+      table(id, [th(label, 1), th('Students'), th('Recs sent per student'), th('Opt-in rate'), th('Applied'), th('Interviewed')], keys.map((k) => {
         const m = M(g[k]), o = (l, list) => () => open(l + ' · ' + label + ': ' + k, [l, label + ': ' + k, W.label], list);
         return el('tr', null, [td(k, 'l'), numCell(g[k].length, o('Students', g[k])), td(fmt(m.recsPer)), td(m.optRate === null ? null : m.optRate + '%'), pctCell(m.appliedP, o('Applied', m.applied), true), pctCell(m.intP, o('Interviewed', m.inter), true)]);
       }));
@@ -547,7 +548,7 @@
   // ---------- cohorts ----------
   const GROUPS = {course: 'Cohort (course)', stack: 'Tech stack', prog: 'Programme', pap: 'PAP flag', persona: 'Persona', exp: 'Experience', ctc: 'Expected CTC', notice: 'Notice period', zone: 'Zone', tenure: 'Days since clearance'};
   let sortBy = {key: 'n', dir: -1};
-  const COH_COLS = [['n', 'Students'], ['recsPer', 'Recs per student'], ['optRate', 'Opt-in rate'], ['appliedP', 'Applied'], ['oppP', 'Got opportunity'], ['intP', 'Interviewed'], ['naP', 'Not applying'], ['redN', 'Red tier']];
+  const COH_COLS = [['n', 'Students'], ['recsPer', 'Recs sent per student'], ['optRate', 'Opt-in rate'], ['appliedP', 'Applied'], ['oppP', 'Got opportunity'], ['intP', 'Interviewed'], ['naP', 'Not applying'], ['redN', 'Red tier']];
   const drawCohorts = () => {
     const key = $('groupby').value, g = by(VIEW, key);
     const rows = Object.keys(g).filter((k) => g[k].length >= 10).map((k) => { const m = M(g[k]); return Object.assign(m, {k, n: g[k].length, redN: m.red.length, blocker: blockerOf(g[k])}); });
