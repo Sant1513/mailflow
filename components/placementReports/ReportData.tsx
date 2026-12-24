@@ -25,7 +25,7 @@ interface ReportInfo {
   name: string;
   description: string;
   kind: 'sheet' | 'metabase';
-  metabase: { configured: boolean; host: string | null; lastError: string | null } | null;
+  metabase: { configured: boolean; host: string | null; file: { savedAt: string; bytes: number } | null; filePath: string; lastError: string | null } | null;
   source: Source | null;
   history: Upload[];
 }
@@ -95,11 +95,17 @@ export function ReportData({ reports, accounts }: { reports: ReportInfo[]; accou
             {r.metabase && (
               <div className="space-y-3 rounded-lg border border-border-subtle p-4">
                 <h3 className="text-sm font-semibold text-foreground">Metabase</h3>
-                {r.metabase.configured ? (
+                {r.metabase.configured || r.metabase.file ? (
                   <>
-                    <p className="text-sm">
-                      Reading the <b>Etl Placement User</b> table from <b>{r.metabase.host}</b> with the API key kept on the server (read only). It refreshes by itself every 30 minutes, and when someone presses Refresh in the report.
-                    </p>
+                    {r.metabase.configured ? (
+                      <p className="text-sm">
+                        Reading the <b>Etl Placement User</b> table from <b>{r.metabase.host}</b> with the API key kept on the server (read only). It refreshes by itself every 30 minutes, and when someone presses Refresh in the report.
+                      </p>
+                    ) : (
+                      <p className="text-sm">
+                        Reading the downloaded file <code>{r.metabase.filePath}</code>, saved {r.metabase.file ? when(r.metabase.file.savedAt) : ''}. MailFlow checks for a newer file every 30 minutes and when someone presses Refresh, and reads it only when it is newer than the data it shows.
+                      </p>
+                    )}
                     {r.metabase.lastError && <p className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">The last read failed: {r.metabase.lastError} The report still shows the data it had.</p>}
                     <button type="button" disabled={busy === `${r.slug}:refresh`} className={primary} onClick={() => call(`${r.slug}:refresh`, `/api/placement-reports/${r.slug}/refresh`, { method: 'POST' }, (j) => (j.skipped === 'fresh' ? 'Already read in the last two minutes' : `Read from Metabase: ${j.students?.toLocaleString('en-IN') ?? ''} episodes`))}>
                       {busy === `${r.slug}:refresh` ? 'Reading…' : 'Refresh now'}
@@ -107,8 +113,8 @@ export function ReportData({ reports, accounts }: { reports: ReportInfo[]; accou
                   </>
                 ) : (
                   <p className="text-sm text-muted-foreground">
-                    Metabase is not set up on this server yet. In Metabase, open Admin, Authentication, API keys and create a key in a group that can view the Etl Placement User table. Then put it on the server as <code>METABASE_API_KEY</code>,
-                    with the address as <code>METABASE_URL</code> (https), and restart. The key is never shown in MailFlow or sent to the browser.
+                    No data source yet. Save the JSON download of the Etl Placement User table as <code>{r.metabase.filePath}</code> on the server and MailFlow reads it within 30 minutes. Or set up an API key: in Metabase open Admin, Authentication, API keys, create a key
+                    that can view the table, and put it on the server as <code>METABASE_API_KEY</code> with the address as <code>METABASE_URL</code> (https).
                   </p>
                 )}
               </div>

@@ -47,6 +47,8 @@ export interface Episode {
 export interface OutcomesData {
   asOf: string;
   source: 'metabase';
+  /** When the rows were read from Metabase (the file's save time for a downloaded file), so the report can say how old they are. */
+  readAt: string;
   episodes: number;
   students: Episode[];
 }
@@ -85,7 +87,7 @@ export function missingColumns(row: OutcomeRow | undefined): string[] {
   return OUTCOME_REQUIRED.filter((c) => get(c) === undefined);
 }
 
-export function buildOutcomes(rows: OutcomeRow[], now: Date): OutcomesData {
+export function buildOutcomes(rows: OutcomeRow[], now: Date, readAt: Date = now): OutcomesData {
   const gone = missingColumns(rows[0]);
   if (gone.length) throw new TabError(`The Metabase table has no column named ${gone.map((c) => `"${c}"`).join(', ')}. Nothing was changed.`);
   const students: Episode[] = [];
@@ -121,7 +123,7 @@ export function buildOutcomes(rows: OutcomeRow[], now: Date): OutcomesData {
     students.push(e);
   }
   if (!students.length) throw new TabError('The Metabase table has no rows with a username and a placement status. Nothing was changed.');
-  return { asOf: istDay(now), source: 'metabase', episodes: students.length, students };
+  return { asOf: istDay(readAt), source: 'metabase', readAt: readAt.toISOString(), episodes: students.length, students };
 }
 
 export { dayNum };

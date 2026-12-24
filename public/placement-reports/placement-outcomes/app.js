@@ -24,11 +24,19 @@
   const STATUS = {placed: 'Placed', verballyplaced: 'Placed verbally', available: 'Available', paused: 'Paused', out_of_placement: 'Out of placement', pre_placement: 'Pre-placement'};
   const statusName = (s) => STATUS[s] || (s ? s.replace(/_/g, ' ') : '–');
 
-  let ALL = [], TODAY = 0, ASOF = '', LISTS = [];
+  let ALL = [], TODAY = 0, ASOF = '', READ_AT = null, LISTS = [];
+
+  // How old the rows are, in words; a warning when more than 12 hours (the download or the refresh has stopped).
+  function ageNote() {
+    if (!READ_AT) return '';
+    const h = Math.max(0, (Date.now() - READ_AT) / 3600000);
+    const t = h < 1 ? 'less than an hour ago' : h < 48 ? Math.round(h) + ' hours ago' : Math.round(h / 24) + ' days ago';
+    return ' (' + t + (h > 12 ? ', older than expected: the next download may have failed' : '') + ')';
+  }
 
   // ---------- episodes ----------
   function prepare(d) {
-    ASOF = d.asOf; TODAY = dn(d.asOf);
+    ASOF = d.asOf; TODAY = dn(d.asOf); READ_AT = d.readAt ? Date.parse(d.readAt) : null;
     ALL = d.students.map((e, i) => {
       const placed = e.st === 'placed' || e.st === 'verballyplaced';
       const c = dn(e.c), o = dn(e.o || e.v);
@@ -100,7 +108,7 @@
     const offers30 = placed.filter((e) => offerIn(e, 30)), offers90 = placed.filter((e) => offerIn(e, 90));
     const intake30 = E.filter((e) => intakeIn(e, 30)), intake90 = E.filter((e) => intakeIn(e, 90));
     const over180 = avail.filter((e) => age(e) > 180), over365 = avail.filter((e) => age(e) > 365);
-    $('fresh').textContent = 'Data as of ' + new Date(ASOF + 'T00:00:00Z').toLocaleDateString('en-IN', {dateStyle: 'medium', timeZone: 'UTC'}) + ' · ' + fmt(ALL.length) + ' episodes, ' + fmt(new Set(ALL.map((e) => e.u)).size) + ' students, read from Metabase' + (E.length !== ALL.length ? ' · showing ' + fmt(E.length) + ' after filters' : '');
+    $('fresh').textContent = 'Data as of ' + new Date(ASOF + 'T00:00:00Z').toLocaleDateString('en-IN', {dateStyle: 'medium', timeZone: 'UTC'}) + ' · ' + fmt(ALL.length) + ' episodes, ' + fmt(new Set(ALL.map((e) => e.u)).size) + ' students, read from Metabase' + ageNote() + (E.length !== ALL.length ? ' · showing ' + fmt(E.length) + ' after filters' : '');
 
     // tiles
     const tile = (label, list, title, sub) => '<div class="card tile"><span class="muted">' + label + '</span><span class="big">' + num(list, title, 'big') + '</span><span class="muted">' + sub + '</span></div>';

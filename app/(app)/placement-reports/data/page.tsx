@@ -25,11 +25,11 @@ export default async function PlacementReportsDataPage() {
     PLACEMENT_REPORTS.map(async (r) => {
       const source = r.kind === 'sheet' ? await getSource(session.organizationId, r.slug) : null;
       const history = (await snapshotHistory(session.organizationId, r.slug)).map((h) => ({ ...h, createdAt: h.createdAt.toISOString() }));
-      const st = outcomesStatus();
+      const st = await outcomesStatus();
       const mine = r.kind === 'metabase' && (await outcomesOrganizationId()) === session.organizationId;
       return {
         ...r,
-        metabase: r.kind === 'metabase' ? { configured: st.configured && mine, host: metabaseConfig()?.baseUrl.replace(/^https:\/\//, '') ?? null, lastError: st.lastError?.message ?? null } : null,
+        metabase: r.kind === 'metabase' ? { configured: st.configured && mine, host: metabaseConfig()?.baseUrl.replace(/^https:\/\//, '') ?? null, file: mine ? st.file : null, filePath: st.filePath, lastError: st.lastError?.message ?? null } : null,
         source: source && { ...source, connectedAt: source.connectedAt.toISOString(), lastRefreshAt: source.lastRefreshAt?.toISOString() ?? null },
         history,
       };
