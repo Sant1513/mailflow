@@ -3,7 +3,11 @@ import {
   MAIL_NAV,
   PRODUCT_NAV,
   PRODUCTS,
+  REPORTS_NAV,
+  REPORTS_SUPER_ADMIN_ONLY,
   SIGN_NAV,
+  SUPER_ADMIN_ONLY_HREFS,
+  canOpenProduct,
   WHATSAPP_NAV,
   WHATSAPP_SUPER_ADMIN_ONLY,
   activeNavHref,
@@ -66,7 +70,7 @@ describe('the third product', () => {
     expect(PRODUCTS.whatsapp).toMatchObject({ name: 'WhatsApp Sender', home: '/whatsapp' });
     expect(productsFor(false)).toEqual(['mail', 'sign']);
     expect(productsFor(true)).toEqual(['mail', 'sign', 'whatsapp']);
-    expect(Object.keys(PRODUCT_NAV).sort()).toEqual(['mail', 'sign', 'whatsapp']);
+    expect(Object.keys(PRODUCT_NAV).sort()).toEqual(['mail', 'reports', 'sign', 'whatsapp']);
   });
 
   it('its menu is New send, Sends, Campaigns, Setup, and only Setup is Super Admin only', () => {
@@ -128,5 +132,46 @@ describe('returning to the last page in a product', () => {
     expect(isProduct('whatsapp')).toBe(true);
     expect(isProduct('admin')).toBe(false);
     expect(isProduct(undefined)).toBe(false);
+  });
+});
+
+describe('Placement Reports, the fourth product', () => {
+  it('is called Placement Reports, opens the ETL RCA report, and is only offered to people it is switched on for', () => {
+    expect(PRODUCTS.reports).toMatchObject({ name: 'Placement Reports', home: '/placement-reports/etl-rca' });
+    expect(productsFor({ whatsapp: false, reports: false })).toEqual(['mail', 'sign']);
+    expect(productsFor({ reports: true })).toEqual(['mail', 'sign', 'reports']);
+    expect(productsFor({ whatsapp: true, reports: true })).toEqual(['mail', 'sign', 'whatsapp', 'reports']);
+    expect(isProduct('reports')).toBe(true);
+  });
+
+  it('its pages belong to it, without catching look-alikes or its API', () => {
+    for (const p of ['/placement-reports', '/placement-reports/etl-rca', '/placement-reports/data', '/placement-reports/etl-rca?tab=bd']) expect(productForPath(p)).toBe('reports');
+    expect(productForPath('/placement-reports-old')).toBeNull();
+    expect(productForPath('/api/placement-reports/etl-rca/data')).toBeNull();
+    expect(productForPath('/reports')).toBe('mail');
+    expect(REPORTS_NAV.every((i) => productForPath(i.href) === 'reports')).toBe(true);
+  });
+
+  it('its menu is one item per report plus Data, and only Data is Super Admin only', () => {
+    expect(REPORTS_NAV.map((i) => i.label)).toEqual(['ETL RCA', 'Data']);
+    expect([...REPORTS_SUPER_ADMIN_ONLY]).toEqual(['/placement-reports/data']);
+    expect(SUPER_ADMIN_ONLY_HREFS.has('/whatsapp/setup') && SUPER_ADMIN_ONLY_HREFS.has('/placement-reports/data')).toBe(true);
+  });
+
+  it("leaves Mail's reviewer pages out and keeps only Users and Audit Logs of the Super Admin pages, like WhatsApp Sender", () => {
+    expect(showsReviewerItems('reports')).toBe(false);
+    expect(superAdminItemsFor('reports', [{ href: '/admin/users' }, { href: '/admin/workspaces' }, { href: '/admin/audit-logs' }]).map((i) => i.href)).toEqual(['/admin/users', '/admin/audit-logs']);
+  });
+
+  it('its menu only shows when it is switched on', () => {
+    expect(canOpenProduct('reports', { reports: false })).toBe(false);
+    expect(canOpenProduct('reports', { reports: true })).toBe(true);
+    expect(canOpenProduct('whatsapp', { reports: true })).toBe(false);
+    expect(canOpenProduct('mail', {})).toBe(true);
+  });
+
+  it('returns only to its own pages', () => {
+    expect(safeProductPath('reports', '/placement-reports/etl-rca?tab=ops')).toBe('/placement-reports/etl-rca?tab=ops');
+    expect(safeProductPath('reports', '/dashboard')).toBe('/placement-reports/etl-rca');
   });
 });

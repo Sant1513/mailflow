@@ -10,6 +10,7 @@ const FEATURES: Record<Product, string[]> = {
   mail: ['Campaigns with approvals', 'Inbox and replies', 'Contacts and data', 'Automations and reports'],
   sign: ['Send a document for signature', 'Bulk send from a CSV', 'Multiple signers and signature placement', 'Templates and tracking'],
   whatsapp: ['Saved campaigns with their AiSensy template', 'Paste or upload a sheet, check every message first', 'Every send named, with results and cost', 'Test to your own number, retry, export'],
+  reports: ['ETL RCA: the unplaced pool by stack and cohort', 'Funnel, role supply and placement outcomes', 'Call lists for placement and student experience', 'Click any number for the students behind it'],
 };
 
 export function ProductChooser({ savedDefault, products }: { savedDefault: Product | null; products: Product[] }) {

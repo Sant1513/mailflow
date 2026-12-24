@@ -45,6 +45,10 @@
       "schedule": "15 3 * * *"
     },
     {
+      "path": "/api/cron/placement-reports",
+      "schedule": "20 3 * * *"
+    },
+    {
       "path": "/api/cron/send-queue",
       "schedule": "45 3 * * *"
     }

@@ -12,16 +12,17 @@ import { ADMIN_ITEMS, REVIEWER_ITEMS, SETTINGS_ITEM, initials } from '@/componen
 import { FALLBACK_ICON, NAV_ICON } from '@/components/nav/navMeta';
 import { applyTheme, readTheme, THEME_KEY, type ThemePreference } from '@/components/theme/ThemeToggle';
 import { SeasonSwitch } from '@/components/season/SeasonSwitch'; // season
-import { PRODUCT_NAV, PRODUCTS, WHATSAPP_SUPER_ADMIN_ONLY, productForPath, productsFor, superAdminItemsFor, type NavItem } from '@/lib/products';
+import { PRODUCT_NAV, PRODUCTS, SUPER_ADMIN_ONLY_HREFS, isGatedProduct, productForPath, productsFor, superAdminItemsFor, type NavItem } from '@/lib/products';
 
 /**
  * Desktop top bar: search (⌘K / Ctrl+K opens a page finder), the light/dark switch, the
  * notification bell and the profile menu. Phones use the compact bar in AppNav instead.
  */
-export function TopBar({ user, whatsapp = false }: { user: { name?: string | null; email?: string | null; role: string }; whatsapp?: boolean }) {
+export function TopBar({ user, whatsapp = false, reports = false }: { user: { name?: string | null; email?: string | null; role: string }; whatsapp?: boolean; reports?: boolean }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
-  // On a WhatsApp Sender page the bar is WhatsApp's: the bell lists Mail's replies and alerts, so it is left out there.
-  const inWhatsApp = productForPath(usePathname()) === 'whatsapp';
+  // On a WhatsApp Sender or Placement Reports page the bar is that product's: the bell lists Mail's replies and alerts, so it is left out there.
+  const here = productForPath(usePathname());
+  const inWhatsApp = !!here && isGatedProduct(here);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -53,7 +54,7 @@ export function TopBar({ user, whatsapp = false }: { user: { name?: string | nul
           <ProfileMenu user={user} />
         </div>
       </div>
-      <AnimatePresence>{paletteOpen && <CommandPalette role={user.role} whatsapp={whatsapp} onClose={() => setPaletteOpen(false)} />}</AnimatePresence>
+      <AnimatePresence>{paletteOpen && <CommandPalette role={user.role} whatsapp={whatsapp} reports={reports} onClose={() => setPaletteOpen(false)} />}</AnimatePresence>
     </div>
   );
 }
@@ -163,20 +164,22 @@ function ProfileMenu({ user }: { user: { name?: string | null; email?: string | 
 }
 
 /** Find any page: type to filter, ↑/↓ to move, Enter to open. */
-function CommandPalette({ role, whatsapp, onClose }: { role: string; whatsapp: boolean; onClose: () => void }) {
+function CommandPalette({ role, whatsapp, reports, onClose }: { role: string; whatsapp: boolean; reports: boolean; onClose: () => void }) {
   const router = useRouter();
   const pathname = usePathname();
   const [q, setQ] = useState('');
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement | null>(null);
   const reviewer = role === 'ADMIN' || role === 'SUPER_ADMIN';
-  // Opened from a WhatsApp Sender page the finder offers WhatsApp's pages only (plus Settings and the Super Admin pages that run it).
-  const inWhatsApp = productForPath(pathname) === 'whatsapp';
+  // Opened from a WhatsApp Sender or Placement Reports page the finder offers that product's pages only (plus Settings and the Super Admin
+  // pages that run it).
+  const here = productForPath(pathname);
+  const inWhatsApp = !!here && isGatedProduct(here);
   const all = useMemo(() => {
     const out: (NavItem & { group: string })[] = [];
-    productsFor(whatsapp)
-      .filter((p) => !inWhatsApp || p === 'whatsapp')
-      .forEach((p) => PRODUCT_NAV[p].filter((i) => role === 'SUPER_ADMIN' || !WHATSAPP_SUPER_ADMIN_ONLY.has(i.href)).forEach((i) => out.push({ ...i, group: PRODUCTS[p].name })));
+    productsFor({ whatsapp, reports })
+      .filter((p) => !inWhatsApp || p === here)
+      .forEach((p) => PRODUCT_NAV[p].filter((i) => role === 'SUPER_ADMIN' || !SUPER_ADMIN_ONLY_HREFS.has(i.href)).forEach((i) => out.push({ ...i, group: PRODUCTS[p].name })));
     if (reviewer && !inWhatsApp) REVIEWER_ITEMS.forEach((i) => out.push({ ...i, group: 'Admin' }));
     out.push({ ...SETTINGS_ITEM, group: 'Account' });
     if (!inWhatsApp) {
@@ -186,9 +189,9 @@ function CommandPalette({ role, whatsapp, onClose }: { role: string; whatsapp: b
       out.push({ href: '/settings/webhooks', label: 'Webhooks', group: 'Account' });
       if (role === 'SUPER_ADMIN') out.push({ href: '/settings/server', label: 'Server (cloud / laptop)', group: 'Super Admin' });
     }
-    if (role === 'SUPER_ADMIN') superAdminItemsFor(inWhatsApp ? 'whatsapp' : 'mail', ADMIN_ITEMS).forEach((i) => out.push({ ...i, group: 'Super Admin' }));
+    if (role === 'SUPER_ADMIN') superAdminItemsFor(inWhatsApp && here ? here : 'mail', ADMIN_ITEMS).forEach((i) => out.push({ ...i, group: 'Super Admin' }));
     return out;
-  }, [reviewer, role, whatsapp, inWhatsApp]);
+  }, [reviewer, role, whatsapp, reports, inWhatsApp, here]);
   const results = all.filter((i) => `${i.label} ${i.group}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 12);
 
   useEffect(() => input.current?.focus(), []);

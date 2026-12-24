@@ -70,6 +70,7 @@ Without `mailflow-data\supabase.env` there is no switch, and the laptop is alway
 | `send-queue` (campaigns, Quick Send) | every minute |
 | `recruiter-send` (Recruiter Bulk Send) | every minute |
 | `gmail-sync`, `follow-ups`, `sheets-sync`, `bounce-scan` | every 15 minutes |
+| `placement-reports` | every 30 minutes |
 | `reply-scan` | every 10 minutes |
 | `scheduled-send`, `scheduled-replies` | 00:00 |
 | `weekly-report` | Mondays 03:30 (09:00 IST) |
