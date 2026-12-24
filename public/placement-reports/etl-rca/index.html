@@ -210,7 +210,7 @@ html.embed main{padding:14px 12px 48px}
 
   <section class="view" id="v-bd" hidden>
     <p class="who">For BD: where roles are short, where roles are not wanted, who is hiring, and which positions convert.</p>
-    <section class="card"><h2>Role supply by stack</h2><p class="muted">Add roles where students get few and apply to what they get. Fix role fit where they get plenty and skip them. The 7-day columns come from the daily history.</p><div class="scroll"><table id="bd-supply"></table></div></section>
+    <section class="card"><h2>Role supply by stack</h2><p class="muted">The sheet counts recommendations sent, not different roles: the same role sent again is counted again. So a low count is reliable (the number of different roles can only be lower), but a high count does not show there are plenty of roles. Add roles where students get few and apply to what they get. Where the count is high and students still skip it, check the roles sent before asking for more. Opportunities per 100 opt-ins does not depend on the count. The 7-day columns come from the daily history.</p><div class="scroll"><table id="bd-supply"></table></div></section>
     <div class="two">
       <section class="card"><h2>Fit by experience</h2><p class="muted">From the Raw Sheet profile tags (IIT programmes). Low opt-in rates show where roles miss on seniority.</p><div class="scroll"><table id="bd-exp"></table></div></section>
       <section class="card"><h2>Fit by expected CTC</h2><p class="muted">Low opt-in rates show where roles miss on pay.</p><div class="scroll"><table id="bd-ctc"></table></div></section>
@@ -246,12 +246,12 @@ html.embed main{padding:14px 12px 48px}
     <dl>
       <dt>Window</dt><dd>Every view follows the window picked at the top. Last 7 and 14 days come from the daily history of the ETL RCA tab kept since 11 November 2026. Last 30 days, this month, last month and last 2 months come straight from the sheet's columns.</dd>
       <dt>In the pool for the window</dt><dd>Cleared before the window began. Rates use this group so new joiners do not drag them down.</dd>
-      <dt>Recommendations</dt><dd>The sheet has no 30-day recommendation count, so the 30-day window uses this month's recommendations.</dd>
-      <dt>Opt-in rate</dt><dd>Opt-ins ÷ recommendations for the same students and period.</dd>
+      <dt>Recommendations sent</dt><dd>The sheet's recommendation counts, which can include the same role sent to a student more than once, so they measure sends, not different roles. A low count is a reliable sign of thin supply; a high count is not proof of plenty. On 14 Nov 2026 the lifetime totals matched the number of different roles per student, but the monthly and weekly counts cannot be checked against role ids. The sheet has no 30-day recommendation count, so the 30-day window uses this month's.</dd>
+      <dt>Opt-in rate</dt><dd>Opt-ins ÷ recommendations sent for the same students and period. If repeats are counted, the rate reads lower than the true share of different roles applied to.</dd>
       <dt>Opportunity</dt><dd>An assignment or interview given by a company, whatever the outcome.</dd>
       <dt>Placement outcomes</dt><dd>Placed and verbally placed students in the ETL - IIT tab. CTC medians use full-time offers with a CTC recorded. Masai, CAP and alumni placements are not in the workbook.</dd>
       <dt>Ready but idle</dt><dd>Recruiter shortlist Yes or Maybe, or employability score 70 or more (Raw Sheet), with no opportunity or interview in the window.</dd>
-      <dt>Main blocker</dt><dd>Thin supply if 30% or more got 3 or fewer recommendations this month; role fit if the median is 10 or more recommendations and lifetime opt-in is under 17%; disengaged if 65% or more did not apply in 30 days; low shortlisting if 60% or more of applicants got no opportunity; otherwise interview conversion.</dd>
+      <dt>Main blocker</dt><dd>Thin supply if 30% or more got 3 or fewer recommendations this month; check role fit if the median is 10 or more recommendations sent and lifetime opt-in is under 17% (the count may include repeats, so this is a prompt to look at the roles, not a finding); disengaged if 65% or more did not apply in 30 days; low shortlisting if 60% or more of applicants got no opportunity; otherwise interview conversion.</dd>
       <dt>Risk tier</dt><dd>Points for Assurance (3), PAP (2), over 365 days (2) or 181 to 365 days (1), 15+ opt-ins and never an opportunity (3), 5+ opt-ins in 30 days and no opportunity (2), 3 or fewer recommendations this month (1, or 2 if the student opts in to half or more), 10+ interviews (2) or 5 to 9 (1), stopped applying this month (1). Red is 6 or more, amber 4 or 5.</dd>
       <dt>Sources</dt><dd>ETL RCA, Raw Sheet, ETL - IIT and Tickets Dump tabs of the placement workbook. This page is a snapshot and is refreshed when the data file is rebuilt.</dd>
     </dl>
