@@ -153,7 +153,7 @@ describe('Placement Reports, the fourth product', () => {
   });
 
   it('its menu is one item per report plus Data, and only Data is Super Admin only', () => {
-    expect(REPORTS_NAV.map((i) => i.label)).toEqual(['ETL RCA', 'Data']);
+    expect(REPORTS_NAV.map((i) => i.label)).toEqual(['ETL RCA', 'Placement Outcomes', 'Data']);
     expect([...REPORTS_SUPER_ADMIN_ONLY]).toEqual(['/placement-reports/data']);
     expect(SUPER_ADMIN_ONLY_HREFS.has('/whatsapp/setup') && SUPER_ADMIN_ONLY_HREFS.has('/placement-reports/data')).toBe(true);
   });

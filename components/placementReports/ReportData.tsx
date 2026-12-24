@@ -24,6 +24,8 @@ interface ReportInfo {
   slug: string;
   name: string;
   description: string;
+  kind: 'sheet' | 'metabase';
+  metabase: { configured: boolean; host: string | null; lastError: string | null } | null;
   source: Source | null;
   history: Upload[];
 }
@@ -78,7 +80,7 @@ export function ReportData({ reports, accounts }: { reports: ReportInfo[]; accou
                   {now ? (
                     <>
                       Showing data as of <b>{day(now.asOf)}</b>: {now.rows.toLocaleString('en-IN')} students, stored {when(now.createdAt)}
-                      {now.uploadedBy ? ` (uploaded by ${now.uploadedBy})` : s ? ' (read from the sheet)' : ''}.
+                      {now.uploadedBy ? ` (uploaded by ${now.uploadedBy})` : s ? ' (read from the sheet)' : r.metabase ? ' (read from Metabase)' : ''}.
                     </>
                   ) : (
                     'No data yet: the report shows nothing until the sheet is connected or a file is uploaded.'
@@ -90,6 +92,29 @@ export function ReportData({ reports, accounts }: { reports: ReportInfo[]; accou
               </a>
             </div>
 
+            {r.metabase && (
+              <div className="space-y-3 rounded-lg border border-border-subtle p-4">
+                <h3 className="text-sm font-semibold text-foreground">Metabase</h3>
+                {r.metabase.configured ? (
+                  <>
+                    <p className="text-sm">
+                      Reading the <b>Etl Placement User</b> table from <b>{r.metabase.host}</b> with the API key kept on the server (read only). It refreshes by itself every 30 minutes, and when someone presses Refresh in the report.
+                    </p>
+                    {r.metabase.lastError && <p className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">The last read failed: {r.metabase.lastError} The report still shows the data it had.</p>}
+                    <button type="button" disabled={busy === `${r.slug}:refresh`} className={primary} onClick={() => call(`${r.slug}:refresh`, `/api/placement-reports/${r.slug}/refresh`, { method: 'POST' }, (j) => (j.skipped === 'fresh' ? 'Already read in the last two minutes' : `Read from Metabase: ${j.students?.toLocaleString('en-IN') ?? ''} episodes`))}>
+                      {busy === `${r.slug}:refresh` ? 'Reading…' : 'Refresh now'}
+                    </button>
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Metabase is not set up on this server yet. In Metabase, open Admin, Authentication, API keys and create a key in a group that can view the Etl Placement User table. Then put it on the server as <code>METABASE_API_KEY</code>,
+                    with the address as <code>METABASE_URL</code> (https), and restart. The key is never shown in MailFlow or sent to the browser.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {r.kind === 'sheet' && (
             <div className="space-y-3 rounded-lg border border-border-subtle p-4">
               <h3 className="text-sm font-semibold text-foreground">Google Sheet</h3>
               {s ? (
@@ -146,10 +171,12 @@ export function ReportData({ reports, accounts }: { reports: ReportInfo[]; accou
                 </>
               )}
             </div>
+            )}
 
             <details className="rounded-lg border border-border-subtle p-4 text-sm">
               <summary className="cursor-pointer font-semibold text-foreground">Advanced: history and manual upload</summary>
               <div className="mt-3 space-y-4">
+                {r.kind === 'sheet' && (
                 <div>
                   <p className="text-muted-foreground">
                     The 7 and 14-day windows, the weekly trend and the risk-tier changes compare one day with another, so MailFlow stores a small record of every day from the day it first reads the sheet. To have them from the start, import the past
@@ -171,8 +198,9 @@ export function ReportData({ reports, accounts }: { reports: ReportInfo[]; accou
                     }}
                   />
                 </div>
+                )}
                 <div>
-                  <p className="text-muted-foreground">If the sheet cannot be read, a data file can be uploaded by hand instead. It is checked first and shown at once.</p>
+                  <p className="text-muted-foreground">If the source cannot be read, a data file can be uploaded by hand instead. It is checked first and shown at once.</p>
                   <button type="button" disabled={!!busy} className={`${btn} mt-2`} onClick={() => file.current[r.slug]?.click()}>
                     {busy === `${r.slug}:file` ? 'Uploading…' : 'Upload a data file'}
                   </button>
@@ -213,7 +241,7 @@ export function ReportData({ reports, accounts }: { reports: ReportInfo[]; accou
                         <td className="py-2 pr-4">{h.rows.toLocaleString('en-IN')}</td>
                         <td className="py-2 pr-4">{size(h.sizeBytes)}</td>
                         <td className="py-2 pr-4">{when(h.createdAt)}</td>
-                        <td className="py-2 pr-4">{h.uploadedBy ? `Uploaded by ${h.uploadedBy}` : 'Read from the sheet'}</td>
+                        <td className="py-2 pr-4">{h.uploadedBy ? `Uploaded by ${h.uploadedBy}` : (r.kind === 'metabase' ? 'Read from Metabase' : 'Read from the sheet')}</td>
                       </tr>
                     ))}
                   </tbody>

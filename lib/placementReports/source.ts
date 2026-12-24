@@ -38,7 +38,9 @@ export async function getSource(organizationId: string, slug: string): Promise<S
  * that it has the tabs the report reads. Super Admin only; audited. The first refresh is run by the caller.
  */
 export async function connectSource(session: AppSession, slug: string, url: string, accountId: string): Promise<SourceInfo> {
-  if (!placementReport(slug)) throw new PlacementReportError('No such report.', 404);
+  const report = placementReport(slug);
+  if (!report) throw new PlacementReportError('No such report.', 404);
+  if (report.kind !== 'sheet') throw new PlacementReportError('This report reads Metabase, not a Google Sheet.', 409);
   const spreadsheetId = spreadsheetIdFromUrl(url);
   if (!spreadsheetId) throw new PlacementReportError('Paste a Google Sheets link (docs.google.com/spreadsheets/d/…).');
   const account = await prisma.emailProviderAccount.findUnique({ where: { id: accountId }, select: { id: true, organizationId: true, scope: true, status: true } });

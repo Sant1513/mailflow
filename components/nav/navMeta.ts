@@ -72,6 +72,7 @@ export const NAV_ICON: Record<string, LucideIcon> = {
   '/whatsapp/campaigns': ListChecks,
   '/whatsapp/setup': Plug,
   '/placement-reports/etl-rca': BarChart3,
+  '/placement-reports/placement-outcomes': BarChart3,
   '/placement-reports/data': Upload,
   '/approvals': CheckCircle2,
   '/recruiter-send': Send,

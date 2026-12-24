@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { getOptionalSession } from '@/lib/auth/session';
 import { placementReport } from '@/lib/placementReports/reports';
 import { latestSnapshot } from '@/lib/placementReports/snapshot';
+import { refreshIfStale } from '@/lib/placementReports/refresh';
 import { ReportFrame } from '@/components/placementReports/ReportFrame';
 import { PageHeader } from '@/components/ui/PageHeader';
 
@@ -17,6 +18,7 @@ export default async function PlacementReportPage({ params }: { params: { slug: 
   const report = placementReport(params.slug);
   if (!report) notFound();
   const session = await getOptionalSession();
+  if (session && report.kind === 'metabase') await refreshIfStale(session.organizationId, report.slug); // first visit, or a missed schedule
   const snap = session ? await latestSnapshot(session.organizationId, report.slug) : null;
   if (!snap) {
     return (
@@ -26,7 +28,7 @@ export default async function PlacementReportPage({ params }: { params: { slug: 
           title={report.name}
           description={
             session?.role === 'SUPER_ADMIN'
-              ? 'No data has been uploaded for this report yet. Upload its data file on the Upload data page.'
+              ? 'No data has been loaded for this report yet. Open the Data page to see why or to load it.'
               : 'No data has been uploaded for this report yet. A Super Admin uploads it.'
           }
         />
