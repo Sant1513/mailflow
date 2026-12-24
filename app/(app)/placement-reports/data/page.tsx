@@ -2,6 +2,8 @@ import { getOptionalSession } from '@/lib/auth/session';
 import { PLACEMENT_REPORTS } from '@/lib/placementReports/reports';
 import { snapshotHistory } from '@/lib/placementReports/snapshot';
 import { getSource, sheetsAccounts } from '@/lib/placementReports/source';
+import { outcomesStatus, outcomesOrganizationId } from '@/lib/placementReports/refresh';
+import { metabaseConfig } from '@/lib/placementReports/outcomes/metabase';
 import { ReportData } from '@/components/placementReports/ReportData';
 import { PageHeader } from '@/components/ui/PageHeader';
 
@@ -21,11 +23,15 @@ export default async function PlacementReportsDataPage() {
   const accounts = await sheetsAccounts(session.organizationId);
   const reports = await Promise.all(
     PLACEMENT_REPORTS.map(async (r) => {
-      const source = await getSource(session.organizationId, r.slug);
+      const source = r.kind === 'sheet' ? await getSource(session.organizationId, r.slug) : null;
+      const history = (await snapshotHistory(session.organizationId, r.slug)).map((h) => ({ ...h, createdAt: h.createdAt.toISOString() }));
+      const st = outcomesStatus();
+      const mine = r.kind === 'metabase' && (await outcomesOrganizationId()) === session.organizationId;
       return {
         ...r,
+        metabase: r.kind === 'metabase' ? { configured: st.configured && mine, host: metabaseConfig()?.baseUrl.replace(/^https:\/\//, '') ?? null, lastError: st.lastError?.message ?? null } : null,
         source: source && { ...source, connectedAt: source.connectedAt.toISOString(), lastRefreshAt: source.lastRefreshAt?.toISOString() ?? null },
-        history: (await snapshotHistory(session.organizationId, r.slug)).map((h) => ({ ...h, createdAt: h.createdAt.toISOString() })),
+        history,
       };
     }),
   );
@@ -34,7 +40,7 @@ export default async function PlacementReportsDataPage() {
       <PageHeader
         eyebrow="Placement Reports"
         title="Data"
-        description="Each report reads your Google Sheet directly, through a Google account connected to MailFlow. The data stays in MailFlow and is shown only to people with access. It refreshes by itself every hour and whenever someone presses Refresh in the report."
+        description="Each report reads its source directly: a Google Sheet through a Google account connected to MailFlow, or Metabase through a key kept on the server. The data stays in MailFlow and is shown only to people with access. It refreshes by itself every hour and whenever someone presses Refresh in the report."
       />
       <ReportData reports={reports} accounts={accounts} />
     </div>

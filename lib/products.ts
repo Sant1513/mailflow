@@ -108,6 +108,7 @@ export const WHATSAPP_SUPER_ADMIN_ONLY = new Set(['/whatsapp/setup']);
 /** One item per report (lib/placementReports/reports.ts); Data is where a Super Admin connects each report to its Google Sheet. */
 export const REPORTS_NAV: NavItem[] = [
   { href: '/placement-reports/etl-rca', label: 'ETL RCA' },
+  { href: '/placement-reports/placement-outcomes', label: 'Placement Outcomes' },
   { href: '/placement-reports/data', label: 'Data' },
 ];
 
