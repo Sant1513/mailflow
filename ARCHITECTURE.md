@@ -349,7 +349,7 @@ GitHub Actions (`.github/workflows/follow-up-reminders.yml`, workflow
 | --- | --- | --- |
 | every 15 min | `/api/cron/dispatch` | Starts the campaign or recruiter sender only if there is work; runs the bounce scan (`lib/email/bounceScan.ts`) in the time that is left; after 8 PM IST on working days, also sends the daily report if it hasn't gone out. |
 | every 30 min | `/api/cron/gmail-sync` | Syncs every connected mailbox; renews push watches; refreshes profile photos weekly. |
-| hourly | `/api/cron/follow-ups`, `/api/cron/sheets-sync` | Follow-up reminders; Google Sheets sync. |
+| hourly | `/api/cron/follow-ups`, `/api/cron/sheets-sync`, `/api/cron/placement-reports` | Follow-up reminders; Google Sheets sync; Placement Reports read the placement sheet again (docs/placement-reports/README.md). |
 
 Each step is independent (`continue-on-error`), and the senders run first.
 

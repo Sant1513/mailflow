@@ -14,9 +14,10 @@ const SHORTCUTS = [
   { keys: 'g e', description: 'Switch to Sign (e-signature)' },
 ];
 const WHATSAPP_SHORTCUT = { keys: 'g w', description: 'Switch to WhatsApp Sender' };
+const REPORTS_SHORTCUT = { keys: 'g p', description: 'Switch to Placement Reports' };
 
 /** Keyboard shortcuts for the app shell. Chords like "g i" have a 1.5 s window. */
-export function KeyboardShortcuts({ whatsapp = false }: { whatsapp?: boolean }) {
+export function KeyboardShortcuts({ whatsapp = false, reports = false }: { whatsapp?: boolean; reports?: boolean }) {
   const router = useRouter();
   const [showHelp, setShowHelp] = useState(false);
   const pendingG = useRef(false);
@@ -60,6 +61,11 @@ export function KeyboardShortcuts({ whatsapp = false }: { whatsapp?: boolean }) 
             markCurrentProduct('whatsapp');
             router.push(lastPathFor('whatsapp'));
             return;
+          case 'p':
+            if (!reports) break; // not switched on for this person: the key does nothing
+            markCurrentProduct('reports');
+            router.push(lastPathFor('reports'));
+            return;
         }
         // Unknown second key — fall through to normal handling.
       }
@@ -83,7 +89,7 @@ export function KeyboardShortcuts({ whatsapp = false }: { whatsapp?: boolean }) 
       document.removeEventListener('keydown', onKeyDown);
       clearChord();
     };
-  }, [router, whatsapp]);
+  }, [router, whatsapp, reports]);
 
   // Close help modal on outside click.
   useEffect(() => {
@@ -125,7 +131,7 @@ export function KeyboardShortcuts({ whatsapp = false }: { whatsapp?: boolean }) 
             </tr>
           </thead>
           <tbody>
-            {(whatsapp ? [...SHORTCUTS, WHATSAPP_SHORTCUT] : SHORTCUTS).map(({ keys, description }) => (
+            {[...SHORTCUTS, ...(whatsapp ? [WHATSAPP_SHORTCUT] : []), ...(reports ? [REPORTS_SHORTCUT] : [])].map(({ keys, description }) => (
               <tr key={keys} className="border-b border-border-subtle last:border-0">
                 <td className="py-2 pr-4">
                   <span className="inline-flex gap-1">

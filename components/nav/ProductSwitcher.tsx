@@ -4,8 +4,8 @@ import { useRouter } from 'next/navigation';
 import { OPEN_PRODUCTS, PRODUCTS, type Product } from '@/lib/products';
 import { lastPathFor, markCurrentProduct } from '@/lib/products-client';
 
-/** The tab label: "WhatsApp Sender" is long for three tabs side by side. */
-const shortName = (p: Product) => (p === 'whatsapp' ? 'WhatsApp' : PRODUCTS[p].name);
+/** The tab label: "WhatsApp Sender" and "Placement Reports" are long for three or four tabs side by side. */
+const shortName = (p: Product) => (p === 'whatsapp' ? 'WhatsApp' : p === 'reports' ? 'Reports' : PRODUCTS[p].name);
 
 export function ProductIcon({ product, className = 'h-4 w-4' }: { product: Product; className?: string }) {
   if (product === 'mail') {
@@ -13,6 +13,16 @@ export function ProductIcon({ product, className = 'h-4 w-4' }: { product: Produ
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
         <rect x="3" y="5" width="18" height="14" rx="2" />
         <path d="m3.5 6.5 8.5 6.5 8.5-6.5" />
+      </svg>
+    );
+  }
+  if (product === 'reports') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M4 20V10" />
+        <path d="M10 20V4" />
+        <path d="M16 20v-7" />
+        <path d="M21 20H3" />
       </svg>
     );
   }
@@ -33,7 +43,7 @@ export function ProductIcon({ product, className = 'h-4 w-4' }: { product: Produ
 }
 
 /**
- * One-click switch between the products you may open (Mail and Sign; WhatsApp Sender too when it is switched on for you).
+ * One-click switch between the products you may open (Mail and Sign; WhatsApp Sender and Placement Reports too when they are switched on for you).
  * Switching takes you back to the last page you used in the other product, or its home page.
  */
 export function ProductSwitcher({ current, compact = false, available = OPEN_PRODUCTS }: { current: Product; compact?: boolean; available?: Product[] }) {
@@ -49,11 +59,13 @@ export function ProductSwitcher({ current, compact = false, available = OPEN_PRO
   }
 
   const three = available.length >= 3;
+  // Four tabs sit two by two in the sidebar and in one row of icons on the phone bar.
+  const cols = available.length >= 4 ? (compact ? 'grid-cols-4' : 'grid-cols-2') : three ? 'grid-cols-3' : 'grid-cols-2';
   return (
     <div
       role="tablist"
       aria-label="Product"
-      className={`grid gap-1 rounded-lg border border-border bg-background p-1 ${three ? 'grid-cols-3' : 'grid-cols-2'} ${compact ? 'text-xs' : 'text-sm'}`}
+      className={`grid gap-1 rounded-lg border border-border bg-background p-1 ${cols} ${compact ? 'text-xs' : 'text-sm'}`}
     >
       {available.map((product) => {
         const active = product === current;

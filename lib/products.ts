@@ -1,12 +1,13 @@
 /**
- * MailFlow ships three products behind one sign-in: Mail (campaigns, inbox,
- * contacts…), Sign (e-signature) and WhatsApp Sender (named WhatsApp sends from
- * saved campaigns; only for people a Super Admin switched it on for). This module is the single source of
+ * MailFlow ships four products behind one sign-in: Mail (campaigns, inbox,
+ * contacts…), Sign (e-signature), WhatsApp Sender (named WhatsApp sends from
+ * saved campaigns) and Placement Reports (dashboards built from the placement sheets). The last two are only for
+ * people a Super Admin switched them on for. This module is the single source of
  * truth for which routes belong to which product. Shared pages (settings,
  * approvals, admin) belong to neither and keep whichever product you came from.
  */
 
-export type Product = 'mail' | 'sign' | 'whatsapp';
+export type Product = 'mail' | 'sign' | 'whatsapp' | 'reports';
 
 export const PRODUCTS: Record<Product, { name: string; home: string; tagline: string }> = {
   mail: {
@@ -24,14 +25,40 @@ export const PRODUCTS: Record<Product, { name: string; home: string; tagline: st
     home: '/whatsapp',
     tagline: 'Named WhatsApp sends from saved campaigns, with checks and results',
   },
+  reports: {
+    name: 'Placement Reports',
+    home: '/placement-reports/etl-rca',
+    tagline: 'Placement dashboards built from the placement sheets',
+  },
 };
 
-/** The products everybody has. WhatsApp Sender is added only for people it is switched on for (lib/whatsapp/access.ts). */
+/**
+ * The products everybody has. WhatsApp Sender (lib/whatsapp/access.ts) and Placement Reports (lib/placementReports/access.ts) are added
+ * only for people they are switched on for.
+ */
 export const OPEN_PRODUCTS: Product[] = ['mail', 'sign'];
 
+/** The products switched on per person by a Super Admin. Their menus leave out Mail's admin pages. */
+export const GATED_PRODUCTS: Product[] = ['whatsapp', 'reports'];
+export const isGatedProduct = (product: Product): boolean => GATED_PRODUCTS.includes(product);
+
+/** What one person has switched on. A plain boolean still means WhatsApp Sender alone, as before. */
+export interface ProductAccess {
+  whatsapp?: boolean;
+  reports?: boolean;
+}
+
 /** The products one person may open. Pages and API routes check the same rule on the server: a hidden tab is not protection. */
-export function productsFor(hasWhatsApp: boolean): Product[] {
-  return hasWhatsApp ? [...OPEN_PRODUCTS, 'whatsapp'] : [...OPEN_PRODUCTS];
+export function productsFor(access: boolean | ProductAccess): Product[] {
+  const a: ProductAccess = typeof access === 'boolean' ? { whatsapp: access } : access;
+  return [...OPEN_PRODUCTS, ...(a.whatsapp ? (['whatsapp'] as Product[]) : []), ...(a.reports ? (['reports'] as Product[]) : [])];
+}
+
+/** Whether this person may see a product's menu (a gated product only when it is switched on for them). */
+export function canOpenProduct(product: Product, access: ProductAccess): boolean {
+  if (product === 'whatsapp') return !!access.whatsapp;
+  if (product === 'reports') return !!access.reports;
+  return true;
 }
 
 export interface NavItem {
@@ -78,21 +105,33 @@ export const WHATSAPP_NAV: NavItem[] = [
 /** Setup holds the key and the rates: only a Super Admin sees it in the menu (the page and its API check again). */
 export const WHATSAPP_SUPER_ADMIN_ONLY = new Set(['/whatsapp/setup']);
 
-export const PRODUCT_NAV: Record<Product, NavItem[]> = { mail: MAIL_NAV, sign: SIGN_NAV, whatsapp: WHATSAPP_NAV };
+/** One item per report (lib/placementReports/reports.ts); Data is where a Super Admin connects each report to its Google Sheet. */
+export const REPORTS_NAV: NavItem[] = [
+  { href: '/placement-reports/etl-rca', label: 'ETL RCA' },
+  { href: '/placement-reports/data', label: 'Data' },
+];
+
+/** Only a Super Admin connects and loads report data: the menu hides the page from everyone else (the page and its API check again). */
+export const REPORTS_SUPER_ADMIN_ONLY = new Set(['/placement-reports/data']);
+
+/** Every menu item only a Super Admin sees, across products. */
+export const SUPER_ADMIN_ONLY_HREFS = new Set([...WHATSAPP_SUPER_ADMIN_ONLY, ...REPORTS_SUPER_ADMIN_ONLY]);
+
+export const PRODUCT_NAV: Record<Product, NavItem[]> = { mail: MAIL_NAV, sign: SIGN_NAV, whatsapp: WHATSAPP_NAV, reports: REPORTS_NAV };
 
 /**
- * Inside WhatsApp Sender the menu holds only what belongs to it. Mail's admin pages (approvals, recruiter sends, mailbox usage) and most
+ * Inside WhatsApp Sender (and Placement Reports) the menu holds only what belongs to it. Mail's admin pages (approvals, recruiter sends, mailbox usage) and most
  * Super Admin pages (company overview, workspaces, all data, all conversations, system settings...) are about email and stay in Mail.
- * Two Super Admin pages are kept because they run WhatsApp Sender too: Users (who has it switched on) and Audit Logs (who did what).
+ * Two Super Admin pages are kept because they run these products too: Users (who has it switched on) and Audit Logs (who did what).
  */
 export const WHATSAPP_ADMIN_HREFS = new Set(['/admin/users', '/admin/audit-logs']);
 
 /** Whether Mail's reviewer pages (Approvals, Recruiter Bulk Send, Recruiter Follow-up, Mailbox usage) show in this product's menu. */
-export const showsReviewerItems = (product: Product): boolean => product !== 'whatsapp';
+export const showsReviewerItems = (product: Product): boolean => !isGatedProduct(product);
 
 /** The Super Admin pages this product's menu shows. */
 export function superAdminItemsFor<T extends { href: string }>(product: Product, items: T[]): T[] {
-  return product === 'whatsapp' ? items.filter((i) => WHATSAPP_ADMIN_HREFS.has(i.href)) : items;
+  return isGatedProduct(product) ? items.filter((i) => WHATSAPP_ADMIN_HREFS.has(i.href)) : items;
 }
 
 const MAIL_PREFIXES = [
@@ -111,6 +150,7 @@ export function productForPath(pathname: string | null | undefined): Product | n
   if (!pathname) return null;
   const path = pathname.split(/[?#]/)[0]!.replace(/\/+$/, '') || '/';
   if (underPrefix(path, '/whatsapp')) return 'whatsapp';
+  if (underPrefix(path, '/placement-reports')) return 'reports';
   if (path === '/documents') return 'sign';
   if (path.startsWith('/documents/')) {
     // /documents/library and /documents/<pdf id> are the campaign PDF tools (Mail);
@@ -122,7 +162,7 @@ export function productForPath(pathname: string | null | undefined): Product | n
 }
 
 export function isProduct(value: unknown): value is Product {
-  return value === 'mail' || value === 'sign' || value === 'whatsapp';
+  return value === 'mail' || value === 'sign' || value === 'whatsapp' || value === 'reports';
 }
 
 /** The nav item for the current page: the longest href that contains it. */

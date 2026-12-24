@@ -5,6 +5,7 @@ import { getOptionalSession } from '@/lib/auth/session';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { DEFAULT_PRODUCT_COOKIE, isProduct, productsFor } from '@/lib/products';
 import { hasWhatsAppAccess } from '@/lib/whatsapp/access';
+import { hasPlacementReportsAccess } from '@/lib/placementReports/access';
 import { ProductChooser } from './ProductChooser';
 import { SeasonShell } from '@/components/season/SeasonShell'; // season
 
@@ -15,7 +16,7 @@ export default async function ChooseProductPage() {
   if (!session) redirect('/login');
   if (session.status === 'PENDING') redirect('/pending');
 
-  const products = productsFor(await hasWhatsAppAccess(session));
+  const products = productsFor({ whatsapp: await hasWhatsAppAccess(session), reports: await hasPlacementReportsAccess(session) });
   const saved = cookies().get(DEFAULT_PRODUCT_COOKIE)?.value;
   const firstName = (session.name ?? session.email).split(/[\s@]/)[0];
 

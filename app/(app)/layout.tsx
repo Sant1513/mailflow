@@ -16,6 +16,7 @@ import { MotionProvider, PageTransition } from '@/components/motion/Motion';
 import { Role } from '@prisma/client';
 import { reviewScope } from '@/lib/permissions/reviewer';
 import { hasWhatsAppAccess } from '@/lib/whatsapp/access';
+import { hasPlacementReportsAccess } from '@/lib/placementReports/access';
 import { orgAccessFor, platformContacts } from '@/lib/orgs/status';
 import { OrgGate, type OrgGateInfo } from '@/components/org/OrgGate';
 import '../print.css';
@@ -51,8 +52,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   // WhatsApp Sender is a third product only for people a Super Admin switched it on for (the pages and API check again).
   const whatsapp = await hasWhatsAppAccess(session);
+  // Placement Reports works the same way: a separate product, switched on per person.
+  const reports = await hasPlacementReportsAccess(session);
   const savedProduct = cookies().get(CURRENT_PRODUCT_COOKIE)?.value;
-  const lastProduct = savedProduct === 'whatsapp' && !whatsapp ? 'mail' : savedProduct;
+  const lastProduct = (savedProduct === 'whatsapp' && !whatsapp) || (savedProduct === 'reports' && !reports) ? 'mail' : savedProduct;
   const user = { name: session.name, email: session.email, image: null, role: session.role };
 
   return (
@@ -66,11 +69,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </a>
         <RouteTitle />
         <NavProgress />
-        <KeyboardShortcuts whatsapp={whatsapp} />
-        <AppNav user={user} pendingApprovals={pendingApprovals} initialProduct={isProduct(lastProduct) ? lastProduct : 'mail'} whatsapp={whatsapp} />
+        <KeyboardShortcuts whatsapp={whatsapp} reports={reports} />
+        <AppNav user={user} pendingApprovals={pendingApprovals} initialProduct={isProduct(lastProduct) ? lastProduct : 'mail'} whatsapp={whatsapp} reports={reports} />
         {/* The page column scrolls on its own (lg) so the floating sidebar and top bar stay put. */}
         <div className="flex min-w-0 flex-1 flex-col lg:h-dvh lg:overflow-y-auto" id="app-scroll">
-          <TopBar user={user} whatsapp={whatsapp} />
+          <TopBar user={user} whatsapp={whatsapp} reports={reports} />
           {session.viewingAs && (
             <div className="lg:px-3 lg:pt-3">
               <ViewAsBanner viewingAs={session.viewingAs} />

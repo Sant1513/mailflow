@@ -5,6 +5,7 @@ import { withErrorHandling } from '@/lib/api/respond';
 import { audit } from '@/lib/audit/log';
 import { Role } from '@prisma/client';
 import { whatsAppAccessIds } from '@/lib/whatsapp/access';
+import { placementReportsAccessIds } from '@/lib/placementReports/access';
 
 export const GET = withErrorHandling(async () => {
   const session = await requireRole([Role.SUPER_ADMIN]);
@@ -21,6 +22,7 @@ export const GET = withErrorHandling(async () => {
   });
 
   const withWhatsApp = await whatsAppAccessIds(session.organizationId);
+  const withReports = await placementReportsAccessIds(session.organizationId);
 
   await audit(session, 'ADMIN_VIEW', { targetType: 'UserList' });
 
@@ -35,6 +37,8 @@ export const GET = withErrorHandling(async () => {
       slackUserId: u.slackUserId,
       /** WhatsApp Sender: 'always' (Super Admin), 'never' (Viewer), else on/off as switched here. */
       whatsapp: u.role === Role.SUPER_ADMIN ? 'always' : u.role === Role.VIEWER ? 'never' : withWhatsApp.has(u.id) ? 'on' : 'off',
+      /** Placement Reports: 'always' (Super Admin), else on/off as switched here (a Viewer can be given it: the reports only read). */
+      reports: u.role === Role.SUPER_ADMIN ? 'always' : withReports.has(u.id) ? 'on' : 'off',
       orgUnit: u.orgUnit,
       workspace: u.ownedWorkspaces[0]
         ? {

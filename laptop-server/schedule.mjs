@@ -14,6 +14,8 @@ export const JOBS = [
   { name: 'reply-scan', path: '/api/cron/reply-scan', everyMin: 10 },
   { name: 'follow-ups', path: '/api/cron/follow-ups', everyMin: 15 },
   { name: 'sheets-sync', path: '/api/cron/sheets-sync', everyMin: 15 },
+  // Placement Reports: every connected placement sheet is read again (the report's data and its daily history).
+  { name: 'placement-reports', path: '/api/cron/placement-reports', everyMin: 30 },
   { name: 'scheduled-send', path: '/api/cron/scheduled-send', dailyAt: [0, 0] },
   { name: 'scheduled-replies', path: '/api/cron/scheduled-replies', dailyAt: [0, 0] },
   // The 8 PM IST daily report (Mon–Fri; the route skips weekends and anything already sent).

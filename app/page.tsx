@@ -6,6 +6,7 @@ import { authOptions, allowedDomainsLabel } from '@/lib/auth/options';
 import { DEFAULT_PRODUCT_COOKIE, PRODUCTS, isProduct } from '@/lib/products';
 import { getOptionalSession } from '@/lib/auth/session';
 import { hasWhatsAppAccess } from '@/lib/whatsapp/access';
+import { hasPlacementReportsAccess } from '@/lib/placementReports/access';
 import { appBaseUrl } from '@/lib/app-url';
 import { getPublicStats } from '@/lib/marketing/stats';
 import { LandingPage } from '@/components/marketing/LandingPage';
@@ -87,6 +88,11 @@ export default async function RootPage() {
     if (preferred === 'whatsapp') {
       const app = await getOptionalSession();
       redirect(app && (await hasWhatsAppAccess(app)) ? PRODUCTS.whatsapp.home : '/choose');
+    }
+    // The same for Placement Reports.
+    if (preferred === 'reports') {
+      const app = await getOptionalSession();
+      redirect(app && (await hasPlacementReportsAccess(app)) ? PRODUCTS.reports.home : '/choose');
     }
     redirect(isProduct(preferred) ? PRODUCTS[preferred].home : '/choose');
   }

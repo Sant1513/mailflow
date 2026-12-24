@@ -2058,3 +2058,65 @@ model WhatsAppAccess {
 
   @@index([organizationId])
 }
+
+/// Who may open Placement Reports (dashboards built from the placement sheets). Switched on per person on the Users page by a Super Admin
+/// (a Super Admin always has access). A separate table, like WhatsAppAccess, so the busy User table stays untouched.
+model PlacementReportAccess {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String   @unique
+  grantedById    String?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId])
+}
+
+/// One stored data file for a placement report (report = its slug, e.g. "etl-rca"): the newest is what the report shows. Refreshes from the
+/// connected sheet write one each time; a few older ones are kept. The data is student-level and is served only to people with access.
+model PlacementReportSnapshot {
+  id             String   @id @default(cuid())
+  organizationId String
+  report         String
+  asOf           String
+  rows           Int
+  sizeBytes      Int
+  data           Json
+  uploadedById   String?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, report, createdAt])
+}
+
+/// The Google Sheet a placement report reads from, and which connected Google account reads it. One per company and report. The report
+/// refreshes from it on a schedule and on demand; refreshingAt is a short lock so two refreshes never run at once.
+model PlacementReportSource {
+  id               String    @id @default(cuid())
+  organizationId   String
+  report           String
+  spreadsheetId    String
+  spreadsheetTitle String    @default("")
+  accountId        String
+  connectedById    String?
+  connectedAt      DateTime  @default(now())
+  lastRefreshAt    DateTime?
+  lastError        String?
+  refreshingAt     DateTime?
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([organizationId, report])
+}
+
+/// One day's end-of-day record for a report: each student's running totals (recommendations, opt-ins, opportunities, interviews) and risk
+/// tier. The week-on-week figures (7 and 14-day windows, weekly trend, tier changes) are differences between these days. Rewritten by every
+/// refresh of the same day; about 100 days are kept.
+model PlacementReportDay {
+  id             String   @id @default(cuid())
+  organizationId String
+  report         String
+  day            String
+  data           Json
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([organizationId, report, day])
+}

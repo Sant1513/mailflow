@@ -5,7 +5,7 @@
 #   every 15 min  bounce-scan    every connected mailbox is searched for bounce / block notices and the dead addresses are suppressed
 #   every 15 min  approval-digest  one summary email of the approvals waiting (only when something new is waiting)
 #   every 30 min  gmail-sync     every connected mailbox (replies show within 30 minutes)
-#   hourly        follow-ups, sheets-sync
+#   hourly        follow-ups, sheets-sync, placement-reports
 # Each step is independent (continue-on-error): one failing or slow endpoint must never stop
 # the others — the senders run first because a stalled send is the costliest failure.
 name: scheduled-jobs
@@ -53,6 +53,16 @@ jobs:
           if [ "${{ github.event_name }}" != "schedule" ] || [ "$M" -lt 15 ]; then
             curl -fsS -m 70 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
               "https://mailflowbymasai.vercel.app/api/cron/follow-ups"
+          else
+            echo "Runs once an hour (first quarter)."
+          fi
+      - name: Placement Reports: read the placement sheet again (hourly)
+        continue-on-error: true
+        run: |
+          M=$((10#$(date -u +%M)))
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "$M" -lt 15 ]; then
+            curl -fsS -m 70 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+              "https://mailflowbymasai.vercel.app/api/cron/placement-reports"
           else
             echo "Runs once an hour (first quarter)."
           fi

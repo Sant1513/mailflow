@@ -11,7 +11,7 @@ import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { NotificationBell } from '@/components/nav/NotificationBell';
 import { ProductSwitcher } from '@/components/nav/ProductSwitcher';
 import { FALLBACK_ICON, MAIL_GROUPS, NAV_ICON } from '@/components/nav/navMeta';
-import { PRODUCT_NAV, PRODUCTS, WHATSAPP_SUPER_ADMIN_ONLY, activeNavHref, productForPath, productsFor, showsReviewerItems, superAdminItemsFor, type NavItem, type Product } from '@/lib/products';
+import { PRODUCT_NAV, PRODUCTS, SUPER_ADMIN_ONLY_HREFS, activeNavHref, canOpenProduct, isGatedProduct, productForPath, productsFor, showsReviewerItems, superAdminItemsFor, type NavItem, type Product } from '@/lib/products';
 import { rememberVisit } from '@/lib/products-client';
 import { carryQuery, withFilterQuery } from '@/lib/home/filters';
 
@@ -74,11 +74,14 @@ export function AppNav({
   pendingApprovals = 0,
   initialProduct = 'mail',
   whatsapp = false,
+  reports = false,
 }: {
   user: { name?: string | null; email?: string | null; image?: string | null; role: string };
   pendingApprovals?: number;
   /** WhatsApp Sender is switched on for this person (decided on the server): the third tab and its pages show. */
   whatsapp?: boolean;
+  /** Placement Reports is switched on for this person (decided on the server): its tab and pages show. */
+  reports?: boolean;
   /** The product last used (from a cookie), for shared pages like Settings. */
   initialProduct?: Product;
 }) {
@@ -94,10 +97,10 @@ export function AppNav({
   // Product pages decide the product; shared pages keep the one you came from.
   const [lastProduct, setLastProduct] = useState<Product>(initialProduct);
   const product = productForPath(pathname) ?? lastProduct;
-  const available = productsFor(whatsapp);
-  // Someone without WhatsApp access who opens a /whatsapp link sees the "not switched on" page, not its menu.
+  const available = productsFor({ whatsapp, reports });
+  // Someone without access who opens a /whatsapp or /placement-reports link sees the "not switched on" page, not its menu.
   const productItems = PRODUCT_NAV[product].filter(
-    (i) => (product !== 'whatsapp' || whatsapp) && (isSuperAdmin || !WHATSAPP_SUPER_ADMIN_ONLY.has(i.href)),
+    (i) => canOpenProduct(product, { whatsapp, reports }) && (isSuperAdmin || !SUPER_ADMIN_ONLY_HREFS.has(i.href)),
   );
   const groups: Group[] = [
     ...productGroups(product, productItems),
@@ -209,13 +212,13 @@ export function AppNav({
       <header className="glass-nav sticky top-0 z-30 flex h-14 items-center justify-between gap-2 px-4 lg:hidden">
         <div className="flex min-w-0 items-center gap-3">
           {logo(true)}
-          <div className={whatsapp ? 'w-44 shrink-0' : 'w-36 shrink-0'}>
+          <div className={available.length > 2 ? 'w-44 shrink-0' : 'w-36 shrink-0'}>
             <ProductSwitcher current={product} compact available={available} />
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {/* The bell lists Mail's replies and alerts: not shown inside WhatsApp Sender. */}
-          {product !== 'whatsapp' && <NotificationBell compact />}
+          {/* The bell lists Mail's replies and alerts: not shown inside WhatsApp Sender or Placement Reports. */}
+          {!isGatedProduct(product) && <NotificationBell compact />}
           <button
             onClick={() => setOpen(true)}
             aria-label="Open menu"
