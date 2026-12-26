@@ -1,9 +1,13 @@
 # Phase status
 
-> **Update 10 Nov 2026:** this file is the detailed log of Phases 1–7 up to
+> **Update 26 Dec 2026:** this file is the detailed log of Phases 1–7 up to
 > 10 Sep, followed by everything shipped from 27 Sep to 9 Nov (see
-> [October–November 2026](#octobernovember-2026)), what was
+> [October–November 2026](#octobernovember-2026)), a short summary of
+> [December 2026](#december-2026), what was
 > [replaced or removed](#replaced--removed), and the [open items](#open-items).
+> The Deployment list below describes the September–November set-up; where
+> MailFlow runs today (laptop server, Oracle standby, Vercel front door) is in
+> the [README](README.md#where-mailflow-runs).
 > Mail round 3, MailFlow Sign (S1–S6), the Mail/Sign split and the 27 Sep
 > automation pack are summarised in the [README](README.md#phase-status).
 > Unit tests: 68 files in `tests/` (the count was not re-run for this update).
@@ -260,6 +264,17 @@ Grouped by area; dates are commit dates. ✅ shipped · 🟡 partial · ⬜ open
 - ✅ **Profile photos** wherever a person is shown (People API `otherContacts`, scope `contacts.other.readonly`, plus Google profiles; initials as fallback; `Avatar`) and **contact names** from lists, replies and Google (`b4c8c81`, `3c897c6`, `b27cef5`, `6f37847`)
 - ✅ Official Masai logo everywhere (`public/brand/`), round Masai "m" favicon (`51f8c6e`)
 - ✅ Settings, System Settings and Mailbox usage redesigned to match the sidebar (`SettingsLayout`, `PageHeader`) (`cc5cb9a`)
+
+## December 2026
+
+A summary; the dated list with commits is the [README's release history](README.md#release-history).
+
+- **Hosting moved** (3–14 Dec): the laptop became the only live server (3 Dec) with Supabase paused as a frozen snapshot; an Oracle Always Free standby was built (9 Dec), follows the laptop by change-only sync (13 Dec) and takes over by itself after about seven minutes of silence (14 Dec). Deploys without stopping the site: `laptop-server/hot-deploy.mjs`.
+- **Dashboard audit** packages A–F, drill-down on every dashboard number, Home with a "what needs you" strip and a daily exceptions report (14 Dec, merge `63efe2a`).
+- **Recruiter Bulk Send** got faster sending, scope filters, Reply-To assignee and a plain-words Follow-up page; the reply scan was repaired and a stalled scan is now reported in the morning (21 Dec).
+- **WhatsApp Sender** (21–22 Dec) and **Placement Reports** (24 Dec), the third and fourth products, each switched on per person. WhatsApp delivery tracking was dropped on purpose.
+- **26 Dec:** follow-up due nudge, out-of-office-aware follow-ups, reply-label checks with an accuracy page, a blank-text guard on Recruiter sends (migration `20261226100000_reply_away_and_label_fix`, additive).
+- **Open:** Postmaster Tools feed, a bounce brake for risky domains, a data-protection pack before 13 May 2027, a company view of recruiters.
 
 ## Replaced / removed
 

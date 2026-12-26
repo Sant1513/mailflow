@@ -8,6 +8,7 @@ import { orgOfSend } from '@/lib/orgs/units';
 import { clampGap, type BlastMode } from '@/lib/recruiterSend/core';
 import { blastsOpenTotals } from '@/lib/recruiterSend/openStats';
 import { recruiterRepliedWhere } from '@/lib/metrics/recruiter';
+import { followUpDue, replyReadingBehind, sendsOnBehindMailboxes } from '@/lib/recruiterSend/followUpDue';
 import { applyAudience, FOLLOW_UP_SEGMENTS, followUpSubject, LEGACY_AUDIENCES, NOT_REPLIED_SEGMENTS, parseSegments } from '@/lib/recruiterSend/followUp';
 
 /**
@@ -53,12 +54,22 @@ export const GET = withErrorHandling(async () => {
     : [[], [], new Map<string, { opens: number; openedRecruiters: number }>(), [], []];
   const n = (rows: { blastId: string; _count: { _all: number } }[], id: string) => rows.find((r) => r.blastId === id)?._count._all ?? 0;
   const stats = (id: string) => ({ sent: n(counts, id), replied: n(replied, id), opened: openTotals.get(id)?.openedRecruiters ?? 0 });
+  const sources = finished
+    .map((b) => ({ ...b, ...stats(b.id), followUps: children.find((c) => c.parentBlastId === b.id)?._count._all ?? 0 }))
+    // Nothing was sent: nobody to follow up.
+    .filter((b) => b.sent > 0);
+  // "Follow-up due" (lib/recruiterSend/followUpDue.ts, the same rule as Home): a send is left out while the mailboxes that carried it
+  // are not being read for replies, because its "not replied" count would be too high.
+  const now = new Date();
+  const dueRule = (s: (typeof sources)[number]) => followUpDue({ round: s.round, completedAt: s.completedAt, followUps: s.followUps, sent: s.sent, replied: s.replied }, now);
+  const candidates = sources.filter((s) => dueRule(s).due).map((s) => s.id);
+  const unsure = candidates.length ? await sendsOnBehindMailboxes(candidates, await replyReadingBehind(scope, now)) : new Set<string>();
   return NextResponse.json({
     totals: { sources: finishedTotal, followUps: followUpsTotal, cap: 100 },
-    sources: finished
-      .map((b) => ({ ...b, ...stats(b.id), followUps: children.find((c) => c.parentBlastId === b.id)?._count._all ?? 0 }))
-      // Nothing was sent: nobody to follow up.
-      .filter((b) => b.sent > 0),
+    sources: sources.map((s) => {
+      const d = dueRule(s);
+      return { ...s, due: d.due && !unsure.has(s.id), daysSince: d.daysSince, notReplied: d.notReplied };
+    }),
     followUps: followUps.map((f) => ({ ...f, ...stats(f.id), parentName: parents.find((p) => p.id === f.parentBlastId)?.name ?? null })),
   });
 });
@@ -133,7 +144,8 @@ export const POST = withErrorHandling(async (req) => {
       onMailboxDown: 'WAIT',
     },
   });
-  const count = await applyAudience(draft.id, rootId, segments);
+  // Recruiters whose out-of-office says they are still away start out left off (the page shows how many, and can put them back).
+  const count = await applyAudience(draft.id, rootId, segments, { leaveOutAway: true });
   await audit(session, 'RECRUITER_FOLLOW_UP_CREATE', { targetType: 'RecruiterBlast', targetId: draft.id, metadata: { parentBlastId: parent.id, rootBlastId: rootId, round: draft.round, segments, recipients: count } });
   return NextResponse.json({ id: draft.id, recipients: count, round: draft.round });
 });

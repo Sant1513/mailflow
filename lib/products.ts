@@ -137,7 +137,7 @@ export function superAdminItemsFor<T extends { href: string }>(product: Product,
 
 const MAIL_PREFIXES = [
   '/quick-send', '/quick-send-follow-up', '/home', '/dashboard', '/inbox', '/data', '/contacts', '/campaigns', '/templates',
-  '/automations', '/batches', '/suppressions', '/deliverability', '/deliverability-health', '/recruiter-send', '/recruiter-follow-up', '/mailbox-usage', '/performance', '/reports', '/history',
+  '/automations', '/batches', '/suppressions', '/deliverability', '/deliverability-health', '/recruiter-send', '/recruiter-follow-up', '/mailbox-usage', '/reply-labels', '/performance', '/reports', '/history',
 ];
 
 const SIGN_DOCUMENT_SECTIONS = new Set(['new', 'bulk', 'templates', 'analytics']);

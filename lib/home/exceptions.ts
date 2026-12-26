@@ -7,6 +7,7 @@ import { getOrgSettings } from '@/lib/settings/org';
 import { blastScopeSql, campaignScopeSql, canSeeRecruiter, mailboxWhere, type HomeScope } from '@/lib/home/scope';
 import type { DeliveryStrip } from '@/lib/home/mailboxHealth';
 import { REPUTATION_SHARE_PCT } from '@/lib/home/thresholds';
+import { dueFollowUpSends, FOLLOW_UP_DUE_AFTER_DAYS, FOLLOW_UP_DUE_UNTIL_DAYS } from '@/lib/recruiterSend/followUpDue';
 
 /**
  * "What needs me today" (DASH-10, DASH-11, CAMP-06, REC-06; doc 03 §3.4). One list of things that are stuck, stale, unread,
@@ -36,7 +37,8 @@ export type ExceptionId =
   | 'mailbox-bouncing'
   | 'reputation-block'
   | 'report-undelivered'
-  | 'unanswered-replies';
+  | 'unanswered-replies'
+  | 'followups-due';
 
 export type Severity = 'critical' | 'warning' | 'info';
 
@@ -373,6 +375,38 @@ export async function unansweredReplies(scope: HomeScope, now: Date): Promise<Ho
   );
 }
 
+// ── follow-ups nobody started ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * Recruiter sends that finished a few days ago, with nobody following up and most recruiters not replied (lib/recruiterSend/followUpDue.ts
+ * holds the rule and the check that replies are being read). A pointer only: it sends nothing, the Recruiter Follow-up page does.
+ */
+export async function followUpsDue(scope: HomeScope, now: Date): Promise<HomeException | null> {
+  if (!canSeeRecruiter(scope)) return null;
+  const sends = await dueFollowUpSends(blastScopeSql(scope, 'b'), mailboxWhere(scope), now);
+  return build(
+    {
+      id: 'followups-due',
+      severity: 'info',
+      title: 'Follow-ups due',
+      summary: 'These Recruiter sends finished a few days ago and nobody has followed them up. Most of their recruiters have not replied.',
+      href: '/recruiter-follow-up',
+      hrefLabel: 'Open Recruiter Follow-up',
+      rule: `A first email that finished ${FOLLOW_UP_DUE_AFTER_DAYS} to ${FOLLOW_UP_DUE_UNTIL_DAYS} days ago, with no follow-up started and at least one recruiter who has not replied. Left out while the mailboxes that sent it are not being read for replies.`,
+      channels: ['all', 'recruiter'],
+    },
+    sends.map((s) => {
+      const age = hoursBetween(s.completedAt, now);
+      return {
+        label: s.name,
+        detail: `finished ${s.daysSince} day${s.daysSince === 1 ? '' : 's'} ago · ${s.notReplied.toLocaleString('en-IN')} of ${s.sent.toLocaleString('en-IN')} have not replied`,
+        ageHours: age,
+        href: '/recruiter-follow-up',
+      };
+    }),
+  );
+}
+
 // ── all of it ─────────────────────────────────────────────────────────────────────────────────────────────
 
 const SEV_ORDER: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };
@@ -396,15 +430,16 @@ export async function collectExceptions(ctx: ExceptionContext, channel: Channel 
       return fallback;
     }
   };
-  const [campaigns, recruiter, approvals, mailboxes, reports, replies] = await Promise.all([
+  const [campaigns, recruiter, approvals, mailboxes, reports, replies, followUps] = await Promise.all([
     guard('stuck campaigns', () => stuckCampaigns(ctx.scope, now), null),
     guard('stuck Recruiter sends', () => stuckRecruiterSends(ctx.scope, now), null),
     guard('approvals', () => staleApprovals(ctx, now), [] as HomeException[]),
     guard('mailbox health', () => mailboxExceptions(ctx.scope, now), [] as HomeException[]),
     guard('scheduled reports', () => reportExceptions(ctx.scope, now), [] as HomeException[]),
     guard('unanswered replies', () => unansweredReplies(ctx.scope, now), null),
+    guard('follow-ups due', () => followUpsDue(ctx.scope, now), null),
   ]);
-  const all = [campaigns, recruiter, ...approvals, ...mailboxes, ...deliveryExceptions(ctx.delivery), ...reports, replies].filter((e): e is HomeException => !!e);
+  const all = [campaigns, recruiter, ...approvals, ...mailboxes, ...deliveryExceptions(ctx.delivery), ...reports, replies, followUps].filter((e): e is HomeException => !!e);
   const shown = all.filter((e) => e.channels === 'any' || channel === 'all' || e.channels.includes(channel));
   shown.sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity] || (b.oldestAgeHours ?? 0) - (a.oldestAgeHours ?? 0) || b.count - a.count);
   return { generatedAt: now.toISOString(), exceptions: shown, failed };

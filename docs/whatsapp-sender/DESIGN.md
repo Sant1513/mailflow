@@ -1,7 +1,8 @@
 # WhatsApp sender for MailFlow: research and design (Phase 1)
 
-Written 2026-12-21. Status: **design only, nothing is built, nothing is deployed, no message has been sent.**
-Phase 2 (build) starts only after the owner answers the questions in section 12.
+Written 2026-12-21. **Status (updated 2026-12-26): this is the Phase 1 design as written; WhatsApp Sender has since been built and is live** (released 2026-12-21,
+see the README's WhatsApp Sender section). Read this file for the research and the reasons behind the design, not for what is built. Delivery / read tracking
+was designed here and later dropped on purpose.
 
 How to read the labels in this file:
 

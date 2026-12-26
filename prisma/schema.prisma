@@ -892,6 +892,11 @@ model ConversationMessage {
   aiIntent                 String?
   aiIntentConfidence       Float?
   aiIntentReason           String?
+  /// A person's correction of the AI label (the label they say is right), who made it and when. aiIntent keeps what the AI said,
+  /// so how often it was wrong can be counted (lib/ai/intentFix.ts).
+  aiIntentFixed            String?
+  aiIntentFixedById        String?
+  aiIntentFixedAt          DateTime?
   senderEmail              String
   senderName               String?
   recipientEmail           String
@@ -1752,6 +1757,13 @@ model RecruiterBlastRecipient {
   /// INDIVIDUAL mode only: when this recruiter first opened, and how often.
   openedAt  DateTime?
   openCount Int       @default(0)
+  /// An automatic answer from this recruiter (out of office, auto-reply): when the newest one came and which kind
+  /// (OUT_OF_OFFICE | AUTO_REPLY). It never counts as a reply (repliedAt stays empty): the recruiter still needs the follow-up.
+  autoReplyAt   DateTime?
+  autoReplyKind String?
+  /// The day an out-of-office answer says they are back (lib/recruiterSend/awayDate.ts); null when the message gave no day.
+  /// A follow-up can leave out recruiters who are still away.
+  awayUntil     DateTime?
 
   blast RecruiterBlast       @relation(fields: [blastId], references: [id], onDelete: Cascade)
   group RecruiterBlastGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)

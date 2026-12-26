@@ -37,6 +37,7 @@ vi.mock('@/lib/system/serverState', async (orig) => ({
 }));
 
 const { POST } = await import('@/app/api/recruiter-blasts/[id]/start/route');
+const access = await import('@/lib/recruiterSend/access');
 const start = (body: unknown) => POST(new Request('http://mailflow.test/api/recruiter-blasts/b1/start', { method: 'POST', body: JSON.stringify(body) }), { params: { id: 'b1' } });
 
 beforeEach(() => {
@@ -83,5 +84,44 @@ describe('start: send from', () => {
   it('rejects anything but cloud or laptop', async () => {
     const res = await start({ runOn: 'moon' });
     expect(res.status).toBe(400);
+  });
+});
+
+describe('start: blanks left in the email', () => {
+  const withText = (subject: string, body: string) => vi.mocked(access.loadBlast).mockResolvedValueOnce({ ...draft, subject, body } as never);
+
+  it('refuses an email that still says [Name], and names it', async () => {
+    withText('Hi', 'Dear [Name], we are hiring.');
+    const res = await start({});
+    expect(res.status).toBe(400);
+    const { error } = await res.json();
+    expect(error).toMatch(/\[Name\]/);
+    expect(error).toMatch(/confirm that they are meant to stay/);
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(kick).not.toHaveBeenCalled();
+  });
+
+  it('starts it when the admin confirmed the blanks (acceptPlaceholders)', async () => {
+    withText('Hi', 'Dear [Name], we are hiring.');
+    const res = await start({ acceptPlaceholders: true });
+    expect(res.status).toBe(200);
+    expect(stored[0]).toMatchObject({ status: 'SENDING' });
+  });
+
+  it('does not stop a clean email, and a real {{variable}} is not a blank', async () => {
+    withText('Hello {{Name | there}}', 'Hello {{Name | there}}, we are hiring.');
+    // the draft has no columns, so the variable itself is refused by the variable check, never by the blank guard
+    const res = await start({});
+    const { error } = await res.json().catch(() => ({ error: '' }));
+    expect(error ?? '').not.toMatch(/looks like a blank/);
+  });
+
+  it('a clean plain email starts as before', async () => {
+    const res = await start({});
+    expect(res.status).toBe(200);
+  });
+
+  it('rejects a non-boolean acceptPlaceholders', async () => {
+    expect((await start({ acceptPlaceholders: 'yes' })).status).toBe(400);
   });
 });

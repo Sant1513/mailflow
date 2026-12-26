@@ -142,6 +142,25 @@ export async function suppressRejectedRecruiter(workspaceId: string, email: stri
 }
 
 /**
+ * Remembers an automatic answer (out of office, auto-reply) from a recruiter, with the day they say they are back when the message
+ * gives one. It is NOT a reply: repliedAt stays empty, so the recruiter is still in "no reply" and still gets the follow-up, unless
+ * the person making the follow-up chooses to leave out those who are away (lib/recruiterSend/followUp.ts). Like a reply it counts for
+ * every round of the chain, and the newest automatic answer wins (an older one never overwrites a newer one).
+ */
+export async function markRecruiterAutoReply(blastId: string, email: string, at: Date, kind: 'OUT_OF_OFFICE' | 'AUTO_REPLY', awayUntil: Date | null): Promise<void> {
+  const blast = await prisma.recruiterBlast.findUnique({ where: { id: blastId }, select: { rootBlastId: true } });
+  const rootId = blast?.rootBlastId ?? blastId;
+  await prisma.recruiterBlastRecipient.updateMany({
+    where: {
+      blast: { OR: [{ id: rootId }, { rootBlastId: rootId }] },
+      email: email.trim().toLowerCase(),
+      OR: [{ autoReplyAt: null }, { autoReplyAt: { lt: at } }],
+    },
+    data: { autoReplyAt: at, autoReplyKind: kind, awayUntil: kind === 'OUT_OF_OFFICE' ? awayUntil : null },
+  });
+}
+
+/**
  * Marks the recruiter as having replied, for the send's page. Follow-ups share a Gmail thread with
  * the send they follow up, so the reply counts for every round of the chain (a recruiter who
  * answered round 1 is "replied" in round 2 too, and is left out of the next follow-up).

@@ -1,6 +1,6 @@
 # MailFlow — Team Guide
 
-_Updated 10 November 2026 · Live at https://mailflowbymasai.vercel.app · Styled version: [team-guide.html](team-guide.html) (also as [PDF](MailFlow-Team-Guide.pdf) and [Word](MailFlow-Team-Guide.docx))_
+_Updated 26 December 2026 · Live at https://mailflowbymasai.vercel.app · Styled version: [team-guide.html](team-guide.html) (also as [PDF](MailFlow-Team-Guide.pdf) and [Word](MailFlow-Team-Guide.docx))_
 
 MailFlow is Masai's internal tool for emailing students and recruiters from your own Gmail, and for collecting e-signatures. Import a list, write one email, check it per person, send it, and see every reply threaded back to the person it came from. Every bulk email carries an Unsubscribe button.
 
@@ -26,10 +26,12 @@ MailFlow is Masai's internal tool for emailing students and recruiters from your
 
 ## 2. Mail, Sign and roles
 
-MailFlow has two products. Switch between them with the product switcher at the top of the sidebar.
+MailFlow has four products. Switch between them with the product switcher at the top of the sidebar. Mail and Sign are for everyone; the other two only appear for people a Super Admin switched them on for (Admin → Users).
 
-- **Mail**: Quick Send, Dashboard, Inbox, Data, Contacts, Campaigns, Templates, PDF Library, Automations, Batches, Suppressions, Deliverability, Performance, Reports, History.
+- **Mail**: Home, Quick Send, Dashboard, Inbox, Data, Contacts, Campaigns, Templates, PDF Library, Automations, Batches, Suppressions, Deliverability, Performance, Reports, History, Recruiter Bulk Send and Recruiter Follow-up (Admins).
 - **Sign**: Documents, New Request, Bulk Send, Templates, Analytics, PDF Library.
+- **WhatsApp Sender**: named WhatsApp sends of the approved templates, with every row checked first, a cost estimate and a stored result per person.
+- **Placement Reports**: dashboards built from the placement sheets.
 
 | Role | Can do |
 |---|---|
@@ -184,6 +186,14 @@ Rules worth knowing:
 - The progress list shows every recruiter. Click one to see the email they got.
 - You can copy a past send to start a new one.
 - **Replies land in the Inbox of the admin who sent it**, assigned to them, whichever mailbox sent the email.
+- **Blanks left in the email are caught before it goes.** If the subject or message still holds text that looks like a blank to fill in (`[Name]`, `{name}`, `<<Company>>`, `%FIRSTNAME%`, `XXX`, "Lorem ipsum", or a greeting with no name such as "Hi ,"), the review lists it and **Send** asks once more: *Send it like this anyway?* Fix the text, or confirm if it is meant to stay. `{{Variables}}` in double braces are the real merge fields and are checked separately.
+
+### 6.1 Recruiter Follow-up (Admins)
+
+Recruiter Follow-up reminds the recruiters of a send that has finished. Pick the send, choose who gets the reminder, and send it as a reply in the same conversation (recommended) or as a new email.
+
+- **"Follow-up due" nudge.** A first email that finished 4 to 30 days ago, that nobody has followed up yet, and that still has recruiters who have not replied, shows an amber **Follow-up due** badge on the list (due sends first, with a **Start follow-up** button) and a **Follow-ups due** item on Home. It only reminds you: nothing is sent. A send is left out of the nudge while the mailbox that carried it is not being read for replies (a "Replies may be missing" warning), because the "not replied" count could be wrong.
+- **Out of office.** When a recruiter's automatic out-of-office reply says when they are back ("back on 5 January", "until Monday", "returning 12/01/2027"), MailFlow keeps that date. In the follow-up's audience step the box **Leave out recruiters who are out of office until a later day** is ticked by default; those recruiters are left out of the reminder (their row shows *away until …*) and the counts say how many. Untick it to include them. An out-of-office reply is never counted as "they replied", and a recruiter whose date has passed, or who wrote again after being away, is included again. Dates are read from the reply's own text (not from the quoted original); a reply with no clear date leaves the recruiter in.
 
 ---
 
@@ -200,6 +210,8 @@ Rules worth knowing:
   - schedule a reply;
   - change the status.
 - **AI suggest reply** drafts text you can edit.
+- **Check the AI's label on a reply.** The side panel shows what the AI thinks the latest reply is (asks a question, not interested, out of office…). A label the AI was less than 60% sure about shows as **unsure, please check**. Press **Right** to confirm it, or **Wrong** and pick the real one; **Change** or **Take back** undo it. A check only fixes the record and the numbers: nothing is reopened, reassigned or answered. People who can only view a shared conversation cannot check it.
+- **Reply labels** (Admins and Super Admins: Admin → Reply labels, also linked under the AI panel) shows how often each label was wrong among the ones people checked, and lists the newest replies worth a look (interested, not interested, complaint, needs action, or unsure) that nobody has checked yet, with Right / Wrong buttons.
 - **Saved replies** (Settings → Saved replies) are reusable answers you insert while replying.
 - **Inbox sharing** (Settings → Inbox sharing) shares your inbox with the whole organisation or with specific people. Choose *Can view* or *Can view and reply*.
 - **SLA rules** (Settings → SLA rules) set how fast conversations should get a first reply and be resolved.

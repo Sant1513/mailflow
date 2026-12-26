@@ -21,6 +21,7 @@ export const REVIEWER_ITEMS: NavItem[] = [
   { href: '/recruiter-send', label: 'Recruiter Bulk Send' },
   { href: '/recruiter-follow-up', label: 'Recruiter Follow-up' },
   { href: '/mailbox-usage', label: 'Mailbox usage' },
+  { href: '/reply-labels', label: 'Reply labels' },
 ];
 
 export const SETTINGS_ITEM: NavItem = { href: '/settings', label: 'Settings' };

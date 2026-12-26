@@ -2,7 +2,10 @@
 
 import { useState } from 'react';
 import { toast } from 'sonner';
+import Link from '@/components/ui/AppLink';
 import { callAi, useAiStatus, UsageLine } from '@/components/ai/useAi';
+import { INTENT_WORDS, intentWord, isUnsure } from '@/lib/ai/intentFix';
+import { REPLY_INTENTS } from '@/lib/ai/types';
 
 interface Summary {
   summary: string;
@@ -25,17 +28,39 @@ export function AiSummaryCard({
   currentStatus,
   onApplyStatus,
   latestIntent,
+  latestMessageId = null,
+  checkedIntent = null,
+  canCheck = false,
 }: {
   conversationId: string;
   currentStatus: string;
   onApplyStatus: (status: string) => void;
   latestIntent: Intent | null;
+  /** The reply the label is about, and the label a person already chose for it (right or wrong). */
+  latestMessageId?: string | null;
+  checkedIntent?: string | null;
+  canCheck?: boolean;
 }) {
   const { status, bump } = useAiStatus();
   const [busy, setBusy] = useState<string | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [intent, setIntent] = useState<Intent | null>(latestIntent);
   const [notice, setNotice] = useState<string | null>(null);
+  const [checked, setChecked] = useState<string | null>(checkedIntent);
+  const [correcting, setCorrecting] = useState(false);
+
+  /** "Right" (the AI's own label) or "wrong, it is …" (another one); null takes the check back. */
+  async function check(next: string | null) {
+    if (!latestMessageId) return;
+    setBusy('check');
+    const res = await fetch(`/api/conversations/${conversationId}/intent`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messageId: latestMessageId, intent: next }) }).catch(() => null);
+    const j = await res?.json().catch(() => ({}));
+    setBusy(null);
+    if (!res?.ok) return toast.error(j?.error ?? 'Could not save that.');
+    setChecked(next);
+    setCorrecting(false);
+    toast.success(next === null ? 'Check taken back.' : next === intent?.intent ? 'Thanks, noted as right.' : 'Thanks, the label is corrected.');
+  }
 
   async function summarize() {
     setBusy('summary');
@@ -103,8 +128,41 @@ export function AiSummaryCard({
         </div>
         {intent ? (
           <div className="mt-1">
-            <span className="badge badge-info">{intent.intent.replace(/_/g, ' ').toLowerCase()}</span>
-            <span className="ml-2 text-faint">{Math.round(intent.confidence * 100)}% · {intent.reason}</span>
+            <span className={`badge ${checked ? 'badge-info' : isUnsure({ aiIntent: intent.intent, aiIntentConfidence: intent.confidence }) ? 'badge-warning' : 'badge-info'}`}>{intentWord(checked ?? intent.intent).toLowerCase()}</span>
+            {checked ? (
+              <span className="ml-2 text-faint">{checked === intent.intent ? 'checked by a person: right' : `corrected by a person (the AI said ${intentWord(intent.intent).toLowerCase()})`}</span>
+            ) : (
+              <span className="ml-2 text-faint">
+                {isUnsure({ aiIntent: intent.intent, aiIntentConfidence: intent.confidence }) ? 'unsure, please check · ' : ''}{Math.round(intent.confidence * 100)}% · {intent.reason}
+              </span>
+            )}
+            {canCheck && latestMessageId && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {!checked && !correcting && (
+                  <>
+                    <span className="text-[11px] text-muted-foreground">Is this label right?</span>
+                    <button onClick={() => check(intent.intent)} disabled={!!busy} className="btn-secondary !py-0.5 text-[11px]">Right</button>
+                    <button onClick={() => setCorrecting(true)} disabled={!!busy} className="btn-secondary !py-0.5 text-[11px]">Wrong</button>
+                  </>
+                )}
+                {checked && !correcting && (
+                  <>
+                    <button onClick={() => setCorrecting(true)} disabled={!!busy} className="text-[11px] text-muted-foreground hover:text-foreground">Change</button>
+                    <button onClick={() => check(null)} disabled={!!busy} className="text-[11px] text-muted-foreground hover:text-foreground">Take back</button>
+                  </>
+                )}
+                {correcting && (
+                  <>
+                    <label className="text-[11px] text-muted-foreground" htmlFor="intent-fix">It is really:</label>
+                    <select id="intent-fix" defaultValue="" onChange={(e) => e.target.value && check(e.target.value)} disabled={!!busy} className="rounded-md border bg-background px-1.5 py-0.5 text-[11px]">
+                      <option value="" disabled>Choose…</option>
+                      {REPLY_INTENTS.map((k) => (<option key={k} value={k}>{INTENT_WORDS[k]}</option>))}
+                    </select>
+                    <button onClick={() => setCorrecting(false)} className="text-[11px] text-muted-foreground hover:text-foreground">Cancel</button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <div className="mt-1 text-faint">Not classified yet.</div>
@@ -112,7 +170,7 @@ export function AiSummaryCard({
       </div>
 
       {notice && <p className="mt-2 text-xs text-warning">{notice}</p>}
-      <p className="mt-2 text-[11px] text-faint">Suggestions only — you decide what to apply.</p>
+      <p className="mt-2 text-[11px] text-faint">Suggestions only — you decide what to apply. <Link href="/reply-labels" className="underline hover:text-foreground">How accurate are the labels?</Link></p>
     </div>
   );
 }

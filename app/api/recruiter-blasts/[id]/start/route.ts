@@ -12,6 +12,7 @@ import { currentState, laptopOnline } from '@/lib/system/serverState';
 import { isValidEmail } from '@/lib/quickSend/prepare';
 import { sendLockReasonOf } from '@/lib/orgs/access';
 import { variableCheck } from '@/lib/recruiterSend/personalize';
+import { leftoverPlaceholders, placeholderMessage } from '@/lib/recruiterSend/placeholderGuard';
 
 /**
  * Starts (or schedules) a draft recruiter send: final checks, skipped recruiters marked with
@@ -29,8 +30,13 @@ export const POST = withErrorHandling(async (req, { params }: { params: { id: st
   const blast = await loadBlast(session, params.id);
   if (!blast) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   if (blast.status !== 'DRAFT') return NextResponse.json({ error: 'This send has already started.' }, { status: 409 });
-  const { scheduledAt, runOn: wanted } = z
-    .object({ scheduledAt: z.string().datetime({ offset: true }).nullable().optional(), runOn: z.enum(['cloud', 'laptop']).optional() })
+  const { scheduledAt, runOn: wanted, acceptPlaceholders } = z
+    .object({
+      scheduledAt: z.string().datetime({ offset: true }).nullable().optional(),
+      runOn: z.enum(['cloud', 'laptop']).optional(),
+      /** The admin saw the "[Name]"-style blanks the email still holds and wants them sent as written. */
+      acceptPlaceholders: z.boolean().optional(),
+    })
     .parse(await req.json().catch(() => ({})));
 
   // Send from the laptop (saves Vercel CPU): only while it is online. When MailFlow already runs
@@ -53,6 +59,9 @@ export const POST = withErrorHandling(async (req, { params }: { params: { id: st
   const vars = variableCheck(blast);
   if (vars.unknown.length) problems.push(`${vars.unknown.map((v) => `{{${v}}}`).join(', ')} ${vars.unknown.length === 1 ? 'is not a column' : 'are not columns'} in your recruiter list (columns: ${blast.columns.length ? blast.columns.join(', ') : 'none; paste the list with its header row'}).`);
   if (vars.bccConflict) problems.push(`The email uses ${vars.used.map((v) => `{{${v}}}`).join(', ')}, which needs each recruiter's own copy. Choose "Individual copies", or remove the variables.`);
+  // A blank copied from another template ("[Name]", "{company}", "Hi ,") would reach every recruiter as written. Refused unless the admin confirmed it.
+  const leftovers = placeholderMessage(leftoverPlaceholders(blast.subject, blast.body));
+  if (leftovers && !acceptPlaceholders) problems.push(`${leftovers} Fill them in, or confirm that they are meant to stay.`);
   if (mode === 'BCC' && (!blast.toAddress || !isValidEmail(blast.toAddress))) problems.push('BCC sends need a visible "To" address.');
   if (!blast.accountIds.length) problems.push('Choose at least one mailbox to send from.');
   const connected = blast.accountIds.length

@@ -29,6 +29,7 @@ const PRIVATE = [
   '/quick-send-follow-up',
   '/recruiter-send',
   '/recruiter-follow-up',
+  '/reply-labels',
   '/reports',
   '/settings',
   '/suppressions',

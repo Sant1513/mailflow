@@ -11,6 +11,7 @@ import { FollowUpAudience, FollowUpTypeChoice, MailboxDownChoice, OriginalEmail,
 import { Avatar } from '@/components/ui/Avatar';
 import { LivePreview, Pager, SendSummary, WhoReceives, type MailboxShare, type PlannedBatch, type PlannedPerson } from '@/components/recruiter-send/RecruiterPreview';
 import { VariablePicker, variableProblems } from '@/components/recruiter-send/Variables';
+import { leftoverPlaceholders, placeholderMessage } from '@/lib/recruiterSend/placeholderGuard';
 import { RecipientPanel } from '@/components/recruiter-send/RecipientPanel';
 import { RecruiterListPreview } from '@/components/recruiter-send/RecruiterListPreview';
 import { RecentNotice, RecentReview, RecentWindow, type RecentSummary } from '@/components/recruiter-send/RecentReview';
@@ -389,7 +390,10 @@ export default function RecruiterSendPage({ params }: { params: { id: string } }
     const fromLaptop = runOn === 'laptop' && laptop?.activeServer !== 'laptop';
     const msg = `${scheduled ? 'Schedule' : 'Send'} this to ${check.eligible.toLocaleString()} recruiter${check.eligible === 1 ? '' : 's'} in ${check.messages.toLocaleString()} email${check.messages === 1 ? '' : 's'}${fromLaptop ? ' from the laptop' : ''}?${fromLaptop ? '\n\nKeep the laptop on until the send finishes (if it goes offline for 10 minutes, the cloud carries on).' : ''}`;
     if (!confirm(msg)) return;
-    const j = await post('/start', { scheduledAt: when, runOn: fromLaptop ? 'laptop' : 'cloud' }, 'start');
+    // A blank copied from another template ("[Name]", "{company}", "Hi ,") would reach every recruiter as written: ask once more, by name.
+    const blanks = leftoverPlaceholders(form?.subject, form?.body);
+    if (blanks.length && !confirm(`${placeholderMessage(blanks)}\n\nSend it like this anyway?`)) return;
+    const j = await post('/start', { scheduledAt: when, runOn: fromLaptop ? 'laptop' : 'cloud', ...(blanks.length ? { acceptPlaceholders: true } : {}) }, 'start');
     if (j) { toast.success(`${when ? 'Scheduled' : 'Sending has started'}${j.runOn === 'laptop' ? ' from the laptop' : ''}.`); load(); }
   }
 
@@ -1009,6 +1013,8 @@ function summaryWarnings(form: Blast, check: Check): string[] {
   const w: string[] = [];
   if (!form.subject.trim()) w.push('Add a subject.');
   w.push(...variableProblems({ columns: form.columns ?? [], mode: form.mode, subject: form.subject, body: form.body }));
+  const blanks = placeholderMessage(leftoverPlaceholders(form.subject, form.body));
+  if (blanks) w.push(blanks);
   if (check.skippedByReason.RECENTLY_EMAILED) w.push(`${check.skippedByReason.RECENTLY_EMAILED.toLocaleString()} recruiter(s) were emailed in the last ${check.recent?.windowDays ?? 10} days and will be skipped. Open “Recruiters” and press “Review and choose” to send to any of them again.`);
   if (check.skippedByReason.MISSING_VALUE) w.push(`${check.skippedByReason.MISSING_VALUE} recruiter(s) have an empty value for a {{variable}} and will be skipped; fill the list in, or give it a fallback like {{Name | there}}.`);
   if (form.mode === 'BCC' && !form.toAddress) w.push('BCC sends need a visible “To” address.');

@@ -12,6 +12,8 @@ import { TruncationNote } from '@/components/ui/TruncationNote';
 interface Source {
   id: string; name: string; subject: string; mode: 'BCC' | 'INDIVIDUAL'; round: number; rootBlastId: string | null;
   completedAt: string | null; sent: number; replied: number; opened: number; followUps: number;
+  /** Finished a few days ago, nobody followed up, recruiters have not replied (lib/recruiterSend/followUpDue.ts). */
+  due?: boolean; daysSince?: number | null; notReplied?: number;
 }
 interface FollowUp {
   id: string; name: string; subject: string; mode: 'BCC' | 'INDIVIDUAL'; status: string; round: number; parentBlastId: string | null; parentName: string | null;
@@ -50,7 +52,9 @@ export default function RecruiterFollowUpList() {
 
   const sources = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return (data?.sources ?? []).filter((s) => !needle || `${s.name} ${s.subject}`.toLowerCase().includes(needle));
+    const list = (data?.sources ?? []).filter((s) => !needle || `${s.name} ${s.subject}`.toLowerCase().includes(needle));
+    // Sends that are due come first (the rest keep the order the server gave: newest finished first).
+    return [...list.filter((s) => s.due), ...list.filter((s) => !s.due)];
   }, [data, q]);
 
   // For each send, its newest follow-up that is still open (a draft to continue, or one going out), so the button says what it will do
@@ -108,6 +112,11 @@ export default function RecruiterFollowUpList() {
                           <Link href={s.round > 1 ? `/recruiter-follow-up/${s.id}` : `/recruiter-send/${s.id}`} className="font-medium hover:underline">{plainSendName(s.name)}</Link>
                           <span className={`ml-2 rounded px-1.5 py-0.5 text-xs ${s.round > 1 ? 'bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-100' : 'bg-muted text-muted-foreground'}`}>{roundLabel(s.round)}</span>
                           {s.followUps > 0 && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground" title="A follow-up to this send has been started or sent">Followed up{s.followUps > 1 ? ` ${s.followUps}×` : ''}</span>}
+                          {s.due && (
+                            <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-100" title="This send finished a few days ago and nobody has followed it up. It is only a reminder: nothing is sent until you start and send a follow-up.">
+                              Follow-up due · {(s.notReplied ?? 0).toLocaleString()} have not replied
+                            </span>
+                          )}
                           <div className="text-xs text-muted-foreground">Subject: {s.subject || '(no subject)'} · {s.mode === 'BCC' ? 'sent in BCC groups' : 'sent one by one'}</div>
                         </td>
                         <td className="whitespace-nowrap px-3 py-2">{s.completedAt ? fmtDate(s.completedAt) : '—'}</td>
@@ -125,7 +134,7 @@ export default function RecruiterFollowUpList() {
                             }
                             return (
                               <button type="button" onClick={() => create(s.id)} disabled={busy !== null} className="rounded bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50">
-                                {busy === s.id ? 'Starting…' : 'Follow up'}
+                                {busy === s.id ? 'Starting…' : s.due ? 'Start follow-up' : 'Follow up'}
                               </button>
                             );
                           })()}

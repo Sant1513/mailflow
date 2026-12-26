@@ -509,6 +509,9 @@ export default function ConversationPage() {
             currentStatus={c.status}
             onApplyStatus={(status) => patch({ status }, 'change status')}
             latestIntent={latestIntent}
+            latestMessageId={latestInbound?.id ?? null}
+            checkedIntent={latestInbound?.aiIntentFixed ?? null}
+            canCheck={c.access !== 'VIEW'}
           />
 
           <h2 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">Internal note</h2>

@@ -11,7 +11,8 @@ import { handleUnsubscribeEmail, parseUnsubscribeSubject } from '@/lib/email/uns
 import { cleanName } from '@/lib/contacts/names';
 import { applyReplyRules } from '@/lib/replyRules/apply';
 import { messageIdVariants } from '@/lib/gmail/dedupe';
-import { findRecruiterSend, markRecruiterReplied, recruiterAssigneeId, recruiterContact, recruiterThreadKey, type RecruiterReplyMatch } from '@/lib/recruiterSend/replies';
+import { parseReturnDate } from '@/lib/recruiterSend/awayDate';
+import { findRecruiterSend, markRecruiterAutoReply, markRecruiterReplied, recruiterAssigneeId, recruiterContact, recruiterThreadKey, type RecruiterReplyMatch } from '@/lib/recruiterSend/replies';
 
 /**
  * §47-§50 inbound ingestion. Given an already-parsed Gmail message and the
@@ -226,6 +227,11 @@ export async function ingestInboundMessage(account: AccountShape, message: Parse
       knownThread = await prisma.conversation.findUnique({
         where: { emailProviderAccountId_gmailThreadId: { emailProviderAccountId: account.id, gmailThreadId: recruiterThreadKey(message.gmailThreadId, fromEmail) } },
       });
+      // An automatic answer is not a reply, but the day an out-of-office says the person is back is kept for the follow-up.
+      if (!isReply && (cls.classification === 'OUT_OF_OFFICE' || cls.classification === 'AUTO_REPLY')) {
+        const until = cls.classification === 'OUT_OF_OFFICE' ? parseReturnDate(`${message.subject}\n${message.plainTextBody ?? message.snippet}`, message.sentAt) : null;
+        await markRecruiterAutoReply(recruiterSend.blastId, fromEmail, message.sentAt, cls.classification, until).catch((err) => console.error('[ingest] recruiter auto-reply mark failed', err));
+      }
       // Out-of-office and other automatic answers to a bulk send don't open a conversation.
       if (!knownThread && !isReply) return { status: 'IGNORED', reason: `Automatic answer (${cls.classification}) to a recruiter send.` };
       contactId = knownThread?.contactId ?? (await recruiterContact(recruiterSend, fromEmail, message.from?.name ?? null));

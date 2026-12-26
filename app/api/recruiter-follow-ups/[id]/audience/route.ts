@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db/client';
 import { withErrorHandling } from '@/lib/api/respond';
 import { loadBlast, requireBlastAdmin, requireBlastReader } from '@/lib/recruiterSend/access';
-import { addToAudience, applyAudience, chainCandidates, FOLLOW_UP_SEGMENTS, parseSegments, segmentCounts, segmentOf } from '@/lib/recruiterSend/followUp';
+import { addToAudience, applyAudience, chainCandidates, FOLLOW_UP_SEGMENTS, isAway, parseSegments, segmentCountsFor, segmentOf } from '@/lib/recruiterSend/followUp';
 import { isValidEmail } from '@/lib/quickSend/prepare';
 
 /**
@@ -24,6 +24,8 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
   const url = new URL(req.url);
   const q = (url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 200);
   const show = url.searchParams.get('show') ?? 'all';
+  // Recruiters whose out-of-office says they are still away are left out of the groups (and of "Use N selected") unless this is off.
+  const leaveOutAway = url.searchParams.get('leaveOutAway') !== '0';
   const rawPage = Math.floor(Number(url.searchParams.get('page') ?? '1'));
   const rootId = blast.rootBlastId ?? blast.id;
 
@@ -40,7 +42,8 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
   const page = Math.min(pages, Math.max(1, Number.isFinite(rawPage) ? rawPage : 1));
   return NextResponse.json({
     segments: parseSegments(blast.followUpAudience),
-    counts: segmentCounts(all),
+    counts: segmentCountsFor(all, leaveOutAway),
+    leaveOutAway,
     selected: chosen.size,
     // Ticked recruiters that were not in the chain (added by address).
     added: [...chosen].filter((e) => !known.has(e)).length,
@@ -56,6 +59,8 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
       replied: c.replied,
       opened: c.opened,
       bounced: c.bounced || c.suppressed,
+      /** The day their out-of-office says they are back, while that day is still ahead. */
+      awayUntil: isAway(c) ? c.awayUntil : null,
       lastSentAt: c.lastSentAt,
       selected: chosen.has(c.email),
     })),
@@ -63,7 +68,7 @@ export const GET = withErrorHandling(async (req, { params }: { params: { id: str
 });
 
 const bodySchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('apply'), segments: z.array(z.enum(FOLLOW_UP_SEGMENTS)).max(FOLLOW_UP_SEGMENTS.length) }),
+  z.object({ action: z.literal('apply'), segments: z.array(z.enum(FOLLOW_UP_SEGMENTS)).max(FOLLOW_UP_SEGMENTS.length), leaveOutAway: z.boolean().optional() }),
   z.object({ action: z.literal('select'), emails: z.array(z.string().max(320)).min(1).max(5000), selected: z.boolean() }),
   z.object({ action: z.literal('add'), text: z.string().max(200_000) }),
 ]);
@@ -77,7 +82,7 @@ export const POST = withErrorHandling(async (req, { params }: { params: { id: st
   const rootId = blast.rootBlastId ?? blast.id;
 
   if (body.action === 'apply') {
-    const count = await applyAudience(blast.id, rootId, body.segments);
+    const count = await applyAudience(blast.id, rootId, body.segments, { leaveOutAway: body.leaveOutAway ?? true });
     return NextResponse.json({ ok: true, selected: count });
   }
   if (body.action === 'select') {

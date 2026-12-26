@@ -1,25 +1,27 @@
 # MailFlow
 
-Masai School's internal platform for talking to students and getting paperwork signed. One sign-in, three products:
+Masai School's internal platform for talking to students and getting paperwork signed. One sign-in, four products:
 
 | Product | What it's for |
 | --- | --- |
 | **MailFlow Mail** | Personalised email campaigns from your own Gmail, a shared inbox for replies, contacts and data, automations, dashboards |
 | **MailFlow Sign** | Send agreements for e-signature: one at a time or in bulk from a CSV, with multiple signers, placed signatures and tracked reminders |
 | **WhatsApp Sender** | Send the approved WhatsApp templates (Opt in, Prep call, Interview scheduled) through AiSensy from a pasted sheet or CSV, with every row checked, a cost estimate and a stored result per person. Switched on per person |
+| **Placement Reports** | Dashboards built from the placement sheets (the first report is ETL RCA, then Placement Outcomes), read live from the sheet and sent only to people it is switched on for. See [docs/placement-reports/README.md](docs/placement-reports/README.md) |
 
 - **Live:** https://mailflowbymasai.vercel.app
 - **Repo:** https://github.com/Sant1513/mailflow
-- **Status (22 Dec 2026):** Phases 1–7, Sign (S1–S6), the Mail/Sign split, Quick Send, Recruiter Bulk Send, the 8 PM daily report and the new look (all shipped by 10 Nov), and since then the laptop server as the one live server with an Oracle standby that takes over by itself, the dashboard drill-downs and audit, the reply scan, **WhatsApp Sender** (21 Dec) and WhatsApp in the daily report (22 Dec). See [Phase status](#phase-status) and [Release history](#release-history).
+- **Status (22 Dec 2026):** Phases 1–7, Sign (S1–S6), the Mail/Sign split, Quick Send, Recruiter Bulk Send, the 8 PM daily report and the new look (all shipped by 10 Nov), and since then the laptop server as the one live server with an Oracle standby that takes over by itself, the dashboard drill-downs and audit, the reply scan, **WhatsApp Sender** (21 Dec) WhatsApp in the daily report (22 Dec), **Placement Reports** (the fourth product, 24 Dec) and, on 26 Dec, the **follow-up due nudge**, **out-of-office-aware follow-ups**, **reply-label checks** and a **blank-text guard** on Recruiter sends. See [Phase status](#phase-status) and [Release history](#release-history).
 
 Deeper docs: [ARCHITECTURE.md](ARCHITECTURE.md) (system design) · [PHASE_STATUS.md](PHASE_STATUS.md) (phase log, what was replaced, open items) · [docs/USER_GUIDE.md](docs/USER_GUIDE.md) (user guide) · [docs/team-guide.html](docs/team-guide.html) (team guide, also as `.docx` / `.pdf` in `docs/`) · [laptop-server/README.md](laptop-server/README.md).
 
 ## Contents
 
-- [Three products, one sign-in](#three-products-one-sign-in)
+- [Four products, one sign-in](#four-products-one-sign-in)
 - [MailFlow Mail](#mailflow-mail)
 - [MailFlow Sign](#mailflow-sign)
 - [WhatsApp Sender](#whatsapp-sender)
+- [Placement Reports](#placement-reports)
 - [Shared platform](#shared-platform)
 - [Recruiter Bulk Send](#recruiter-bulk-send)
 - [Where MailFlow runs](#where-mailflow-runs)
@@ -34,7 +36,7 @@ Deeper docs: [ARCHITECTURE.md](ARCHITECTURE.md) (system design) · [PHASE_STATUS
 - [Deployment](#deployment)
 - [Scripts](#scripts)
 
-## Three products, one sign-in
+## Four products, one sign-in
 
 - **Choose after signing in.** Everyone lands on a chooser ("where do you want to go?") with a Mail card and a Sign card, and a WhatsApp Sender card for the people it is switched on for. **Remember my choice** skips it next time (saved per browser). Change it later via **Choose start product** at the bottom of the sidebar.
 - **Separate sidebars.** Each product shows only its own pages. Settings, Approvals and Super Admin are shared and keep the sidebar of the product you came from. Inside WhatsApp Sender the menu holds only WhatsApp pages plus Settings (and, for a Super Admin, Users and Audit Logs): Mail's Approvals, Recruiter Bulk Send, Recruiter Follow-up, Mailbox usage and the other Super Admin pages stay in Mail, and the notification bell and page finder there are WhatsApp's too.
@@ -120,6 +122,7 @@ Deeper docs: [ARCHITECTURE.md](ARCHITECTURE.md) (system design) · [PHASE_STATUS
 - **Organization → Everything sent**: every email from every workspace (campaign and automation emails, Quick Send, recruiter sends, inbox replies) by who launched it and which mailbox carried it, with filters (including "sent from someone else's mailbox") and CSV export (`lib/analytics/sendLedger.ts`).
 - **Mailbox usage** (admins): each mailbox's last 24 hours of campaign and recruiter sends against Google's limits.
 - **Gemini AI assistant**: write or improve templates, subject ideas, suggested replies, conversation summaries with a suggested next step, reply intent, and "Why was this sent?". Per-user and per-org daily limits. The AI never sends anything or changes data on its own.
+- **Reply labels you can correct**: the AI's label on a reply (`aiIntent`) is shown next to the latest reply with **Right / Wrong** buttons, and "unsure, please check" under 60% confidence. A person's check is stored beside the AI's label (`aiIntentFixed`, `aiIntentFixedById`, `aiIntentFixedAt`, route `POST /api/conversations/[id]/intent`, audited as `REPLY_LABEL_CHECK`), never replacing it, and changes nothing else in the conversation. **Admin → Reply labels** (`/reply-labels`, admins) counts how often each label was wrong among those checked and lists the newest unchecked high-stakes or unsure replies (`lib/ai/intentFix.ts`, `app/api/reply-labels`).
 
 ## MailFlow Sign
 
@@ -173,6 +176,10 @@ Sends the fixed, approved WhatsApp templates through the AiSensy campaign API (i
 - **Tests and the mock**: every automated test and the preview use a mock provider (`WHATSAPP_PROVIDER=mock`); the real AiSensy is never contacted by tests.
 - **Not yet confirmed against the real AiSensy**: the three campaign names, its real error answers, and the exact delivery / read webhook format (AiSensy's public pages show no sample; the reader accepts the usual shapes and keeps every body, so one real call is enough to confirm or fix it). The Opt in category (marketing or utility) decides the rate.
 
+## Placement Reports
+
+The fourth product: dashboards built from the placement sheets (`lib/placementReports/`, `app/(app)/placement-reports`). A Super Admin always has it; anyone else only when a Super Admin switches it on in **Admin → Users → Placement Reports** (audited). Every page and API route checks this on the server. The data is read live from the connected Google Sheet (hourly, every 30 minutes on the laptop, or on demand) and stays inside MailFlow; the last good data stays on screen when a refresh fails. Reports so far: **ETL RCA** (the unplaced pool) and **Placement Outcomes**. Details, tabs read and data rules: [docs/placement-reports/README.md](docs/placement-reports/README.md).
+
 ## Shared platform
 
 - **Accounts**: Google sign-in; new users are **pending until a super admin approves** them (the first user becomes super admin). Sign-up can be locked to one domain.
@@ -221,6 +228,8 @@ Most recent first. Full detail is in `git log`.
 
 | Date | Release |
 | --- | --- |
+| 26 Dec | **Follow-up due nudge** on Home and the Recruiter Follow-up list; **out-of-office-aware follow-ups** (return dates read from auto-replies, away recruiters left out by default); **reply labels can be checked and corrected**, with an accuracy page; a **blank-text guard** on Recruiter sends; documentation refresh. One additive migration (`20261226100000_reply_away_and_label_fix`) |
+| 24 Dec | **Placement Reports**, the fourth product (ETL RCA, then Placement Outcomes); the Oracle standby's missing database function and indexes were added |
 | 22 Dec | **WhatsApp in the daily and weekly report** (email, Slack message and picture, by campaign and by person); the **WhatsApp Sender menu** shows only WhatsApp pages (no Mail admin items, notification bell or Mail pages in the page finder); WhatsApp Sender on the landing page and in this README |
 | 21 Dec | **WhatsApp Sender**, the third product (`493cd50`); the **reply scan** reads every mailbox again and a stalled scan is reported in the morning ("Replies may be missing", `fbd0bd5`, `871a017`, `29528ef`); **plain words on the Follow-up pages** (`567bec4`); a Follow-up draft with a 1 s pause saves again (`e69452e`) |
 | 20 Dec | **Festive look** until 4 Jan (`f0b83f6`); **faster clicks** (prefetch and ingress fixes, `3da5e12`, `2191c4e`); a Caddy front proxy on the Oracle standby (`5372135`) |
@@ -286,6 +295,9 @@ Being explicit about what is *not* live yet:
 - **Recruiters.** Paste, upload a CSV/Excel file, or use saved data. All columns are kept, and you choose which one holds the email. The same pre-send address checks as campaigns apply: unsubscribed, bounced, dead domains, typos, no-reply and throwaway addresses are skipped, with the reason shown in **Who receives this**.
 - **The email.** Subject, a simple or HTML body, signature, From name, CC, Reply-To, and PDFs from the PDF Library, with a live preview. `{{Column}}` or `{{Column | fallback}}` personalises the subject, body and links (UTM links too); variables need individual copies, and an empty value is skipped rather than left as a blank.
 - **Replies.** Reply-To always includes the sending mailbox, so replies are tracked and land in the sending admin's inbox, assigned to them.
+- **Blank-text guard.** Before a send or follow-up starts, the subject and body are checked for text that looks like a blank somebody forgot to fill (`[Name]`, `{name}`, `<<Company>>`, `%FIRSTNAME%`, `XXX`, "Lorem ipsum", "Hi ,"); the review lists it and Send asks once more, and the start route refuses unless the page confirms (`acceptPlaceholders`). Real `{{Column}}` fields are checked separately (`lib/recruiterSend/placeholderGuard.ts`).
+- **Follow-up due.** A first email that finished 4 to 30 days ago, has no follow-up yet and still has recruiters who have not replied is shown as *due* on the Recruiter Follow-up list and as a **Follow-ups due** item on Home; nothing is sent. Sends carried by mailboxes whose replies are not being read are left out, because their "not replied" count could be wrong (`lib/recruiterSend/followUpDue.ts`).
+- **Out-of-office aware follow-ups.** An out-of-office or auto-reply from a recruiter of a send is now recorded on its recipient rows (`autoReplyAt`, `autoReplyKind`, `awayUntil`) but is still never a reply (`repliedAt` is untouched). The return date is read from the reply's own text by fixed rules, no AI (`lib/recruiterSend/awayDate.ts`). The follow-up audience step leaves away recruiters out by default (a checkbox, per-row "away until"); a date that has passed, or a later message from the recruiter, puts them back.
 - **Video.**
   - Attached (≤ 20 MB): uploaded straight to Supabase Storage. Large messages go through Gmail's upload endpoint.
   - As a "Watch the video" link: Drive or YouTube, any size.

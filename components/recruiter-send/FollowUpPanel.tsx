@@ -53,8 +53,8 @@ export function OriginalEmail({ context }: { context: FollowUpContext }) {
 }
 
 export type Segment = 'NO_REPLY_OPENED' | 'NO_REPLY_UNOPENED' | 'NO_REPLY_UNKNOWN' | 'REPLIED';
-interface Counts { NO_REPLY_OPENED: number; NO_REPLY_UNOPENED: number; NO_REPLY_UNKNOWN: number; REPLIED: number; bounced: number; total: number }
-interface Candidate { email: string; name: string | null; segment: Segment | null; replied: boolean; opened: boolean | null; bounced: boolean; lastSentAt: string | null; selected: boolean }
+interface Counts { NO_REPLY_OPENED: number; NO_REPLY_UNOPENED: number; NO_REPLY_UNKNOWN: number; REPLIED: number; bounced: number; total: number; away: number }
+interface Candidate { email: string; name: string | null; segment: Segment | null; replied: boolean; opened: boolean | null; bounced: boolean; awayUntil: string | null; lastSentAt: string | null; selected: boolean }
 interface AudienceData { segments: Segment[]; counts: Counts; selected: number; added: number; total: number; page: number; pages: number; candidates: Candidate[] }
 
 export const SEGMENTS: { key: Segment; label: string; hint: string }[] = [
@@ -76,10 +76,12 @@ export function FollowUpAudience({ blastId, editable, onChanged }: { blastId: st
   const [pick, setPick] = useState<Segment[]>(NO_REPLY);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState('');
+  // Recruiters whose out-of-office says they are still away start out left off (they would find the follow-up buried under a month of mail).
+  const [leaveOutAway, setLeaveOutAway] = useState(true);
   const loaded = useRef(false);
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/recruiter-follow-ups/${blastId}/audience?page=${page}&show=${show}&q=${encodeURIComponent(search)}`, { cache: 'no-store' }).catch(() => null);
+    const res = await fetch(`/api/recruiter-follow-ups/${blastId}/audience?page=${page}&show=${show}&q=${encodeURIComponent(search)}&leaveOutAway=${leaveOutAway ? '1' : '0'}`, { cache: 'no-store' }).catch(() => null);
     const j = await res?.json().catch(() => null);
     if (res?.ok && j) {
       setData(j);
@@ -87,7 +89,7 @@ export function FollowUpAudience({ blastId, editable, onChanged }: { blastId: st
       if (!loaded.current) setPick((cur) => { const saved = (j.segments as Segment[]).filter((k) => j.counts[k] > 0); return (j.segments as Segment[]).length ? saved : cur; });
       loaded.current = true;
     }
-  }, [blastId, page, show, search]);
+  }, [blastId, page, show, search, leaveOutAway]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     const t = setTimeout(() => { setSearch(q.trim()); setPage(1); }, 350);
@@ -151,7 +153,7 @@ export function FollowUpAudience({ blastId, editable, onChanged }: { blastId: st
             disabled={busy || unchanged}
             onClick={async () => {
               if (data.selected > 0 && !confirm('Replace the list below with these groups? Recruiters you ticked, unticked or added by hand are reset.')) return;
-              const j = await act({ action: 'apply', segments: pick });
+              const j = await act({ action: 'apply', segments: pick, leaveOutAway });
               if (j) toast.success(`${Number(j.selected).toLocaleString()} recruiter${j.selected === 1 ? '' : 's'} selected.`);
             }}
             className="rounded border px-3 py-1.5 text-sm hover:bg-elevated disabled:opacity-50"
@@ -162,6 +164,16 @@ export function FollowUpAudience({ blastId, editable, onChanged }: { blastId: st
             {pick.length === 0 ? 'Tick at least one group, or tick recruiters by hand below.' : unchanged ? 'This is the list below.' : 'Not applied yet.'} {c.bounced.toLocaleString()} bounced or unsubscribed (never included).
           </span>
         </div>
+      )}
+      {(c.away > 0 || !leaveOutAway) && (
+        <label className="flex items-start gap-2 rounded border border-sky-300 bg-sky-50 p-2 text-xs text-sky-950 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-100">
+          <input type="checkbox" className="mt-0.5" checked={leaveOutAway} disabled={!editable} onChange={(e) => setLeaveOutAway(e.target.checked)} />
+          <span>
+            Leave out recruiters who are out of office until a later day{c.away > 0 ? ` (${c.away.toLocaleString()} ${c.away === 1 ? 'is' : 'are'} away right now)` : ''}.
+            Their automatic answer to the last email gave the day they are back; an email sent now would sit under weeks of mail. You can still tick one by hand below.
+            {!leaveOutAway && ' They are counted in the groups above while this is off.'}
+          </span>
+        </label>
       )}
       {pick.includes('REPLIED') && c.REPLIED > 0 && (
         <p className="rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
@@ -219,6 +231,7 @@ export function FollowUpAudience({ blastId, editable, onChanged }: { blastId: st
                   {r.bounced ? <span className="rounded bg-red-100 px-1.5 py-0.5 text-red-800 dark:bg-red-950 dark:text-red-200">undeliverable</span>
                     : r.replied ? <span className="rounded bg-green-100 px-1.5 py-0.5 text-green-800 dark:bg-green-950 dark:text-green-200">replied</span>
                     : <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">no reply</span>}
+                  {r.awayUntil && <span className="ml-1 rounded bg-sky-100 px-1.5 py-0.5 text-sky-900 dark:bg-sky-950 dark:text-sky-100" title="Their out-of-office answer says they are back on this day">away until {fmtDate(r.awayUntil)}</span>}
                   {r.opened === true && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 dark:bg-amber-950 dark:text-amber-100">opened</span>}
                   {r.opened === false && <span className="ml-1 text-muted-foreground">not opened</span>}
                 </td>

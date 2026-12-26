@@ -2,9 +2,18 @@
 
 Internal Masai School communication / automation / CRM platform. This document
 is the system design referenced by the implementation. It was written before
-the code and is kept in sync as the code evolves. Last updated 2026-11-10.
+the code and is kept in sync as the code evolves. Last updated 2026-12-26
+(sections 1 and 16 describe where MailFlow runs today; the rest was last
+checked in November and the README's release history lists what changed since).
 
 ## 1. System Architecture
+
+> **Since 3 Dec 2026 the diagram below is the older cloud layout.** Today the
+> laptop server (Postgres + app + every scheduled job) is the one live server,
+> Supabase is paused (a frozen snapshot), an Oracle Always Free standby follows
+> the laptop's database and takes over by itself when the laptop goes quiet,
+> and Vercel is only the public front door that forwards every request. See
+> section 16.
 
 ```mermaid
 flowchart LR
@@ -467,9 +476,37 @@ flowchart LR
 - Cron endpoints require `Authorization: Bearer CRON_SECRET`
   (`lib/cron/auth.ts`).
 
-## 16. Where MailFlow runs (server switch)
+## 16. Where MailFlow runs
 
-MailFlow runs on **one server at a time**: the cloud (Vercel + Supabase,
+### 16.1 Today (since December 2026)
+
+MailFlow runs on **one server at a time**, and a second live server is worse
+than an outage (two servers would send the same email twice).
+
+```mermaid
+flowchart LR
+  team["Team / browsers / links in sent emails"] --> door["Vercel front door<br/>middleware.ts forwards everything"]
+  door --> funnel["Tailscale Funnel"]
+  funnel --> laptop["Laptop server (live)<br/>supervisor start.mjs · app :3100<br/>Postgres 17 :5433"]
+  laptop -->|"change-only sync<br/>(logical replication)"| oracle["Oracle Always Free standby<br/>Mumbai · app + follower DB"]
+  oracle -.->|"takes over after ~7 min of silence,<br/>hands back when caught up"| laptop
+```
+
+- **Laptop** (normal home): the app, every scheduled job (`laptop-server/schedule.mjs`)
+  and the database. Deploys that touch only app code go through
+  `laptop-server/hot-deploy.mjs` (build aside, swap in about 8 s); schema, package
+  or supervisor changes need a full restart (a few minutes).
+- **Oracle standby**: a built copy of the app and a follower copy of the database.
+  An **epoch** number rises on every change of role (take-over, hand-back), so only
+  the holder of the newest epoch serves; the old holder stops. Deploy to the standby
+  first, and only while it is the standby.
+- **Vercel** is only the door (`middleware.ts`): it forwards pages, API calls and
+  the unsubscribe / tracking links to the live server. Supabase is paused.
+- Operation, recovery and the exact steps: `laptop-server/README.md`.
+
+### 16.2 The older cloud / laptop switch (kept for history)
+
+MailFlow ran on **one server at a time**: the cloud (Vercel + Supabase,
 normally) or the laptop server (`laptop-server/`, see its README). The switch
 is the single `SystemState` row in the cloud database
 (`lib/system/serverState.ts`). It is changed in Settings → Server and never

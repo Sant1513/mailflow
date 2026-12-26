@@ -1,7 +1,9 @@
-# WhatsApp Sender: how it goes live (nothing below has been done)
+# WhatsApp Sender: how it went live (historical)
 
-Branch `claude/whatsapp-sender` (worktree `C:\Users\abhis\code\mailflow-whatsapp`). Nothing is committed, deployed, migrated or restarted yet. Every step marked
-**needs your yes** waits for it.
+> **Updated 2026-12-26:** this was the release plan written before launch. WhatsApp Sender went live on 2026-12-21 (merge `493cd50`) and is described in the
+> README. What follows is kept as a record of the order, the rollback and the checks; "nothing below has been done" is no longer true.
+
+Branch `claude/whatsapp-sender` (worktree `C:\Users\abhis\code\mailflow-whatsapp`). Every step marked **needs your yes** needed it.
 
 ## What changes for people who do not use WhatsApp
 

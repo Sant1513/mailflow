@@ -4,6 +4,7 @@ import { emailKey } from '@/lib/recruiterSend/emailKey';
 import { MAX_GROUP_SIZE, type BlastMode } from '@/lib/recruiterSend/core';
 import { stripRe } from '@/lib/recruiterSend/ui';
 import { lastOpenedByGroup, recipientOpens } from '@/lib/recruiterSend/openStats';
+import { stillAway } from '@/lib/recruiterSend/awayDate';
 
 export { stripRe };
 
@@ -82,18 +83,31 @@ export interface Candidate {
   /** On the workspace's suppression list (unsubscribed, bounced, rejected, complaint…): never emailed again. */
   suppressed: boolean;
   lastSentAt: Date | null;
+  /**
+   * Their out-of-office answer to the last email says they are back on this day, and that day has not come yet (lib/recruiterSend/awayDate.ts).
+   * Null = not known to be away. An automatic answer is not a reply: they are still in a "no reply" group.
+   */
+  awayUntil?: Date | null;
 }
 
 /**
  * Everyone who was sent an email in this chain (the first send and its follow-ups). With a
  * workspace, anyone on its suppression list is flagged, so they are left out of every audience.
  */
-export async function chainCandidates(rootId: string, workspaceId?: string | null): Promise<Candidate[]> {
+export async function chainCandidates(rootId: string, workspaceId?: string | null, now: Date = new Date()): Promise<Candidate[]> {
   const rows = await prisma.recruiterBlastRecipient.findMany({
     where: { blast: { OR: [{ id: rootId }, { rootBlastId: rootId }] } },
     orderBy: [{ sentAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
-    select: { email: true, name: true, data: true, status: true, groupId: true, sentAt: true, repliedAt: true, openCount: true, openedAt: true, blast: { select: { mode: true } } },
+    select: { email: true, name: true, data: true, status: true, groupId: true, sentAt: true, repliedAt: true, openCount: true, openedAt: true, autoReplyAt: true, awayUntil: true, blast: { select: { mode: true } } },
   });
+  // The newest automatic answer of each recruiter (every round's row carries the same one, see markRecruiterAutoReply).
+  const auto = new Map<string, { at: Date; until: Date | null }>();
+  for (const r of rows) {
+    if (!r.autoReplyAt) continue;
+    const key = r.email.toLowerCase();
+    const cur = auto.get(key);
+    if (!cur || cur.at < r.autoReplyAt) auto.set(key, { at: r.autoReplyAt, until: r.awayUntil });
+  }
   // "Opened" is the same counted open as on the send's page (lib/recruiterSend/opens.ts): a scanner's hit or
   // a bounced email's does not put a recruiter in "opened" (they would be followed up as an engaged reader).
   const lastOpened = await lastOpenedByGroup(rows.filter((r) => r.status === 'SENT' && r.openCount > 0 && r.groupId).map((r) => r.groupId!));
@@ -116,6 +130,11 @@ export async function chainCandidates(rootId: string, workspaceId?: string | nul
   // A recruiter whose only row is BOUNCED has no SENT row but is still part of the chain: kept, so the panel counts every bounced recruiter
   // (it showed 64 where 760 had bounced). A bounced recruiter is never in a segment (segmentOf) and is never emailed again.
   const list = [...by.values()].filter((c) => c.sent || c.bounced).map(({ sent: _sent, ...c }) => c);
+  // Away only when the out-of-office came AFTER the last email they were sent (an older one answered an earlier round) and the day is still ahead.
+  for (const c of list) {
+    const a = auto.get(c.email);
+    c.awayUntil = a && stillAway(a.until, now) && (!c.lastSentAt || a.at >= c.lastSentAt) ? a.until : null;
+  }
   if (workspaceId && list.length) {
     const blocked = await suppressedKeys(workspaceId, list.map((c) => c.email));
     for (const c of list) c.suppressed = blocked.has(emailKey(c.email));
@@ -159,6 +178,21 @@ export function segmentCounts(list: Segmentable[]): SegmentCounts {
   return counts;
 }
 
+/** A recruiter who is out of office right now (their answer says a day that has not come): never bounced or suppressed ones, those are counted apart. */
+export const isAway = (c: Segmentable & { awayUntil?: Date | null }): boolean => !!c.awayUntil && segmentOf(c) !== null;
+
+/**
+ * The counts the follow-up page shows. With `leaveOutAway` the recruiters who are out of office are not in any group (they are not going to
+ * get the email), and `away` says how many that is; `total` and `bounced` always count everyone.
+ */
+export function segmentCountsFor(list: (Segmentable & { awayUntil?: Date | null })[], leaveOutAway: boolean): SegmentCounts & { away: number } {
+  const full = segmentCounts(list);
+  const away = list.filter(isAway).length;
+  if (!leaveOutAway) return { ...full, away };
+  const kept = segmentCounts(list.filter((c) => !isAway(c)));
+  return { ...kept, bounced: full.bounced, total: full.total, away };
+}
+
 const rowFor = (blastId: string, c: Candidate) => ({
   blastId,
   email: c.email,
@@ -167,10 +201,13 @@ const rowFor = (blastId: string, c: Candidate) => ({
   sourceGroupId: c.sourceGroupId,
 });
 
-/** Replaces the follow-up draft's recruiters with the ticked segments (a snapshot; edit it afterwards). */
-export async function applyAudience(blastId: string, rootId: string, segments: readonly FollowUpSegment[]): Promise<number> {
+/**
+ * Replaces the follow-up draft's recruiters with the ticked segments (a snapshot; edit it afterwards). With `leaveOutAway`, recruiters whose
+ * out-of-office says they are still away are not put on the list (they can be ticked in by hand).
+ */
+export async function applyAudience(blastId: string, rootId: string, segments: readonly FollowUpSegment[], opts: { leaveOutAway?: boolean } = {}): Promise<number> {
   const picked = FOLLOW_UP_SEGMENTS.filter((s) => segments.includes(s));
-  const chosen = (await chainCandidates(rootId, await workspaceOf(blastId))).filter((c) => inSegments(c, picked));
+  const chosen = (await chainCandidates(rootId, await workspaceOf(blastId))).filter((c) => inSegments(c, picked) && !(opts.leaveOutAway && isAway(c)));
   await prisma.$transaction(
     async (tx) => {
       await tx.recruiterBlastRecipient.deleteMany({ where: { blastId } });

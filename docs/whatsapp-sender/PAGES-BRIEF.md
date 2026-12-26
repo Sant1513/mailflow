@@ -1,5 +1,7 @@
 # WhatsApp Sender pages: shared brief for the page builders
 
+> **Historical (2026-12-26):** the brief written for the page builders before the 2026-12-21 launch. The pages are built and live; the rules below are kept as a record.
+
 Worktree: `C:\Users\abhis\code\mailflow-whatsapp` (branch `claude/whatsapp-sender`). Next.js 14 App Router, Tailwind, TypeScript strict. The server side
 (services, API routes, access, worker, webhook, product tab) is DONE and type-checks. You build **pages and client components only**.
 
